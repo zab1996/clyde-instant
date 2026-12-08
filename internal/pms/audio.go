@@ -56,10 +56,13 @@ func (s *Server) sound(ctx context.Context, m *catalog.Movie) (stream.Audio, *ca
 	return a, &out
 }
 
-// withAudio marks the track a browser gets as the selected one.
+// withAudio marks the track the viewer gets as the selected one: the one they
+// picked, else the first in their Version's language, else the original
+// language (see audioTrack). Apps play the selected track; without this they
+// got the file's first one, often another country's dub in a MULTi release.
 func (s *Server) withAudio(ctx context.Context, m *catalog.Movie, media *Node) *Node {
 	as := s.audioTrack(ctx, m)
-	if as == nil || ClientClass(ctx) != compat.Browser {
+	if as == nil {
 		return media
 	}
 	media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)

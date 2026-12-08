@@ -1,8 +1,11 @@
 package pms
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -113,5 +116,44 @@ func TestDetailsHaveCast(t *testing.T) {
 	}
 	if list := get("/library/sections/1/all"); strings.Contains(list, "<Role") {
 		t.Error("a library list carries the cast")
+	}
+}
+
+// A MULTi release whose first (and default) track is a French dub: apps are
+// told the track in the viewer's language is the one to play, unless the
+// viewer picked another.
+func TestAppsGetTheAudioInTheirLanguage(t *testing.T) {
+	s := testServer()
+	m := &catalog.Movie{ID: 1, Title: "Spider-Man: Brand New Day", Year: 2026, OriginalLanguage: "en"}
+	m.SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Streams: []catalog.Stream{
+		{Index: 0, Type: 1, Codec: "h264"},
+		{Index: 1, Type: 2, Codec: "eac3", Language: "fre", Title: "VFF", Default: true},
+		{Index: 2, Type: 2, Codec: "dts", Language: "fre", Title: "VFQ"},
+		{Index: 3, Type: 2, Codec: "dts", Language: "eng"},
+	}})
+	s.Catalog = catalog.New(m)
+	s.AudioLanguage = func(context.Context) string { return "en" }
+	h := s.Handler()
+	selected := func() string {
+		req := httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Product=Plezy", nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		for _, l := range regexp.MustCompile(`<Stream [^>]*streamType="2"[^>]*>`).FindAllString(rec.Body.String(), -1) {
+			if strings.Contains(l, `selected="1"`) {
+				return regexp.MustCompile(`index="(\d+)"`).FindStringSubmatch(l)[1]
+			}
+		}
+		return ""
+	}
+	if got := selected(); got != "3" {
+		t.Fatalf("selected audio track %q, want the English one (3)", got)
+	}
+	// The viewer picks the French track in the player: that sticks.
+	req := httptest.NewRequest("PUT", fmt.Sprintf("/library/parts/1?audioStreamID=%d", childID(m, 2)), nil)
+	req.Header.Set("X-Plex-Token", "t")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	if got := selected(); got != "1" {
+		t.Errorf("after picking the French track: selected %q, want 1", got)
 	}
 }
