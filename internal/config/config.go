@@ -65,6 +65,10 @@ type Playback struct {
 	// remux: apps that can direct play always do, the rest show Plex's
 	// "cannot convert" message.
 	DirectPlayOnly bool `json:"direct_play_only"`
+	// ConvertBrowserAudio lets a browser have the sound converted to AAC when
+	// it cannot decode it (Dolby, DTS), also with direct play only. The video
+	// is always copied, and Plex apps never get a conversion by this.
+	ConvertBrowserAudio bool `json:"convert_browser_audio,omitempty"`
 }
 
 // Subtitles is how subtitles are found: the providers (keys and logins) and

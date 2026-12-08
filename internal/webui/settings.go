@@ -201,6 +201,7 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	case "playback":
 		err = s.Config.Update(func(c *config.Config) error {
 			c.Playback.DirectPlayOnly = r.FormValue("direct_play_only") == "on"
+			c.Playback.ConvertBrowserAudio = r.FormValue("convert_browser_audio") == "on"
 			return nil
 		})
 		msg = "Playback saved"

@@ -57,7 +57,7 @@ func (s *Server) wrongForClient(class compat.Class, m *catalog.Movie) bool {
 		// narrower choice is no longer needed.
 		return m.Pick().Client == string(compat.Browser)
 	}
-	ok, _ := compat.Playable(class, m.Info())
+	ok, _ := compat.Playable(class, m.Info(), s.defaultAudio(m), s.convertBrowserAudio())
 	return !ok
 }
 
@@ -67,13 +67,13 @@ func browserRemux(r *http.Request) bool { return ClientClass(r.Context()) == com
 
 // conversionRefused: direct play only refuses any repackaging, except for a
 // browser playing a file whose video and audio it decodes, where only the
-// container changes.
+// container changes (and the sound, when the owner allows that).
 func (s *Server) conversionRefused(r *http.Request, m *catalog.Movie) bool {
 	if !s.directPlayOnly() {
 		return false
 	}
 	if browserRemux(r) {
-		ok, _ := compat.Playable(compat.Browser, m.Info())
+		ok, _ := compat.Playable(compat.Browser, m.Info(), s.audioTrack(r.Context(), m), s.convertBrowserAudio())
 		return !ok
 	}
 	return true

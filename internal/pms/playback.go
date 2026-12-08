@@ -198,7 +198,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	video.Children = kept
-	media := s.withSubChoice(r.Context(), m, mediaNode(m, true, s.directPlayOnly()))
+	media := s.withAudio(r.Context(), m, s.withSubChoice(r.Context(), m, mediaNode(m, true, s.directPlayOnly())))
 	media.Set("selected", true)
 	part := media.Children[0]
 	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)
@@ -241,8 +241,15 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		media.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true)
 		part.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true).Set("decision", "transcode")
+		audio, as := s.sound(r.Context(), m)
+		if audio.Convert {
+			media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+		}
 		for _, st := range part.Children {
 			st.Set("decision", "copy")
+			if audio.Convert && attr(st, "streamType") == 2 && attr(st, "index") == as.Index {
+				st.Set("decision", "transcode").Set("codec", as.Codec).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
+			}
 			if protocol == "hls" {
 				st.Set("location", location)
 				continue
@@ -305,15 +312,16 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
-	vs, as := m.Info().Video(), m.Info().Audio()
+	audio, as := s.sound(r.Context(), m)
+	vs := m.Info().Video()
 	if vs == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
 		return
 	}
 	offset, _ := strconv.ParseFloat(q.Get("offset"), 64)
-	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = ModeDASH })
+	s.sessions.touch(r, m, func(ss *Session) { ss.Mode, ss.AudioOut = ModeDASH, audioOut(audio) })
 	s.sessions.bindTranscode(r, session)
-	if err := s.Streams.Start(session, m.Source(), offset); err != nil {
+	if err := s.Streams.Start(session, m.Source(), audio, offset); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -441,14 +449,15 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
-	vs, as := m.Info().Video(), m.Info().Audio()
+	audio, as := s.sound(r.Context(), m)
+	vs := m.Info().Video()
 	if vs == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
 		return
 	}
-	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = ModeHLS })
+	s.sessions.touch(r, m, func(ss *Session) { ss.Mode, ss.AudioOut = ModeHLS, audioOut(audio) })
 	s.sessions.bindTranscode(r, session)
-	if err := s.HLS.Open(r.Context(), session, m.Source(), float64(m.Info().DurationMs)/1000); err != nil {
+	if err := s.HLS.Open(r.Context(), session, m.Source(), audio, float64(m.Info().DurationMs)/1000); err != nil {
 		slog.Warn("hls open failed", "session", session, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

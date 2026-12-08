@@ -118,6 +118,20 @@ func TestBrowserStopsTryingReleasesOfUnknownAudio(t *testing.T) {
 			t.Errorf("plays %q after trying %s, want %q", got, strings.Join(c.opened, ", "), low)
 		}
 	})
+	t.Run("takes the Version's pick when sound may be converted", func(t *testing.T) {
+		c := &clips{files: map[string]string{small: aac}, order: append(slices.Clone(silent), small)}
+		for _, s := range silent {
+			c.files[s] = dolby
+		}
+		od := setup(c)
+		openInBrowser(t, od) // finds out that they are Dolby
+		c.opened = nil
+		must(t, od.cfg.Update(func(c *config.Config) error { c.Playback.ConvertBrowserAudio = true; return nil }))
+		od.browserRulesChanged()
+		if got := openInBrowser(t, od); got != silent[0] || len(c.opened) != 1 {
+			t.Errorf("plays %q after trying %v, want %q at once", got, c.opened, silent[0])
+		}
+	})
 	t.Run("tries the others when nothing else plays", func(t *testing.T) {
 		c := &clips{files: map[string]string{}, order: silent}
 		for _, s := range silent {

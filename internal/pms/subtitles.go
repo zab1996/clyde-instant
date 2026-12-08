@@ -13,38 +13,44 @@ import (
 
 // Choosing a subtitle, and giving it to clients that cannot read SRT.
 
-// subKey is a viewer and an item; Server.subChoices holds the subtitle stream
-// picked for it (0: none).
-type subKey struct {
+// choiceKey is a viewer and an item. Server.subChoices holds the subtitle
+// stream picked for it (0: none), audChoices the audio stream.
+type choiceKey struct {
 	viewer int64
 	item   int
 }
 
-// maxSubChoices bounds what is remembered; choices last until a restart.
-const maxSubChoices = 5000
+// maxChoices bounds what is remembered; choices last until a restart.
+const maxChoices = 5000
 
-// selectStreams is PUT /library/parts/{id}?subtitleStreamID=: the viewer
-// picked a subtitle in the player's menu.
+// selectStreams is PUT /library/parts/{id}?subtitleStreamID=&audioStreamID=:
+// the viewer picked a subtitle or a sound track in the player's menu.
 func (s *Server) selectStreams(w http.ResponseWriter, r *http.Request) {
 	m := s.movieByPath(w, r)
 	if m == nil {
 		return
 	}
-	if id, err := strconv.Atoi(r.URL.Query().Get("subtitleStreamID")); err == nil {
-		s.mu.Lock()
-		if s.subChoices == nil || len(s.subChoices) >= maxSubChoices {
-			s.subChoices = map[subKey]int{}
+	remember := func(param string, choices *map[choiceKey]int) {
+		id, err := strconv.Atoi(r.URL.Query().Get(param))
+		if err != nil {
+			return
 		}
-		s.subChoices[subKey{viewer(r.Context()), m.ID}] = id
-		s.mu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if *choices == nil || len(*choices) >= maxChoices {
+			*choices = map[choiceKey]int{}
+		}
+		(*choices)[choiceKey{viewer(r.Context()), m.ID}] = id
 	}
+	remember("subtitleStreamID", &s.subChoices)
+	remember("audioStreamID", &s.audChoices)
 	w.WriteHeader(http.StatusOK)
 }
 
 func (s *Server) subChoice(ctx context.Context, m *catalog.Movie) (id int, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id, ok = s.subChoices[subKey{viewer(ctx), m.ID}]
+	id, ok = s.subChoices[choiceKey{viewer(ctx), m.ID}]
 	return id, ok
 }
 

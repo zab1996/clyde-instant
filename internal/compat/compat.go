@@ -45,7 +45,10 @@ var (
 // rejects what a browser cannot decode (HEVC, AV1, 10-bit, Dolby Vision;
 // Dolby/DTS/lossless audio) and gives a bonus to names that are usually
 // AAC or MP4 (YTS/YIFY, AAC, .mp4), so those are tried first.
-func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64) {
+//
+// With convertAudio the sound does not matter, and neither does the container:
+// the release the Version likes best is taken.
+func NameAllows(c Class, title, file string, convertAudio bool) (ok bool, why string, bonus float64) {
 	if c != Browser {
 		return true, "", 0
 	}
@@ -59,6 +62,9 @@ func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64
 	}
 	if m := badVideo.FindString(title); m != "" {
 		return false, "Browser cannot play the video (" + m + ")", 0
+	}
+	if convertAudio {
+		return true, "", 0
 	}
 	if m := badAudio.FindString(title); m != "" {
 		return false, "Browser cannot play the audio (" + strings.TrimSpace(m) + ")", 0
@@ -78,24 +84,28 @@ func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64
 // SaysPlayable reports a name that claims what a browser plays (AAC, an MP4
 // file, YTS), rather than one that says nothing about its audio.
 func SaysPlayable(title, file string) bool {
-	_, _, bonus := NameAllows(Browser, title, file)
+	_, _, bonus := NameAllows(Browser, title, file, false)
 	return bonus > 0
 }
 
 var browserAudio = map[string]bool{"aac": true, "mp3": true, "opus": true}
 
-// Playable checks a probed file: whether the class can play its video and
-// audio as they are. For a browser the container does not matter: MP4
-// plays directly, anything else is repackaged into MP4 (streams copied).
-func Playable(c Class, mi *catalog.MediaInfo) (bool, string) {
+// BrowserAudio reports a sound format browsers decode.
+func BrowserAudio(codec string) bool { return browserAudio[strings.ToLower(codec)] }
+
+// Playable checks a probed file: whether the class can play its video and the
+// audio track given, as they are or, with convertAudio, with the sound
+// converted. For a browser the container does not matter: MP4 plays directly,
+// anything else is repackaged into MP4 (streams copied).
+func Playable(c Class, mi *catalog.MediaInfo, audio *catalog.Stream, convertAudio bool) (bool, string) {
 	if c != Browser || mi == nil || mi.Placeholder {
 		return true, ""
 	}
 	if v := mi.Video(); v != nil && (v.Codec != "h264" || v.BitDepth > 8) {
 		return false, "video " + v.Codec
 	}
-	if a := mi.Audio(); a != nil && !browserAudio[strings.ToLower(a.Codec)] {
-		return false, "audio " + a.Codec
+	if audio != nil && !convertAudio && !BrowserAudio(audio.Codec) {
+		return false, "audio " + audio.Codec
 	}
 	return true, ""
 }

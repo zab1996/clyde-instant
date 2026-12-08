@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,6 +180,21 @@ func (od *onDemand) outdated(m *catalog.Movie) bool {
 	return m.Pick().Revision != od.revision
 }
 
+// audioLanguage is the language the active Version prefers.
+func (od *onDemand) audioLanguage() string {
+	_, v, _ := od.activeVersion()
+	code, _, _ := strings.Cut(v.String("language_code", ""), ",")
+	return strings.TrimSpace(code)
+}
+
+// browserRulesChanged: browsers can now play other releases than before.
+func (od *onDemand) browserRulesChanged() {
+	od.notInBrowser.Clear()
+	od.mu.Lock()
+	defer od.mu.Unlock()
+	od.versionsChangedLocked()
+}
+
 // versionsChangedLocked makes every title be picked again when next opened.
 // Searches are cached, so this asks no scraper or indexer.
 func (od *onDemand) versionsChangedLocked() {
@@ -223,7 +239,8 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
 	class := pms.ClientClass(ctx)
-	browser := class == compat.Browser && od.cfg.Get().Playback.DirectPlayOnly
+	play := od.cfg.Get().Playback
+	browser, convert := class == compat.Browser && play.DirectPlayOnly, play.ConvertBrowserAudio
 	probe := func(ctx context.Context, res *resolve.Resolution) *catalog.MediaInfo {
 		began := time.Now()
 		info, err := catalog.Probe(ctx, res.URL)
@@ -245,10 +262,12 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 		// The Version's ranking narrowed to what a browser plays as it is,
 		// each working link probed before it is taken.
 		opts = resolve.Options{Key: browserKey, MaxAccept: browserTries,
-			Allow: func(title, file string) (bool, string, float64) { return compat.NameAllows(class, title, file) },
+			Allow: func(title, file string) (bool, string, float64) {
+				return compat.NameAllows(class, title, file, convert)
+			},
 			Accept: func(ctx context.Context, res *resolve.Resolution) error {
 				info := probe(ctx, res)
-				if ok, why := compat.Playable(class, info); !ok {
+				if ok, why := compat.Playable(class, info, info.AudioFor(od.audioLanguage(), m.OriginalLanguage), convert); !ok {
 					slog.Info("release not playable in a browser as it is; trying the next", "title", m.DisplayTitle(), "release", res.Release, "why", why)
 					od.notInBrowser.Put(res.Release, why, 1)
 					if !compat.SaysPlayable(res.Release, "") {
@@ -263,7 +282,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 				if why, known := od.notInBrowser.Get(title); known {
 					return "known not to play in a browser (" + why + ")"
 				}
-				if silent >= silentTries && !compat.SaysPlayable(title, file) {
+				if !convert && silent >= silentTries && !compat.SaysPlayable(title, file) {
 					leftOut = true
 					return "the name does not say AAC, and others like it were not"
 				}

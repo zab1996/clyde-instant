@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // Stream is one video, audio or subtitle track of a file.
@@ -47,6 +50,32 @@ type Chapter struct {
 
 func (m *MediaInfo) Video() *Stream { return m.first(1) }
 func (m *MediaInfo) Audio() *Stream { return m.first(2) }
+
+var extraTrack = regexp.MustCompile(`(?i)comment|descri`)
+
+// AudioFor is the track to play for a viewer who wants one of langs, best
+// first: the file's first track when its language is one of them or unknown,
+// else the first in the best language, else the first track. Releases with
+// several dubs often start with another country's.
+func (m *MediaInfo) AudioFor(langs ...string) *Stream {
+	first := m.Audio()
+	if first == nil || first.Language == "" || first.Language == "und" {
+		return first
+	}
+	for _, l := range langs {
+		if lang.Same(l, first.Language) {
+			return first
+		}
+	}
+	for _, l := range langs {
+		for i, st := range m.Streams {
+			if st.Type == 2 && lang.Same(l, st.Language) && !extraTrack.MatchString(st.Title) {
+				return &m.Streams[i]
+			}
+		}
+	}
+	return first
+}
 
 func (m *MediaInfo) first(t int) *Stream {
 	for i := range m.Streams {

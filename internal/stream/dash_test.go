@@ -31,7 +31,7 @@ func TestSessionServesHeaderAndSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := m.Start("s1", clip, 0); err != nil {
+	if err := m.Start("s1", clip, Audio{}, 0); err != nil {
 		t.Fatal(err)
 	}
 	defer m.Stop("s1")
@@ -59,7 +59,7 @@ func TestSeekRenumbersFromOffset(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := m.Start("s1", clip, 20); err != nil {
+	if err := m.Start("s1", clip, Audio{}, 20); err != nil {
 		t.Fatal(err)
 	}
 	defer m.Stop("s1")

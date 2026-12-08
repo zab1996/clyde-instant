@@ -66,7 +66,7 @@ func TestOnlyAFewMinutesAreOnDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer h.Close()
-		if err := h.Open(ctx, "s", url, 600); err != nil {
+		if err := h.Open(ctx, "s", url, Audio{}, 600); err != nil {
 			t.Fatal(err)
 		}
 		files := filepath.Join(dir, "*", "*.ts")
@@ -104,7 +104,7 @@ func TestOnlyAFewMinutesAreOnDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer m.Close()
-		if err := m.Start("s", url, 0); err != nil {
+		if err := m.Start("s", url, Audio{}, 0); err != nil {
 			t.Fatal(err)
 		}
 		for _, n := range append(seq(0, 110), 10, 11, 9) {
@@ -148,7 +148,7 @@ func TestCopySurvivesACutConnection(t *testing.T) {
 	}
 	defer h.Close()
 	ctx := context.Background()
-	if err := h.Open(ctx, "s", srv.URL+"/long.mkv", 600); err != nil {
+	if err := h.Open(ctx, "s", srv.URL+"/long.mkv", Audio{}, 600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Segment(ctx, "s", 0); err != nil {

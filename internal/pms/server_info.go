@@ -26,7 +26,7 @@ func (s *Server) serverAttrs(r *http.Request) []Attr {
 		A("ownerFeatures", ""), A("platform", "Linux"), A("platformVersion", ""), A("pluginHost", false),
 		A("pushNotifications", false), A("readOnlyLibraries", true), A("streamDisplayTitleIncludesFormat", true),
 		A("streamingBrainABRVersion", 3), A("streamingBrainVersion", 2), A("sync", false),
-		A("transcoderActiveVideoSessions", 0), A("transcoderAudio", false), A("transcoderLyrics", false),
+		A("transcoderActiveVideoSessions", 0), A("transcoderAudio", browserRemux(r) && s.convertBrowserAudio()), A("transcoderLyrics", false),
 		// Clyde Instant repackages (ffmpeg -c copy) but never re-encodes. Plex Web
 		// refuses to play anything it cannot direct play unless
 		// transcoderVideo is set; quality choices are ignored (always copy).

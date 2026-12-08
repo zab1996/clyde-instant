@@ -62,6 +62,15 @@ func (c *Cache[V]) Put(key string, val V, cost int64) {
 	}
 }
 
+// Clear drops every value.
+func (c *Cache[V]) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.order.Init()
+	clear(c.items)
+	c.used = 0
+}
+
 // Len is the number of values held.
 func (c *Cache[V]) Len() int {
 	c.mu.Lock()

@@ -28,8 +28,12 @@
 <div class="panel-body">
   <div class="check"><input type="checkbox" id="direct_play_only" name="direct_play_only" {{if .C.Playback.DirectPlayOnly}}checked{{end}}>
     <label for="direct_play_only">Direct play only</label></div>
-  <div class="help">On: nothing is ever re-encoded. Plex apps play the original file as it is. A browser (Plex Web) is given a release whose video and audio it can decode (H.264 with AAC/MP3/Opus): an MP4 plays directly, any other file is repackaged into MP4 as it streams (streams copied, same quality, almost no CPU), which is the only conversion allowed and only for browsers. Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them when subtitles are on.
+  <div class="help">On: the video is never re-encoded. Plex apps play the original file as it is. A browser (Plex Web) is given a release whose video and audio it can decode (H.264 with AAC/MP3/Opus): an MP4 plays directly, any other file is repackaged into MP4 as it streams (streams copied, same quality, almost no CPU), which is the only conversion allowed and only for browsers. Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them when subtitles are on.
     Off: apps that cannot play a file as it is also get it repackaged (still never re-encoded).</div>
+  <div class="check" style="margin-top:14px"><input type="checkbox" id="convert_browser_audio" name="convert_browser_audio" {{if .C.Playback.ConvertBrowserAudio}}checked{{end}}>
+    <label for="convert_browser_audio">Convert sound for browsers</label></div>
+  <div class="help">On: a browser gets your Version's normal H.264 release even when its sound is Dolby or DTS, which browsers cannot play. Only the sound is converted, to AAC, as it streams; the picture is copied untouched, so it takes little CPU. Works with Direct play only on, and never applies to Plex apps.
+    Off: a browser only gets releases whose sound it can play, which are often smaller ones.</div>
 </div>
 <div class="panel-foot"><button class="primary">Save playback</button></div>
 </form>

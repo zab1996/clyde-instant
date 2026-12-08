@@ -180,6 +180,9 @@ want a conversion. With it on:
   AAC/MP3/Opus audio. MP4 files play as they are; other files are repackaged
   into MP4 as they stream (copied, never re-encoded). The Activity page says
   why a browser got a different release than the Plex apps.
+- **Convert sound for browsers** (off by default) lets a browser have releases
+  with Dolby or DTS sound: the sound becomes AAC as it streams, the video is
+  copied. Plex apps are not affected.
 - Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them.
 
 ## Data folder

@@ -105,9 +105,10 @@ type HLS struct {
 }
 
 type hlsSession struct {
-	file string
-	segs []Segment
-	dir  string
+	file  string
+	audio Audio
+	segs  []Segment
+	dir   string
 
 	mu       sync.Mutex
 	closed   bool
@@ -183,7 +184,7 @@ func (h *HLS) SetDir(dir string) error {
 }
 
 // Open registers a session for file. Segments are produced on demand.
-func (h *HLS) Open(ctx context.Context, id, file string, duration float64) error {
+func (h *HLS) Open(ctx context.Context, id, file string, audio Audio, duration float64) error {
 	segs, err := h.Plan(ctx, file, duration)
 	if err != nil {
 		return err
@@ -197,7 +198,7 @@ func (h *HLS) Open(ctx context.Context, id, file string, duration float64) error
 	}
 	h.mu.Lock()
 	old := h.sessions[id]
-	h.sessions[id] = &hlsSession{file: file, segs: segs, dir: dir, lastUsed: time.Now()}
+	h.sessions[id] = &hlsSession{file: file, audio: audio, segs: segs, dir: dir, lastUsed: time.Now()}
 	h.mu.Unlock()
 	old.close()
 	return nil
@@ -328,11 +329,12 @@ func (s *hlsSession) startLocked(n int) error {
 	}
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	if seek > 0 {
-		args = append(args, "-ss", strconv.FormatFloat(seek, 'f', 3, 64))
+		args = append(args, s.audio.seek(seek)...)
 	}
 	args = append(args, "-copyts")
 	args = append(args, input(s.file)...)
-	args = append(args, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+	args = append(args, s.audio.args()...)
+	args = append(args,
 		"-muxdelay", "0", "-muxpreload", "0", "-f", "segment", "-segment_format", "mpegts",
 		"-segment_start_number", strconv.Itoa(n), "-reset_timestamps", "0")
 	if len(splits) > 0 {

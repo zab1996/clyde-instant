@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,4 +96,43 @@ func waitSegment(ctx context.Context, path, next string, done chan struct{}) err
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Audio is the sound track of a session.
+type Audio struct {
+	Index    int  // the stream's number in the file; 0: its first audio track
+	Convert  bool // to AAC, for a browser that cannot decode it
+	Channels int  // the track's, when converting
+}
+
+// MaxChannels is the most a converted track has: 7.1 becomes 5.1.
+const MaxChannels = 6
+
+// args picks the tracks and says how they are written: copied, except sound
+// that is converted.
+func (a Audio) args() []string {
+	track := "0:a:0"
+	if a.Index > 0 {
+		track = "0:" + strconv.Itoa(a.Index)
+	}
+	out := []string{"-map", "0:v:0", "-map", track, "-c:v", "copy"}
+	if !a.Convert {
+		return append(out, "-c:a", "copy")
+	}
+	ch, rate := min(max(a.Channels, 1), MaxChannels), "192k"
+	if ch > 2 {
+		rate = "384k"
+	}
+	return append(out, "-c:a", "aac", "-b:a", rate, "-ac", strconv.Itoa(ch), "-ar", "48000")
+}
+
+// seek is the option for starting at a time. Converted sound would start
+// exactly there, while copied video starts at the keyframe before it; both
+// must start together.
+func (a Audio) seek(at float64) []string {
+	out := []string{"-ss", strconv.FormatFloat(at, 'f', 3, 64)}
+	if a.Convert {
+		out = append(out, "-noaccurate_seek")
+	}
+	return out
 }

@@ -124,3 +124,32 @@ func TestBrowsersMayBeRepackagedOnly(t *testing.T) {
 		t.Errorf("apps should see no transcoder")
 	}
 }
+
+func TestSoundIsConvertedForBrowsersOnly(t *testing.T) {
+	s := testServer()
+	s.Catalog = remoteMKV() // H.264 with Dolby sound
+	s.DirectPlayOnly = func() bool { return true }
+	s.ConvertBrowserAudio = func() bool { return true }
+	resolves := 0
+	s.Resolve = func(context.Context, *catalog.Movie) error { resolves++; return nil }
+	body := decide(s, "Plex+Web", "Firefox")
+	if resolves != 0 {
+		t.Error("the Version's own release should do for a browser")
+	}
+	for _, want := range []string{`generalDecisionCode="1001"`, `audioCodec="aac"`, `decision="transcode" `, `codec="h264"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("browser: decision lacks %s:\n%s", want, body)
+		}
+	}
+	for _, l := range strings.Split(body, "\n") {
+		if strings.Contains(l, `streamType="1"`) && !strings.Contains(l, `decision="copy"`) {
+			t.Errorf("the video must be copied: %s", l)
+		}
+		if strings.Contains(l, `streamType="2"`) && !strings.Contains(l, `codec="aac"`) {
+			t.Errorf("the sound must become AAC: %s", l)
+		}
+	}
+	if body := decide(s, "Plex+for+Windows", "Windows"); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
+		t.Errorf("an app must not get a conversion:\n%s", body)
+	}
+}

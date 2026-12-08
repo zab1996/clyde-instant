@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/stream"
 )
 
 // Playback modes, as the Status page names them.
@@ -34,6 +35,7 @@ type Session struct {
 	Release, Provider string // empty for local files and before resolving
 	Remote            bool
 	Video, Audio      string
+	AudioOut          string // what the sound is converted to, "" when it is not
 
 	Mode       string
 	State      string // playing, paused, buffering
@@ -42,6 +44,13 @@ type Session struct {
 	Bytes      int64 // sent to the client
 	Started    time.Time
 	LastSeen   time.Time
+}
+
+func audioOut(a stream.Audio) string {
+	if a.Convert {
+		return "AAC"
+	}
+	return ""
 }
 
 // Rate is the average bytes per second sent since the session started.

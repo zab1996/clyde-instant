@@ -71,18 +71,28 @@ type Server struct {
 	// DirectPlayOnly, when it reports true, refuses every conversion,
 	// even a copy remux.
 	DirectPlayOnly func() bool
+	// ConvertBrowserAudio, when it reports true, lets browsers have sound
+	// they cannot decode converted to AAC, also with DirectPlayOnly.
+	ConvertBrowserAudio func() bool
+	// AudioLanguage is the language viewers want (the Version's); optional.
+	AudioLanguage func() string
 
 	mu         sync.Mutex
 	playQueues map[int]*playQueue
 	nextPQ     int
 	prepared   recent // episodes whose next one was got ready
-	subChoices map[subKey]int
+	subChoices map[choiceKey]int
+	audChoices map[choiceKey]int
 	started    recent // titles PlayStarting ran for
 
 	sessions sessions
 }
 
 func (s *Server) directPlayOnly() bool { return s.DirectPlayOnly != nil && s.DirectPlayOnly() }
+
+func (s *Server) convertBrowserAudio() bool {
+	return s.ConvertBrowserAudio != nil && s.ConvertBrowserAudio()
+}
 
 // SetIdentity changes the name and owner shown to clients (settings, claim).
 func (s *Server) SetIdentity(name, owner string) {

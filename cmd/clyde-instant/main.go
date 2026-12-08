@@ -200,9 +200,11 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 			}
 			return marks.For(ctx, m.TMDBID, m.Info())
 		},
-		Authorize:      own.authorize,
-		Viewer:         own.viewer,
-		DirectPlayOnly: func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
+		Authorize:           own.authorize,
+		Viewer:              own.viewer,
+		DirectPlayOnly:      func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
+		ConvertBrowserAudio: func() bool { return cfgStore.Get().Playback.ConvertBrowserAudio },
+		AudioLanguage:       od.audioLanguage,
 	}
 
 	republish := make(chan struct{}, 1)
@@ -236,6 +238,9 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	od.streams = func() []webui.StreamStatus {
 		var out []webui.StreamStatus
 		for _, s := range srv.Sessions() {
+			if s.AudioOut != "" {
+				s.Audio += " → " + s.AudioOut
+			}
 			out = append(out, webui.StreamStatus{Title: s.Title, Year: s.Year, Product: s.Product, Device: s.Device,
 				Platform: s.Platform, Address: s.Address, Mode: s.Mode, State: s.State, Release: s.Release,
 				Provider: providerLabel(s.Provider), Remote: s.Remote, Video: s.Video, Audio: s.Audio, PositionMs: s.PositionMs,
@@ -249,6 +254,9 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		registerIndexers(old.Indexers, cur.Indexers)
 		if renamed(old, cur) {
 			od.resolver.ForgetSearches()
+		}
+		if cur.Playback.ConvertBrowserAudio != old.Playback.ConvertBrowserAudio {
+			od.browserRulesChanged()
 		}
 		if cur.Server.Name != old.Server.Name {
 			srv.SetIdentity(cur.Server.Name, own.get().OwnerUsername)
