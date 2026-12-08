@@ -200,6 +200,8 @@ put it behind a reverse proxy.
 - **Users:** each person's Version and library rows.
 - **Activity:** every title opened or played: releases found, how they were
   ranked, which account served it, and why a browser got a different release.
+  ☆ next to a release **pins** it to that title: it is played first from then
+  on, by every Version that keeps it (the next one plays if it stops working).
 - **Logs:** the live log, with filters and download. **Share logs** uploads it
   with a settings summary to paste.c-net.org for a public link; keys, logins
   and outside addresses are hidden first.
@@ -307,6 +309,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `cache/` | Usenet article cache (size under Settings → Storage; each piece is deleted after 6 hours) |
 | `transcode/` | pieces repackaged or converted for a player that is playing, a few minutes of each film |
 | `budget.json` | today's API use per service |
+| `pins.json` | releases pinned to titles |
 
 Keep it private: it holds your keys.
 

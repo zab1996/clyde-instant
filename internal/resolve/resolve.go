@@ -77,6 +77,8 @@ type Resolver struct {
 	Usenet    Usenet // optional
 	// KitsuID finds an anime's Kitsu id (Torrentio lists anime by it).
 	KitsuID func(ctx context.Context, title string, year int) (int, error)
+	// Pins are the releases the owner chose per title; optional.
+	Pins *Pins
 
 	mu      sync.Mutex
 	cache   map[string]*Resolution
@@ -249,7 +251,8 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		name = fmt.Sprintf("%s S%02dE%02d", m.Title, m.Season, m.Episode)
 	}
 	rec := &Record{Movie: name, Year: m.Year, Version: versionName, At: start, mu: &sync.Mutex{},
-		Client: strings.Trim(opts.Key, " ()"), FallbackFrom: opts.FallbackFrom, FallbackWhy: opts.FallbackWhy}
+		Client: strings.Trim(opts.Key, " ()"), FallbackFrom: opts.FallbackFrom, FallbackWhy: opts.FallbackWhy,
+		Key: TitleKey(m), Pinned: r.Pins.Get(TitleKey(m))}
 	if only != "" {
 		rec.Version += " (failover)"
 	}
@@ -366,6 +369,9 @@ func (r *Resolver) rankFound(rec *Record, m Movie, v rank.Version, f found, only
 		kept[c] = true
 	}
 	options := pairUp(ranked, src)
+	if rec.Pinned != "" && only == "" {
+		options, rec.PinFound = first(options, rec.Pinned)
+	}
 	for _, o := range options {
 		c := o.lead
 		rec.Ranked = append(rec.Ranked, Ranked{Title: c.Title, SizeGB: c.SizeGB, Score: c.Score, Bonus: bonus[c.Title], On: o.on()})

@@ -53,6 +53,8 @@ type App interface {
 	SetActiveVersion(name string) error
 	Library() *library.Library // nil without TMDB
 	Resolve(ctx context.Context, m *catalog.Movie) error
+	// Pin pins a release to a title (resolve.TitleKey); "" unpins.
+	Pin(key, release string) error
 	Keys() map[string]bool // which keys are set
 	SetKey(name, value string) error
 }
@@ -214,6 +216,7 @@ func (s *Server) Handler() http.Handler {
 	page("POST "+prefix+"/users/version", s.usersVersion)
 	page("GET "+prefix+"/log", s.logPage)
 	page("GET "+prefix+"/log/{id}", s.logDetailPage)
+	page("POST "+prefix+"/log/{id}/pin", s.pinRelease)
 	page("GET "+prefix+"/logs", s.logsPage)
 	page("GET "+prefix+"/logs/share", func(w http.ResponseWriter, r *http.Request) { s.logsDownload(w, r, false) })
 	page("POST "+prefix+"/logs/share", s.logsShare)

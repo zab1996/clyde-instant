@@ -39,6 +39,11 @@ type Record struct {
 	// Late are the scrapers that were too slow to be waited for.
 	Late []string
 
+	// Key names the title for pinning (TitleKey); Pinned is the release
+	// pinned to it, "" for none, and PinFound whether it was among the kept.
+	Key, Pinned string
+	PinFound    bool
+
 	mu *sync.Mutex
 }
 

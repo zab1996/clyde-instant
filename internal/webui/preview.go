@@ -91,6 +91,7 @@ func (p *previewApp) RenameVersion(from, to string, v rank.Version) error {
 func (p *previewApp) DeleteVersion(n string) error    { delete(p.versions, n); return nil }
 func (p *previewApp) SetActiveVersion(n string) error { p.active = n; return nil }
 func (p *previewApp) Library() *library.Library       { return p.lib }
+func (p *previewApp) Pin(string, string) error        { return nil }
 func (p *previewApp) Resolve(context.Context, *catalog.Movie) error {
 	return nil
 }

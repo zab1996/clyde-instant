@@ -48,9 +48,21 @@ func (od *onDemand) Streams() []webui.StreamStatus {
 	return od.streams()
 }
 
-func (od *onDemand) Records() []resolve.Record                           { return od.resolver.Records() }
-func (od *onDemand) Record(id int) (resolve.Record, bool)                { return od.resolver.Record(id) }
-func (od *onDemand) Library() *library.Library                           { return od.lib }
+func (od *onDemand) Records() []resolve.Record            { return od.resolver.Records() }
+func (od *onDemand) Record(id int) (resolve.Record, bool) { return od.resolver.Record(id) }
+func (od *onDemand) Library() *library.Library            { return od.lib }
+
+// Pin pins a release to a title ("" unpins). Titles are picked again when
+// next opened, from the searches already made.
+func (od *onDemand) Pin(key, release string) error {
+	if err := od.resolver.Pins.Set(key, release); err != nil {
+		return err
+	}
+	od.mu.Lock()
+	defer od.mu.Unlock()
+	od.versionsChangedLocked()
+	return nil
+}
 func (od *onDemand) Resolve(ctx context.Context, m *catalog.Movie) error { return od.resolve(ctx, m) }
 
 func (od *onDemand) Versions() (map[string]rank.Version, string) {

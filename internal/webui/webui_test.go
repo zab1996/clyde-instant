@@ -26,6 +26,7 @@ type fakeApp struct {
 	versions map[string]rank.Version
 	active   string
 	keys     map[string]string
+	pins     [2]string
 }
 
 func (f *fakeApp) Status(context.Context) Status {
@@ -55,6 +56,7 @@ func (f *fakeApp) RenameVersion(from, to string, v rank.Version) error {
 func (f *fakeApp) DeleteVersion(n string) error                  { delete(f.versions, n); return nil }
 func (f *fakeApp) SetActiveVersion(n string) error               { f.active = n; return nil }
 func (f *fakeApp) Library() *library.Library                     { return nil }
+func (f *fakeApp) Pin(key, release string) error                 { f.pins = [2]string{key, release}; return nil }
 func (f *fakeApp) Resolve(context.Context, *catalog.Movie) error { return nil }
 func (f *fakeApp) Keys() map[string]bool {
 	out := map[string]bool{}

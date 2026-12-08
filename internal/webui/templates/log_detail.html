@@ -11,10 +11,14 @@
 </div>{{end}}
 
 <h2>Ranked releases</h2>
+{{if .R.Pinned}}<div class="note"><b>★ Pinned:</b> {{.R.Pinned}}{{if not .R.PinFound}} <span class="muted">(not among the releases this Version kept, so not used here)</span>{{end}}
+  <form method="post" action="/instant/log/{{.R.ID}}/pin" style="display:inline"><input type="hidden" name="release" value=""><button class="small ghost">Unpin</button></form></div>
+{{else if .R.Ranked}}<p class="muted">★ pins a release to this title: it is played first from now on, by every Version that keeps it. If it stops working, the next one plays.</p>{{end}}
 {{if .R.Ranked}}<div class="table-wrap"><table>
-<tr><th>#</th><th>Release</th><th>Found on</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if .R.Client}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
+<tr><th></th><th>#</th><th>Release</th><th>Found on</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if .R.Client}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
 {{$chosen := .R.Chosen}}
 {{range $i, $r := .R.Ranked}}<tr {{if eq $r.Title $chosen}}class="chosen"{{end}}>
+  <td><form method="post" action="/instant/log/{{$.R.ID}}/pin"><input type="hidden" name="release" value="{{if ne $r.Title $.R.Pinned}}{{$r.Title}}{{end}}"><button class="small ghost" title="{{if eq $r.Title $.R.Pinned}}Unpin{{else}}Pin this release to the title{{end}}">{{if eq $r.Title $.R.Pinned}}★{{else}}☆{{end}}</button></form></td>
   <td class="muted">{{inc $i}}</td><td>{{$r.Title}}</td><td class="muted" style="white-space:nowrap">{{$r.On}}</td><td class="num">{{gb $r.SizeGB}}</td>
   <td class="num"><b>{{score $r.Score.Total}}</b></td>
   <td class="num">{{score $r.Score.Resolution}}</td><td class="num">{{score $r.Score.Size}}</td><td class="num">{{score $r.Score.Bitrate}}</td>

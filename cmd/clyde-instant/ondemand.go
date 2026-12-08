@@ -125,6 +125,10 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 		slog.Warn("tmdb disk cache off", "err", err)
 	}
 	od.resolver = resolve.New(scrape.NewTorrentio(), od.providers(), rank.Settings{FilterTrash: true, ExactTitlePasses: true})
+	var perr error
+	if od.resolver.Pins, perr = resolve.LoadPins(od.path("pins.json")); perr != nil {
+		slog.Warn("pins.json unreadable; starting without pins", "err", perr)
+	}
 	od.resolver.Sources = func() []scrape.Source { return buildSources(od.cfg.Get().ScraperList()) }
 	od.resolver.KitsuID = anime.NewKitsu().ID
 	od.lib = library.New(cat, od.tmdb)

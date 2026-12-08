@@ -2,6 +2,7 @@ package webui
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -44,6 +45,28 @@ func (s *Server) logDetailPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.SliceStable(groups, func(a, b int) bool { return len(groups[a].Titles) > len(groups[b].Titles) })
 	s.render(w, r, "log_detail", map[string]any{"R": rec, "Groups": groups})
+}
+
+// pinRelease pins (or with an empty release, unpins) a release to the
+// record's title.
+func (s *Server) pinRelease(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	rec, ok := s.App.Record(id)
+	page := fmt.Sprintf("%s/log/%d", prefix, id)
+	if !ok {
+		back(w, r, prefix+"/log", "That resolve is no longer in the log")
+		return
+	}
+	rel := r.FormValue("release")
+	if err := s.App.Pin(rec.Key, rel); err != nil {
+		back(w, r, page, "Could not save: "+err.Error())
+		return
+	}
+	msg := "Pinned: played first for this title from now on (when your Version keeps it)"
+	if rel == "" {
+		msg = "Unpinned"
+	}
+	back(w, r, page, msg)
 }
 
 // logsPage shows the recent log; ?format=json&after=N polls for new lines,
