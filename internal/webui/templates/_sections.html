@@ -51,7 +51,7 @@
 <div class="panel-body"><div class="fields">
   <div class="wide"><label for="cache_dir">Cache folder</label>
     <input type="text" id="cache_dir" name="cache_dir" value="{{.C.Storage.CacheDir}}">
-    <div class="help">Holds media already fetched from Usenet, so rewinds and repeat plays don't fetch it again. A fast local disk is best.</div></div>
+    <div class="help">Holds media already fetched from Usenet, so rewinds and repeat plays don't fetch it again. It writes all the time, so a hard drive or memory (tmpfs) is best; avoid an SSD.</div></div>
   <div><label for="cache_max_gb">Cache size (GB)</label>
     <input type="number" id="cache_max_gb" name="cache_max_gb" min="0" value="{{.C.Storage.CacheMaxGB}}">
     <div class="help">Each piece is deleted 6 hours after it was saved, or sooner if the cache is full. 0 turns the cache off and empties it.</div></div>

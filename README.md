@@ -11,6 +11,12 @@ Usenet.
 
 Not affiliated with Plex, Inc.
 
+The idea comes from [Ether](https://github.com/braedonsaunders/ether), which
+does the same and much more (Jellyfin, Emby and other apps, Live TV, a full
+transcoder, plugins). If you want a more feature-rich server, check it out.
+Clyde Instant aims to stay small and simple: Plex apps, Clyde's Versions,
+debrid and Usenet.
+
 ## What it does
 
 - **Whole catalogue in Plex.** Movies and shows from TMDB, with Plex-style
@@ -73,6 +79,11 @@ services:
       - CLYDE_INSTANT_IMAGE_CACHE_DAYS=30  # a poster unused this long is removed
     volumes:
       - ./clyde-instant-data:/data
+      # Usenet cache on a hard drive (see "Where to keep the Usenet cache"):
+      # - /mnt/hdd/clyde-instant-cache:/cache
+    # ...or in memory instead:
+    # tmpfs:
+    #   - /cache:size=4g
     restart: unless-stopped
 ```
 
@@ -101,6 +112,24 @@ Settings → Server):
 
 Use your machine's LAN address, and reach other containers by their address
 rather than `127.0.0.1`.
+
+### Where to keep the Usenet cache
+
+The Usenet cache writes everything that streams, all the time. On an SSD
+that is a lot of wear for little gain, so put it on a **hard drive** or in
+**memory**, not on an SSD:
+
+- **Hard drive:** mount a folder of it at `/cache` (the commented line in the
+  compose file above).
+- **Memory:** use the `tmpfs` lines instead. It is emptied on restart, which
+  costs nothing: the cache only helps rewinds and repeat plays within a few
+  hours.
+
+Then set **Settings → Storage → Cache folder** to `/cache` and **Cache size**
+below what that place holds (for memory, below the `size=`). By default the
+cache is `/data/cache`, inside the data folder. The **Repackaging folder**
+(pieces written while a browser plays or a video is converted) is short-lived
+and can go in the same place.
 
 ### Updating
 

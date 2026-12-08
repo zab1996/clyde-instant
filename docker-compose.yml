@@ -14,4 +14,10 @@ services:
       - CLYDE_INSTANT_IMAGE_CACHE_DAYS=30
     volumes:
       - ./clyde-instant-data:/data
+      # The Usenet cache writes constantly: keep it on a hard drive or in
+      # memory, not an SSD. Use one of these, then set Settings -> Storage ->
+      # Cache folder to /cache (see the README).
+      # - /mnt/hdd/clyde-instant-cache:/cache
+    # tmpfs:
+    #   - /cache:size=4g
     restart: unless-stopped
