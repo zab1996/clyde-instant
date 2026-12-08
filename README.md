@@ -196,9 +196,21 @@ priorities**. Without any, no scraper or indexer is preferred.
 
 ### Watching from outside your home
 
-Add your public address or domain under **Settings → Server → Addresses Plex
-apps connect to** (one URL per line), and forward that port on your router or
-put it behind a reverse proxy.
+Like Plex's Remote Access:
+
+1. On your router, forward a port (any free one, e.g. `20232`) to this
+   machine's listen port (`32450`).
+2. Enter that port under **Settings → Server → Remote access port**.
+
+Clyde Instant then publishes your public address (as plex.tv sees it, kept up
+to date when it changes) with that port, and gets this server's own
+`*.plex.direct` certificate from plex.tv, as a Plex server does, so Plex apps
+connect securely, at home and away. Secure and plain connections share the
+port. Watching away from home in Plex's apps needs Plex Pass (or Remote Watch
+Pass) on the server owner's account, as with any Plex server.
+
+To use a domain of your own instead (behind a reverse proxy), add it under
+**Addresses Plex apps connect to**.
 
 ## Using it
 

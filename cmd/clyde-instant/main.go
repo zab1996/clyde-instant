@@ -217,6 +217,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	}
 
 	republish := make(chan struct{}, 1)
+	rem := newRemote(dataDir, own.tv, func() string { return own.get().ServerToken })
 	var startOnce sync.Once
 	// online starts what needs a claimed server: plex.tv publishing, the
 	// owner's watchlist and the token check.
@@ -224,9 +225,20 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		startOnce.Do(func() {
 			s := own.get()
 			srv.SetIdentity(cfgStore.Get().Server.Name, s.OwnerUsername)
-			go own.tv.KeepPublished(ctx, s.ServerToken, func() (string, int, []string) {
+			go rem.keepCertificate(ctx, republish)
+			go own.tv.KeepPublished(ctx, s.ServerToken, func() (string, int, []string, bool) {
 				c := cfgStore.Get()
-				return c.Server.Name, listenPort(c.Server.Listen), c.Server.Publish
+				uris := c.Server.Publish
+				if u := rem.publicURL(ctx, c.Server.RemotePort); u != "" && !slices.Contains(uris, u) {
+					uris = append(slices.Clone(uris), u)
+				}
+				// The port plex.tv pairs with our public address: the one
+				// forwarded on the router, as PMS registers it.
+				port := listenPort(c.Server.Listen)
+				if c.Server.RemotePort > 0 {
+					port = c.Server.RemotePort
+				}
+				return c.Server.Name, port, uris, rem.secure()
 			}, republish)
 			od.lib.AddSource(sources.NewPlexWatchlist(s.ServerToken, s.MachineID))
 			go confirmServerToken(ctx, own.tv, s.ServerToken)
@@ -261,7 +273,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		return out
 	}
 
-	lis := &listener{}
+	lis := &listener{tls: rem.tlsConfig()}
 	cfgStore.OnChange(func(old, cur config.Config) {
 		registerIndexers(old.Indexers, cur.Indexers)
 		if renamed(old, cur) {
@@ -279,7 +291,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 			}
 		}
 		if cur.Server.Name != old.Server.Name || cur.Server.Listen != old.Server.Listen ||
-			!slices.Equal(cur.Server.Publish, old.Server.Publish) {
+			!slices.Equal(cur.Server.Publish, old.Server.Publish) || cur.Server.RemotePort != old.Server.RemotePort {
 			select {
 			case republish <- struct{}{}:
 			default:

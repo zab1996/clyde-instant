@@ -52,6 +52,11 @@ type Server struct {
 	Name    string   `json:"name"`
 	Listen  string   `json:"listen"`  // host:port for the PMS protocol and web UI
 	Publish []string `json:"publish"` // URLs given to plex.tv for clients
+	// RemotePort is the port forwarded on the router to Listen's port, for
+	// remote access as Plex does it: the public address plex.tv sees is
+	// published with it, and secure plex.direct connections are served.
+	// 0: off.
+	RemotePort int `json:"remote_port,omitempty"`
 	// PlexProduct is the product name registered with plex.tv. Plex apps
 	// only list servers whose product is "Plex Media Server".
 	PlexProduct string `json:"plex_product"`

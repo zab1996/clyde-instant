@@ -189,6 +189,15 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 			c.Server.Name = strings.TrimSpace(r.FormValue("name"))
 			c.Server.Listen = strings.TrimSpace(r.FormValue("listen"))
 			c.Server.Publish = lines(r.FormValue("publish"))
+			port, perr := strconv.Atoi(strings.TrimSpace(r.FormValue("remote_port")))
+			switch {
+			case strings.TrimSpace(r.FormValue("remote_port")) == "":
+				c.Server.RemotePort = 0
+			case perr != nil || port < 1 || port > 65535:
+				return fmt.Errorf("remote access port: a number from 1 to 65535, or empty for off")
+			default:
+				c.Server.RemotePort = port
+			}
 			c.Server.TimeZone = strings.TrimSpace(r.FormValue("time_zone"))
 			return nil
 		})

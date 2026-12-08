@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 // without a restart: it binds the new address first, then closes the old.
 type listener struct {
 	handler http.Handler
+	tls     *tls.Config // when set, secure connections share the port
 
 	mu   sync.Mutex
 	srv  *http.Server
@@ -32,6 +34,9 @@ func (l *listener) Serve(addr string) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	if l.tls != nil {
+		ln = sniff(ln, l.tls)
 	}
 	// No write timeout: a film streams for hours.
 	srv := &http.Server{Handler: l.handler, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}

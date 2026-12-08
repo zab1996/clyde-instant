@@ -246,14 +246,15 @@ func (c *Client) CheckServerToken(ctx context.Context, token string) error {
 	return nil
 }
 
-// Publish tells plex.tv which URIs clients can reach this server on.
-func (c *Client) Publish(ctx context.Context, serverToken string, uris []string) error {
+// Publish tells plex.tv which URIs clients can reach this server on. With
+// https, plex.tv also offers apps each address's secure plex.direct form.
+func (c *Client) Publish(ctx context.Context, serverToken string, uris []string, https bool) error {
 	q := url.Values{}
 	for i, uri := range uris {
 		q.Set(fmt.Sprintf("connections[%d][uri]", i), uri)
 		q.Set(fmt.Sprintf("connections[%d][prefixLength]", i), "0")
 	}
-	q.Set("httpsEnabled", "0")
+	q.Set("httpsEnabled", map[bool]string{true: "1", false: "0"}[https])
 	q.Set("httpsRequired", "0")
 	q.Set("dnsRebindingProtection", "0")
 	u := apiBase + "/api/v2/devices/" + url.PathEscape(c.MachineID) + "?" + q.Encode()
@@ -308,16 +309,16 @@ func (c *Client) RegisterServer(ctx context.Context, serverToken, name string, p
 // KeepPublished registers the server and its connection URLs with plex.tv
 // now and every publishEvery. current is read each time, and a send on wake
 // republishes at once (after a settings change).
-func (c *Client) KeepPublished(ctx context.Context, serverToken string, current func() (name string, port int, uris []string), wake <-chan struct{}) {
+func (c *Client) KeepPublished(ctx context.Context, serverToken string, current func() (name string, port int, uris []string, https bool), wake <-chan struct{}) {
 	for {
-		name, port, uris := current()
+		name, port, uris, https := current()
 		if err := c.RegisterServer(ctx, serverToken, name, port); err != nil {
 			slog.Warn("plex.tv server registration failed", "err", err)
 		}
-		if err := c.Publish(ctx, serverToken, uris); err != nil {
+		if err := c.Publish(ctx, serverToken, uris, https); err != nil {
 			slog.Warn("plex.tv publish failed", "err", err)
 		} else {
-			slog.Info("published to plex.tv", "connections", uris)
+			slog.Info("published to plex.tv", "connections", uris, "secure", https)
 		}
 		select {
 		case <-ctx.Done():
