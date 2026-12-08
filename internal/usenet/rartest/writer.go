@@ -8,9 +8,11 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/binary"
 	"hash/crc32"
+	"unicode/utf16"
 )
 
 // Format constants, kept separate from package archive on purpose so the
@@ -80,6 +82,16 @@ var (
 // member's data is one AES-CBC stream (padded to whole blocks) split over
 // the volumes, and volData counts ciphertext bytes.
 func WriteOptions(v int, members []Member, volData int, opt Options) [][]byte {
+	if v == RAR4 && opt.Password != "" {
+		// RAR 2.9/4: AES-128-CBC with key and IV from the password and an
+		// 8-byte salt (SHA-1, 0x40000 rounds); data padded to whole blocks.
+		key, iv := rar4Keys(opt.Password, rar4Salt)
+		stored := make([]Member, len(members))
+		for i, m := range members {
+			stored[i] = Member{Name: m.Name, Data: encrypt(key, iv, m.Data)}
+		}
+		return write(v, members, stored, volData, nil)
+	}
 	enc := v == RAR5 && opt.Password != ""
 	var fileKey []byte
 	var fileCheck []byte
@@ -211,6 +223,35 @@ func cryptRecord(iv, check []byte) []byte {
 	return append(putVint(nil, uint64(len(r))), r...)
 }
 
+var rar4Salt = []byte{1, 2, 3, 4, 5, 6, 7, 8}
+
+// rar4Keys is RAR 2.9's key derivation, written from the format notes.
+func rar4Keys(password string, salt []byte) (key, iv []byte) {
+	var pw []byte
+	for _, r := range utf16.Encode([]rune(password)) {
+		pw = binary.LittleEndian.AppendUint16(pw, r)
+	}
+	const rounds = 0x40000
+	h := sha1.New()
+	iv = make([]byte, 16)
+	for i := 0; i < rounds; i++ {
+		h.Write(pw)
+		h.Write(salt)
+		h.Write([]byte{byte(i), byte(i >> 8), byte(i >> 16)})
+		if i%(rounds/16) == 0 {
+			iv[i/(rounds/16)] = h.Sum(nil)[19]
+		}
+	}
+	d := h.Sum(nil)
+	key = make([]byte, 16)
+	for w := 0; w < 4; w++ { // each 32-bit word byte-swapped
+		for k := 0; k < 4; k++ {
+			key[w*4+k] = d[w*4+3-k]
+		}
+	}
+	return key, iv
+}
+
 func ivFor(i int) []byte {
 	iv := make([]byte, 16)
 	binary.LittleEndian.PutUint64(iv, uint64(i)*0x9e3779b97f4a7c15+1)
@@ -271,12 +312,13 @@ func write(v int, members, stored []Member, volData int, out5 func(*bytes.Buffer
 			writeRAR4Main(&b, multi, vi == 0)
 			for _, p := range pieces {
 				m := members[p.m]
-				part := m.Data[p.from:p.to]
+				part := stored[p.m].Data[p.from:p.to]
 				crc := crc32.ChecksumIEEE(part)
 				if !p.splitAfter {
 					crc = crc32.ChecksumIEEE(m.Data) // last part carries the whole file's CRC
 				}
-				writeRAR4File(&b, m.Name, part, len(m.Data), crc, p.splitBefore, p.splitAfter)
+				encrypted := len(stored[p.m].Data) != len(m.Data) || !bytes.Equal(stored[p.m].Data, m.Data)
+				writeRAR4File(&b, m.Name, part, len(m.Data), crc, p.splitBefore, p.splitAfter, encrypted)
 			}
 			writeRAR4End(&b, !last, vi)
 		} else {
@@ -324,8 +366,11 @@ func writeRAR4Main(b *bytes.Buffer, multi, first bool) {
 	rar4Block(b, rar4Main, flags, make([]byte, 6))
 }
 
-func writeRAR4File(b *bytes.Buffer, name string, part []byte, unp int, crc uint32, before, after bool) {
+func writeRAR4File(b *bytes.Buffer, name string, part []byte, unp int, crc uint32, before, after, encrypted bool) {
 	flags := uint16(rar4LongBlock)
+	if encrypted {
+		flags |= 0x0004 | 0x0400 // password, salt follows the name
+	}
 	if before {
 		flags |= rar4FileSplitBef
 	}
@@ -344,6 +389,9 @@ func writeRAR4File(b *bytes.Buffer, name string, part []byte, unp int, crc uint3
 	le.PutUint16(body[19:], uint16(len(name)))
 	le.PutUint32(body[21:], 0x20) // archive attribute
 	body = append(body, name...)
+	if encrypted {
+		body = append(body, rar4Salt...)
+	}
 	rar4Block(b, rar4File, flags, body)
 	b.Write(part)
 }

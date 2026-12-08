@@ -4,17 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"fmt"
 	"io"
-	"path"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/javi11/sevenzip"
-
-	"github.com/zab1996/clyde-instant/internal/epmatch"
 )
 
 // 7z sets: name.7z, or a plain byte split name.7z.001, .002, ... Members
@@ -73,92 +67,6 @@ func biggest7zSet(files []File, t Target) []File {
 		return a < b
 	})
 	return best
-}
-
-func open7z(ctx context.Context, src fetcher, set []File, password string, t Target) (*Media, error) {
-	vols, err := openVolumes(ctx, src, set)
-	if err != nil {
-		return nil, err
-	}
-	cat := &multiReader{}
-	for _, v := range vols {
-		cat.add(v, 0, v.Size())
-	}
-	r, err := sevenzip.NewReaderWithPassword(&ctxReader{ctx: ctx, r: cat}, cat.size, password)
-	if err != nil {
-		if headersEncrypted(cat) {
-			if password == "" {
-				return nil, fmt.Errorf("%w: 7z with encrypted headers and no password in the NZB", ErrUnsupported)
-			}
-			return nil, fmt.Errorf("%w: the NZB's password does not open the 7z", ErrUnsupported)
-		}
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, fmt.Errorf("7z: %w", err)
-	}
-	infos, err := r.ListFilesWithOffsets()
-	if err != nil {
-		return nil, fmt.Errorf("7z listing: %w", err)
-	}
-	// Where each folder's (encrypted) stream starts: its first file's offset.
-	folderStart := map[int]int64{}
-	for _, fi := range infos {
-		if st, ok := folderStart[fi.FolderIndex]; !ok || fi.Offset < st {
-			folderStart[fi.FolderIndex] = fi.Offset
-		}
-	}
-	var vids []int
-	for i, fi := range infos {
-		if !strings.HasSuffix(fi.Name, "/") && epmatch.IsVideo(fi.Name) && !strings.Contains(strings.ToLower(fi.Name), "sample") {
-			vids = append(vids, i)
-		}
-	}
-	if t.episode() && len(vids) > 1 {
-		var named []int
-		for _, i := range vids {
-			if t.is(infos[i].Name) {
-				named = append(named, i)
-			}
-		}
-		vids = named
-	}
-	pick := -1
-	for _, i := range vids {
-		if pick < 0 || infos[i].Size > infos[pick].Size {
-			pick = i
-		}
-	}
-	if pick < 0 {
-		return nil, fmt.Errorf("%w: no video inside the 7z", ErrUnsupported)
-	}
-	fi := infos[pick]
-	size := int64(fi.Size)
-	var media io.ReaderAt
-	switch {
-	case fi.Compressed:
-		return nil, fmt.Errorf("%w: compressed 7z", ErrUnsupported)
-	case fi.Encrypted && password == "":
-		return nil, fmt.Errorf("%w: encrypted 7z and no password in the NZB", ErrUnsupported)
-	case fi.Encrypted:
-		start := folderStart[fi.FolderIndex]
-		skip := fi.Offset - start
-		n := roundBlock(skip + size)
-		if start < 0 || start+n > cat.size || (fi.PackedSize > 0 && n > int64(fi.PackedSize)) {
-			return nil, fmt.Errorf("7z: %s lies past the end of its volumes", fi.Name)
-		}
-		d, err := newDecrypted(io.NewSectionReader(cat, start, n), sevenZipKey(password, fi.AESSalt, fi.KDFIterations), fi.AESIV, skip, size, n)
-		if err != nil {
-			return nil, err
-		}
-		media = d
-	default:
-		if fi.Offset < 0 || fi.Offset+size > cat.size {
-			return nil, fmt.Errorf("7z: %s lies past the end of its volumes", fi.Name)
-		}
-		media = io.NewSectionReader(cat, fi.Offset, size)
-	}
-	return &Media{Name: path.Base(fi.Name), Size: size, ReaderAt: media, Check: sampleVolumes(vols)}, nil
 }
 
 // headersEncrypted reports whether a 7z's header is itself encrypted (7z

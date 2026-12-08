@@ -41,6 +41,7 @@ type SegFile struct {
 
 	mu    sync.Mutex
 	ahead map[int]time.Time // when an article's readahead last started
+	holes *holes            // set for played media: see holes.go
 
 	// read rate, for the readahead depth
 	winStart time.Time
@@ -92,6 +93,9 @@ func (f *SegFile) locate(ctx context.Context, off int64) (int, *Article, error) 
 		}
 		a, err := f.article(ctx, i, true)
 		if err != nil {
+			if z, ok := f.conceal(ctx, i, off, err); ok {
+				return i, z, nil
+			}
 			return 0, nil, err
 		}
 		end := a.Begin + int64(len(a.Data))
@@ -183,6 +187,12 @@ func (f *SegFile) Readahead() int {
 // for again only after aheadAgain: by then a rewind or a second viewing may
 // need it when the cache has already dropped it.
 func (f *SegFile) prefetch(from int) {
+	f.mu.Lock()
+	playing := f.holes != nil
+	f.mu.Unlock()
+	if !playing {
+		return
+	}
 	depth := f.Readahead()
 	now := f.clock()
 	for i := from; i < from+depth && i < len(f.segs); i++ {

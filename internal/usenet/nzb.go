@@ -66,6 +66,7 @@ func ParseNZB(r io.Reader) (*NZB, error) {
 	var x xmlNZB
 	dec := xml.NewDecoder(r)
 	dec.Strict = false
+	dec.CharsetReader = charsetReader
 	if err := dec.Decode(&x); err != nil {
 		return nil, fmt.Errorf("nzb: %w", err)
 	}
@@ -114,4 +115,23 @@ func nameFromSubject(subject string) string {
 		}
 	}
 	return strings.TrimSpace(subject)
+}
+
+// charsetReader reads the single-byte encodings some indexers declare
+// (ISO-8859-1, Windows-1252, ASCII) as UTF-8. Release names are ASCII in
+// practice, so Windows-1252's few extra characters are read as Latin-1.
+func charsetReader(label string, r io.Reader) (io.Reader, error) {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "iso-8859-1", "iso8859-1", "latin1", "l1", "windows-1252", "cp1252", "us-ascii", "ascii":
+		b, err := io.ReadAll(r)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]rune, len(b))
+		for i, c := range b {
+			out[i] = rune(c)
+		}
+		return strings.NewReader(string(out)), nil
+	}
+	return nil, fmt.Errorf("nzb: unsupported encoding %q", label)
 }

@@ -35,9 +35,12 @@ debrid and Usenet.
   add-on (Comet, MediaFusion, AIOStreams, ...).
 - **Usenet:** streamed directly from your providers (balanced by speed or in
   priority order), searched on your Newznab indexers. Plain videos, RAR and
-  7z sets (password-protected ones too, with the NZB's password), and
-  obfuscated posts (names recovered from yEnc headers or the PAR2 index).
-  Compressed archives can't be streamed and are skipped.
+  7z sets (password-protected ones too, with the NZB's password, and an
+  archive inside an archive), and obfuscated posts (names recovered from
+  yEnc headers or the PAR2 index). Compressed archives can't be streamed
+  and are skipped. A few articles gone from every provider play as a brief
+  glitch instead of stopping the film; more than that moves the play to
+  another copy of the same release (another indexer's, or a debrid torrent).
 - **Fallback Versions:** when a Version has nothing playable, its fallback is
   used, as in Clyde.
 - **Per person:** each person (you, your Plex Home and friends you share

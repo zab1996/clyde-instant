@@ -16,7 +16,8 @@ type option struct {
 	names   []string        // the copies' titles
 	torrent *scrape.Result
 	nzb     *scrape.Result
-	hashed  chan struct{} // closed once a .torrent link was read; nil: no need
+	spares  []*scrape.Result // other indexers' NZBs of it, for when one breaks
+	hashed  chan struct{}    // closed once a .torrent link was read; nil: no need
 }
 
 func (o *option) on() string {
@@ -85,4 +86,25 @@ func pairUp(ranked []*rank.Candidate, src map[*rank.Candidate]scrape.Result) []*
 		}
 	}
 	return out
+}
+
+// addSpares gives each option the other indexers' NZBs of its release, which
+// ranking dropped as repeats of one title: when the NZB playing breaks, one
+// of these is the same file from another post.
+func addSpares(options []*option, dropped []*rank.Candidate, src map[*rank.Candidate]scrape.Result) {
+	for _, c := range dropped {
+		if c.Protocol != "nzb" {
+			continue
+		}
+		key := releaseKey(c.Title)
+		for _, o := range options {
+			if o.nzb != nil && releaseKey(o.lead.Title) == key && sameSize(c.SizeGB, o.lead.SizeGB) {
+				res := src[c]
+				if res.NZBURL != o.nzb.NZBURL {
+					o.spares = append(o.spares, &res)
+				}
+				break
+			}
+		}
+	}
 }

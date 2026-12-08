@@ -351,6 +351,9 @@ func TestReadaheadRunsAgainLater(t *testing.T) {
 	}
 	count(1, "open")
 	f.prefetch(1)
+	count(1, "before it is chosen to play") // only the first article, read by Open
+	play("x", []*SegFile{f})
+	f.prefetch(1)
 	count(1+minReadahead, "first read")
 	f.prefetch(1)
 	time.Sleep(20 * time.Millisecond)
@@ -363,3 +366,14 @@ func TestReadaheadRunsAgainLater(t *testing.T) {
 type fetchFunc func(id string) (*Article, error)
 
 func (f fetchFunc) Fetch(_ context.Context, id string, _ bool) (*Article, error) { return f(id) }
+
+func TestParseLatin1NZB(t *testing.T) {
+	doc := "<?xml version=\"1.0\" encoding=\"iso-8859-1\"?>\n<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\"><file subject=\"[1/1] - &quot;Caf\xe9.mkv&quot; yEnc (1/1)\"><segments><segment bytes=\"10\" number=\"1\">a@b</segment></segments></file></nzb>"
+	nzb, err := ParseNZB(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(nzb.Files) != 1 || nzb.Files[0].Name != "Café.mkv" {
+		t.Errorf("files = %+v", nzb.Files)
+	}
+}

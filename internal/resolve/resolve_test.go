@@ -216,3 +216,41 @@ func TestUsenetResultsCarryTheEpisode(t *testing.T) {
 		t.Errorf("result is for S%02dE%02d (%d), want S02E03 (15)", n.Season, n.Episode, n.Absolute)
 	}
 }
+
+// copies is a Usenet whose stream URLs name the NZB, as each opened copy
+// gets its own.
+type copies struct{ *fakeUsenet }
+
+func (c copies) Open(ctx context.Context, r scrape.Result) (*Resolution, error) {
+	res, err := c.fakeUsenet.Open(ctx, r)
+	if res != nil {
+		res.URL += "?" + r.NZBURL
+	}
+	return res, err
+}
+
+// A copy that broke during play is left out when the release is looked for
+// again: another indexer's copy of the same release takes over.
+func TestBrokenCopyIsLeftOut(t *testing.T) {
+	title := "Inception.2010.1080p.BluRay.x264-SPARKS"
+	u := copies{&fakeUsenet{results: []scrape.Result{
+		{Title: title, SizeGB: 10, Source: "Geek", NZBURL: "geek"},
+		{Title: title, SizeGB: 10, Source: "Slug", NZBURL: "slug"},
+	}}}
+	r := New(scrape.NewTorrentio(), nil, rank.Settings{})
+	r.Usenet = u
+	v := rank.Version{"max_resolution": "1080p"}
+	first, err := r.Resolve(context.Background(), inception, "v", v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Broke(first.URL)
+	again, err := r.Again(context.Background(), inception, "v", v, "", title)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.URL == first.URL {
+		t.Errorf("the broken copy was opened again: %s", again.URL)
+	}
+	r.Broke("http://not-ours") // unknown links change nothing
+}

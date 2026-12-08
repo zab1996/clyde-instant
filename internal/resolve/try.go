@@ -61,10 +61,18 @@ func copyKey(res *scrape.Result) string {
 	return res.TorrentURL
 }
 
-// untried leaves out what an earlier ranking already tried.
+// untried leaves out what an earlier ranking already tried, and NZBs that
+// broke during play.
 func (t *trial) untried(options []*option) []*option {
 	var out []*option
 	for _, o := range options {
+		for o.nzb != nil && t.r.isBroken(copyKey(o.nzb)) {
+			t.rec.attempt(o.lead.Title, "usenet", "skipped: this copy broke during play")
+			o.nzb = nil
+			if len(o.spares) > 0 { // the same release from another indexer
+				o.nzb, o.spares = o.spares[0], o.spares[1:]
+			}
+		}
 		if o.torrent != nil && t.tried[copyKey(o.torrent)] {
 			o.torrent = nil
 		}
@@ -177,6 +185,9 @@ func (t *trial) batch(ctx context.Context, options []*option) (*Resolution, floa
 			}
 		}
 		out, attemptErrs := r.tryRelease(ctx, eligible, checks, res, o.nzb)
+		if out != nil && out.Provider == "usenet" && o.nzb != nil {
+			out.nzb = copyKey(o.nzb)
+		}
 		for prov, err := range attemptErrs {
 			if errors.Is(err, errNotCached) {
 				rec.attempt(c.Title, prov, err.Error())

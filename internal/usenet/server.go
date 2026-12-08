@@ -3,10 +3,12 @@ package usenet
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +78,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// A part that cannot be read fails before any byte is sent: the caller
+	// can still move to another copy of the release, which it cannot once
+	// the answer has started. A break later ends the connection, and the
+	// player's next request for the rest lands here.
+	if off := rangeStart(r.Header.Get("Range")); off < m.Size {
+		var b [1]byte
+		if _, err := m.ReadAt(b[:], off); err != nil && !errors.Is(err, io.EOF) {
+			slog.Warn("usenet: cannot read the requested part", "file", m.Name, "offset", off, "err", err)
+			http.Error(w, "usenet: "+err.Error(), http.StatusBadGateway)
+			return
+		}
+	}
 	rs := io.NewSectionReader(m.ReaderAt, 0, m.Size)
 	http.ServeContent(w, r, m.Name, time.Time{}, rs)
+}
+
+// rangeStart is where a "bytes=N-..." request starts; 0 otherwise.
+func rangeStart(h string) int64 {
+	spec, ok := strings.CutPrefix(strings.TrimSpace(h), "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return 0
+	}
+	from, _, _ := strings.Cut(spec, "-")
+	n, err := strconv.ParseInt(strings.TrimSpace(from), 10, 64)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }

@@ -426,6 +426,9 @@ func (od *onDemand) refresh(ctx context.Context, m *catalog.Movie) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer cancel()
+	// A Usenet copy that failed is left out: another copy of the same
+	// release takes over (same size, so the player's offsets still hold).
+	od.resolver.Broke(m.StreamURL())
 	res, err := od.resolver.Again(ctx, target(m), pick.Version, v, optsKey, release)
 	if err != nil {
 		return err

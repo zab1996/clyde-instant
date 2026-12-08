@@ -11,8 +11,8 @@ import (
 	"unicode/utf16"
 )
 
-// Password-protected archives (7z, RAR5) keep stored members as one AES-256-CBC
-// stream. Any offset can be read: block b decrypts with ciphertext block b-1
+// Password-protected archives (7z, RAR5: AES-256; RAR 2.9/4: AES-128) keep
+// stored members as one AES-CBC stream. Any offset can be read: block b decrypts with ciphertext block b-1
 // (or the IV for block 0) as its chaining value. Ported from Clyde's
 // built-in engine (internal/stream/decrypt.go, internal/archive/crypto.go).
 
@@ -27,7 +27,7 @@ type decrypted struct {
 }
 
 func newDecrypted(src io.ReaderAt, key, iv []byte, skip, size, enc int64) (*decrypted, error) {
-	if len(key) != 32 || len(iv) != aes.BlockSize {
+	if (len(key) != 16 && len(key) != 32) || len(iv) != aes.BlockSize {
 		return nil, fmt.Errorf("%w: unusual encryption (key %d, IV %d bytes)", ErrUnsupported, len(key), len(iv))
 	}
 	if size < 0 || skip < 0 || skip+size > enc {

@@ -131,12 +131,19 @@ func TestSevenZipSets(t *testing.T) {
 	}
 }
 
-func TestEncryptedRAR5Streams(t *testing.T) {
+func TestEncryptedRARStreams(t *testing.T) {
 	movie := randomData(300_003)
-	for _, hdr := range []bool{false, true} {
-		t.Run(fmt.Sprintf("headers encrypted %v", hdr), func(t *testing.T) {
-			vols := rartest.WriteOptions(rartest.RAR5, []rartest.Member{{Name: "Movie.2026.1080p.mkv", Data: movie}}, 64_000,
-				rartest.Options{Password: "s3cr3t", EncryptHeaders: hdr})
+	for _, tc := range []struct {
+		name string
+		v    int
+		hdr  bool
+	}{{"RAR5", rartest.RAR5, false}, {"RAR5 headers encrypted", rartest.RAR5, true}, {"RAR4", rartest.RAR4, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			vols := rartest.WriteOptions(tc.v, []rartest.Member{{Name: "Movie.2026.1080p.mkv", Data: movie}}, 64_000,
+				rartest.Options{Password: "s3cr3t", EncryptHeaders: tc.hdr})
+			if tc.v == rartest.RAR4 {
+				extractsWith7z(t, vols, "s3cr3t", "Movie.2026.1080p.mkv", movie)
+			}
 			var files []posted
 			for i, v := range vols {
 				name := fmt.Sprintf("movie.part%02d.rar", i+1)
@@ -227,5 +234,78 @@ func TestUnnamedVideoByItsFirstBytes(t *testing.T) {
 	}
 	if m.Size != int64(len(mkv)) {
 		t.Errorf("size %d", m.Size)
+	}
+}
+
+// extractsWith7z proves a written fixture is real: 7-Zip, an independent
+// reader, must extract the member byte-exact with the password.
+func extractsWith7z(t *testing.T, vols [][]byte, password, name string, want []byte) {
+	t.Helper()
+	bin, err := exec.LookPath("7z")
+	if err != nil {
+		t.Log("7z not installed: fixture not checked")
+		return
+	}
+	dir := t.TempDir()
+	for i, v := range vols {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("set.part%02d.rar", i+1)), v, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(dir, "out")
+	cmd := exec.Command(bin, "x", "-y", "-p"+password, "-o"+out, filepath.Join(dir, "set.part01.rar"))
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("7z cannot extract the fixture: %v\n%s", err, b)
+	}
+	got, err := os.ReadFile(filepath.Join(out, name))
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("7z extracted something else (%v)", err)
+	}
+}
+
+// Archives inside archives: the outer set holds the inner set's volumes.
+func TestNestedArchives(t *testing.T) {
+	movie := randomData(200_001)
+	inner := rartest.Write(rartest.RAR5, []rartest.Member{{Name: "Movie.2026.mkv", Data: movie}}, 64_000)
+	var innerMembers []rartest.Member
+	innerFiles := map[string][]byte{}
+	for i, v := range inner {
+		name := fmt.Sprintf("inner.part%d.rar", i+1)
+		innerMembers = append(innerMembers, rartest.Member{Name: name, Data: v})
+		innerFiles[name] = v
+	}
+	rarVols := func(vols [][]byte, prefix string) []posted {
+		var out []posted
+		for i, v := range vols {
+			name := fmt.Sprintf("%s.part%02d.rar", prefix, i+1)
+			out = append(out, posted{subject: name, yenc: name, data: v})
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		what     string
+		files    func(t *testing.T) []posted
+		password string
+	}{
+		{"RAR in RAR", func(*testing.T) []posted {
+			return rarVols(rartest.Write(rartest.RAR5, innerMembers, 90_000), "outer")
+		}, ""},
+		{"RAR in encrypted RAR", func(*testing.T) []posted {
+			return rarVols(rartest.WriteOptions(rartest.RAR5, innerMembers, 90_000, rartest.Options{Password: "pw"}), "outer")
+		}, "pw"},
+		{"RAR in 7z", func(t *testing.T) []posted {
+			return sevenZip(t, innerFiles, "-mx=0", "-v100k")
+		}, ""},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			src, nzb := post(tc.files(t), tc.password)
+			m, err := Open(context.Background(), src, nzb, Target{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.Name != "Movie.2026.mkv" || !bytes.Equal(readAll(t, m), movie) {
+				t.Errorf("got %s, or bytes that differ", m.Name)
+			}
+		})
 	}
 }

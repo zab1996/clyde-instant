@@ -59,6 +59,8 @@ type Resolution struct {
 	// added: this resolve put the torrent on the account, so it may be
 	// removed again. One that was there before belongs to the owner.
 	added bool
+	// nzb is the NZB a Usenet resolution was opened from (see Broke).
+	nzb string
 }
 
 // Usenet finds and opens Usenet releases. Results carry NZBURL.
@@ -84,6 +86,8 @@ type Resolver struct {
 
 	mu      sync.Mutex
 	cache   map[string]*Resolution
+	nzbOf   map[string]string    // stream URL -> NZB, for Usenet resolutions
+	broken  map[string]time.Time // NZBs that broke during play
 	group   map[string]*call
 	round   int // part of both maps' keys; see ForgetPicks
 	records records
@@ -219,6 +223,39 @@ func (r *Resolver) Again(ctx context.Context, m Movie, versionName string, v ran
 	return res, nil
 }
 
+// brokenFor is how long a copy that broke during play is left out.
+const brokenFor = 6 * time.Hour
+
+// Broke says the Usenet stream at url stopped playing (articles gone past
+// what can be played over): its NZB is left out when the release is looked
+// for again, so another copy (another indexer's, or a debrid torrent of the
+// same release) takes over. Debrid links are not marked: a fresh link for
+// the same torrent is what fixes those.
+func (r *Resolver) Broke(url string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	nzb, ok := r.nzbOf[url]
+	if !ok {
+		return
+	}
+	if r.broken == nil {
+		r.broken = map[string]time.Time{}
+	}
+	for k, at := range r.broken {
+		if time.Since(at) > brokenFor {
+			delete(r.broken, k)
+		}
+	}
+	r.broken[nzb] = time.Now()
+}
+
+func (r *Resolver) isBroken(nzb string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	at, ok := r.broken[nzb]
+	return ok && time.Since(at) <= brokenFor
+}
+
 // enough is how many releases must pass the Version before slow scrapers are
 // no longer waited for.
 const enough = 3
@@ -318,6 +355,14 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		return nil, t.err()
 	}
 	out.At = time.Now()
+	if out.nzb != "" {
+		r.mu.Lock()
+		if r.nzbOf == nil || len(r.nzbOf) >= 1000 {
+			r.nzbOf = map[string]string{}
+		}
+		r.nzbOf[out.URL] = out.nzb
+		r.mu.Unlock()
+	}
 	rec.Chosen, rec.Provider = out.Release, out.Provider
 	slog.Info("resolved", "movie", name, "version", versionName, "release", out.Release,
 		"provider", out.Provider, "score", score, "took", time.Since(start).Round(time.Millisecond))
@@ -371,6 +416,13 @@ func (r *Resolver) rankFound(rec *Record, m Movie, v rank.Version, f found, only
 		kept[c] = true
 	}
 	options := pairUp(ranked, src)
+	var dropped []*rank.Candidate
+	for _, c := range cands {
+		if c.Reason == "" && !kept[c] {
+			dropped = append(dropped, c)
+		}
+	}
+	addSpares(options, dropped, src)
 	if rec.Pinned != "" && only == "" {
 		options, rec.PinFound = first(options, rec.Pinned)
 	}

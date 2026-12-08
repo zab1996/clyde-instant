@@ -6,16 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"path"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
-
-	"github.com/javi11/rardecode/v2"
 
 	"github.com/zab1996/clyde-instant/internal/epmatch"
 )
@@ -98,16 +94,32 @@ func Open(ctx context.Context, src fetcher, nzb *NZB, t Target) (*Media, error) 
 		if err != nil {
 			return nil, err
 		}
+		play(sf.Name, []*SegFile{sf})
 		return &Media{Name: sf.Name, Size: sf.Size(), ReaderAt: sf,
 			Check: func(ctx context.Context) error { return sf.Check(ctx, 6) }}, nil
 	}
-	switch {
-	case len(set) > 0 && rarBytes >= sevenBytes:
-		return openRAR(ctx, src, set, nzb.Password, t)
-	case len(set7z) > 0:
-		return open7z(ctx, src, set7z, nzb.Password, t)
+	open := openRAR
+	if len(set) == 0 || rarBytes < sevenBytes {
+		set, open = set7z, open7z
 	}
-	return nil, fmt.Errorf("%w: no video, RAR or 7z set", ErrUnsupported)
+	if len(set) == 0 {
+		return nil, fmt.Errorf("%w: no video, RAR or 7z set", ErrUnsupported)
+	}
+	sfs, err := openVolumes(ctx, src, set)
+	if err != nil {
+		return nil, err
+	}
+	vols := make([]volume, len(sfs))
+	for i, sf := range sfs {
+		vols[i] = volume{name: path.Base(set[i].Name), r: sf, size: sf.Size()}
+	}
+	m, err := open(ctx, vols, nzb.Password, t, 0)
+	if err != nil {
+		return nil, err
+	}
+	m.Check = sampleVolumes(sfs)
+	play(m.Name, sfs)
+	return m, nil
 }
 
 // onlyEpisode keeps the files named for the episode when there are several
@@ -308,98 +320,22 @@ func openVolumes(ctx context.Context, src fetcher, set []File) ([]*SegFile, erro
 }
 
 // sampleVolumes checks the first, a middle and the last volume, a few
-// articles each.
+// articles each, all at once.
 func sampleVolumes(used []*SegFile) func(context.Context) error {
 	return func(ctx context.Context) error {
-		for _, i := range []int{0, len(used) / 2, len(used) - 1} {
-			if err := used[i].Check(ctx, 2); err != nil {
-				return err
+		pick := map[int]bool{0: true, len(used) / 2: true, len(used) - 1: true}
+		errs := make(chan error, len(pick))
+		for i := range pick {
+			go func() { errs <- used[i].Check(ctx, 2) }()
+		}
+		var first error
+		for range pick {
+			if err := <-errs; err != nil && first == nil {
+				first = err
 			}
 		}
-		return nil
+		return first
 	}
-}
-
-func openRAR(ctx context.Context, src fetcher, set []File, password string, t Target) (*Media, error) {
-	vols, err := openVolumes(ctx, src, set)
-	if err != nil {
-		return nil, err
-	}
-	fsys := volumeFS{}
-	for i, v := range vols {
-		fsys[path.Base(set[i].Name)] = v
-	}
-	opts := []rardecode.Option{rardecode.FileSystem(fsys), rardecode.SkipCheck}
-	if password != "" {
-		opts = append(opts, rardecode.Password(password))
-	}
-	infos, err := rardecode.ListArchiveInfo(path.Base(set[0].Name), opts...)
-	if err != nil {
-		if password == "" && strings.Contains(strings.ToLower(err.Error()), "password") {
-			return nil, fmt.Errorf("%w: encrypted RAR and no password in the NZB", ErrUnsupported)
-		}
-		return nil, fmt.Errorf("rar: %w", err)
-	}
-	var pick *rardecode.ArchiveFileInfo
-	var vids []int
-	for i := range infos {
-		if epmatch.IsVideo(infos[i].Name) {
-			vids = append(vids, i)
-		}
-	}
-	if t.episode() && len(vids) > 1 {
-		// One archive holding a whole season.
-		var named []int
-		for _, i := range vids {
-			if t.is(infos[i].Name) {
-				named = append(named, i)
-			}
-		}
-		vids = named
-	}
-	for _, i := range vids {
-		if pick == nil || infos[i].TotalUnpackedSize > pick.TotalUnpackedSize {
-			pick = &infos[i]
-		}
-	}
-	switch {
-	case pick == nil:
-		return nil, fmt.Errorf("%w: no video inside the archive", ErrUnsupported)
-	case !pick.AllStored:
-		return nil, fmt.Errorf("%w: compressed archive (%s)", ErrUnsupported, pick.CompressionMethod)
-	case pick.AnyEncrypted && password == "":
-		return nil, fmt.Errorf("%w: encrypted RAR and no password in the NZB", ErrUnsupported)
-	}
-	mr := &multiReader{}
-	var used []*SegFile
-	for _, p := range pick.Parts {
-		v, ok := fsys[path.Base(p.Path)]
-		if !ok {
-			return nil, fmt.Errorf("rar: volume %s not in the NZB", p.Path)
-		}
-		mr.add(v, p.DataOffset, p.PackedSize)
-		used = append(used, v)
-	}
-	var media io.ReaderAt = mr
-	if pick.AnyEncrypted {
-		// RAR5: one AES-256-CBC stream over every part, padded to whole
-		// blocks; RAR4's older scheme is not streamed.
-		first := pick.Parts[0]
-		if len(first.AesKey) != 32 || len(first.AesIV) != 16 {
-			return nil, fmt.Errorf("%w: RAR4 encryption", ErrUnsupported)
-		}
-		if mr.size != roundBlock(pick.TotalUnpackedSize) {
-			return nil, fmt.Errorf("rar: encrypted parts add up to %d bytes, want %d", mr.size, roundBlock(pick.TotalUnpackedSize))
-		}
-		d, err := newDecrypted(mr, first.AesKey, first.AesIV, 0, pick.TotalUnpackedSize, mr.size)
-		if err != nil {
-			return nil, err
-		}
-		media = d
-	} else if mr.size != pick.TotalUnpackedSize {
-		return nil, fmt.Errorf("rar: parts add up to %d bytes, file is %d", mr.size, pick.TotalUnpackedSize)
-	}
-	return &Media{Name: path.Base(pick.Name), Size: pick.TotalUnpackedSize, ReaderAt: media, Check: sampleVolumes(used)}, nil
 }
 
 // multiReader joins byte ranges of several volumes into one file.
@@ -440,44 +376,3 @@ func (m *multiReader) ReadAt(p []byte, off int64) (int, error) {
 	}
 	return n, nil
 }
-
-// volumeFS lets rardecode open volumes by name; reads go to Usenet, so
-// listing the archive only fetches the articles holding headers.
-type volumeFS map[string]*SegFile
-
-func (v volumeFS) Open(name string) (fs.File, error) {
-	sf, ok := v[path.Base(name)]
-	if !ok {
-		// Volume names can differ in case from what rardecode derives.
-		for k, f := range v {
-			if strings.EqualFold(k, path.Base(name)) {
-				sf, ok = f, true
-				break
-			}
-		}
-	}
-	if !ok {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
-	}
-	return &volFile{sf: sf, r: io.NewSectionReader(sf, 0, sf.Size())}, nil
-}
-
-type volFile struct {
-	sf *SegFile
-	r  *io.SectionReader
-}
-
-func (f *volFile) Read(p []byte) (int, error)                { return f.r.Read(p) }
-func (f *volFile) ReadAt(p []byte, off int64) (int, error)   { return f.r.ReadAt(p, off) }
-func (f *volFile) Seek(off int64, whence int) (int64, error) { return f.r.Seek(off, whence) }
-func (f *volFile) Close() error                              { return nil }
-func (f *volFile) Stat() (fs.FileInfo, error)                { return volInfo{f.sf}, nil }
-
-type volInfo struct{ sf *SegFile }
-
-func (i volInfo) Name() string       { return path.Base(i.sf.Name) }
-func (i volInfo) Size() int64        { return i.sf.Size() }
-func (i volInfo) Mode() fs.FileMode  { return 0o444 }
-func (i volInfo) ModTime() time.Time { return time.Time{} }
-func (i volInfo) IsDir() bool        { return false }
-func (i volInfo) Sys() any           { return nil }
