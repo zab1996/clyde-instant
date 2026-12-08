@@ -41,14 +41,8 @@ Not affiliated with Plex, Inc.
 
 ## Install with Docker (recommended)
 
-The image is published to the GitHub Container Registry. While the repository
-is private, log in once with a GitHub token that has `read:packages`:
-
-```sh
-echo "$GITHUB_TOKEN" | docker login ghcr.io -u <your-github-user> --password-stdin
-```
-
-Then create a `docker-compose.yml`:
+The image is published to the GitHub Container Registry as
+`ghcr.io/zab1996/clyde-instant`. Create a `docker-compose.yml`:
 
 ```yaml
 services:
