@@ -122,6 +122,8 @@ type Server struct {
 	Claim   func(ctx context.Context, userToken string) error
 	// SessionsPath keeps web sign-ins across restarts (hashes only).
 	SessionsPath string
+	// Viewers are the people who may use the server, the owner first.
+	Viewers func(ctx context.Context) ([]Viewer, error)
 	// Logs is the recent log, for the Logs page (nil: no page content).
 	Logs *logbuf.Ring
 

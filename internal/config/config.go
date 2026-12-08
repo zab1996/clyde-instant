@@ -225,12 +225,7 @@ func (c Config) clone() Config {
 	if c.Scrapers != nil { // empty (all removed) stays distinct from nil (defaults)
 		out.Scrapers = append(make([]Scraper, 0, len(c.Scrapers)), c.Scrapers...)
 	}
-	if c.Rows.Movies != nil {
-		out.Rows.Movies = append(make([]LibraryRow, 0, len(c.Rows.Movies)), c.Rows.Movies...)
-	}
-	if c.Rows.TV != nil {
-		out.Rows.TV = append(make([]LibraryRow, 0, len(c.Rows.TV)), c.Rows.TV...)
-	}
+	out.Rows = c.Rows.clone()
 	out.Subs.Languages = append([]string(nil), c.Subs.Languages...)
 	return out
 }

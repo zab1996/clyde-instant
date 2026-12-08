@@ -131,6 +131,9 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 	log.Info("playing", "movie", "Simpsons Roasting on an Open Fire", "provider", "torbox", "client", "browser")
 	log.Error("hls open failed", "err", "signal: killed")
 	s := &Server{App: app, Config: store, MachineID: "4f0c2b7e9d1a", Claimed: func() bool { return true }, Logs: ring,
+		Viewers: func(context.Context) ([]Viewer, error) {
+			return []Viewer{{"1", "Owner"}, {"2", "Alex"}, {"3", "Sam"}}, nil
+		},
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	h := s.Handler()
 	const id = "preview"

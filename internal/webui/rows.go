@@ -3,7 +3,9 @@ package webui
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +20,20 @@ type rowView struct {
 	KindLabel, Detail string
 }
 
+// Viewer is a person who may use the server, by plex.tv account id.
+type Viewer struct{ ID, Name string }
+
+type viewerTab struct {
+	Viewer
+	Own bool // has rows of their own
+}
+
 type rowsData struct {
+	User             string // "" everyone
+	UserName         string
+	Tabs             []viewerTab
+	MoviesOwn, TVOwn bool
+
 	Movies, TV                  []rowView
 	Kinds                       []config.RowKind
 	MovieGenres, TVGenres       []tmdb.Named
@@ -37,9 +52,16 @@ func nameOf(list []tmdb.Named, id int) string {
 
 // rowsPageData gathers the rows and the genre and service names (from TMDB,
 // cached a day; empty without a TMDB key).
-func (s *Server) rowsPageData(ctx context.Context) rowsData {
+func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 	c := s.Config.Get()
 	d := rowsData{Kinds: config.RowKinds, Region: c.RowRegion()}
+	for _, v := range s.rowViewers(ctx) {
+		_, own := c.Rows.Users[v.ID]
+		d.Tabs = append(d.Tabs, viewerTab{v, own})
+		if v.ID == user {
+			d.User, d.UserName = v.ID, v.Name
+		}
+	}
 	if lib := s.App.Library(); lib != nil && lib.TMDB != nil {
 		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 		defer cancel()
@@ -88,13 +110,65 @@ func (s *Server) rowsPageData(ctx context.Context) rowsData {
 		}
 		return out
 	}
-	d.Movies = view(false, c.RowsFor("movies"))
-	d.TV = view(true, c.RowsFor("tv"))
+	var movies, tv []config.LibraryRow
+	movies, d.MoviesOwn = c.RowsForUser("movies", d.User)
+	tv, d.TVOwn = c.RowsForUser("tv", d.User)
+	d.Movies, d.TV = view(false, movies), view(true, tv)
 	return d
 }
 
-// saveRows changes one library's rows: toggle, up, down, rename, delete,
-// add, reset; or the streaming region.
+// rowViewers are the people rows can be set for: who plex.tv lists now, and
+// anyone with saved rows (so those stay reachable if plex.tv cannot be asked
+// or the person left).
+func (s *Server) rowViewers(ctx context.Context) []Viewer {
+	var out []Viewer
+	if s.Viewers != nil {
+		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		vs, err := s.Viewers(ctx)
+		if err != nil {
+			slog.Warn("cannot list Plex Home members", "err", err)
+		}
+		out = append(out, vs...)
+	}
+	known := map[string]bool{}
+	for _, v := range out {
+		known[v.ID] = true
+	}
+	var saved []Viewer
+	for id, u := range s.Config.Get().Rows.Users {
+		if !known[id] {
+			saved = append(saved, Viewer{id, u.Name})
+		}
+	}
+	sort.Slice(saved, func(i, j int) bool { return saved[i].Name < saved[j].Name })
+	return append(out, saved...)
+}
+
+// reorder puts rows in the order of ids; rows not named (added meanwhile in
+// another tab) keep their place at the end.
+func reorder(rows []config.LibraryRow, ids []string) []config.LibraryRow {
+	out := make([]config.LibraryRow, 0, len(rows))
+	used := map[string]bool{}
+	for _, id := range ids {
+		for _, r := range rows {
+			if r.ID == id && !used[id] {
+				used[id] = true
+				out = append(out, r)
+			}
+		}
+	}
+	for _, r := range rows {
+		if !used[r.ID] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// saveRows changes one library's rows, for everyone or one viewer: toggle,
+// order, rename, delete, add, reset; or the streaming region. A viewer's
+// first change copies everyone's rows, which they then keep as their own.
 func (s *Server) saveRows(r *http.Request) (string, error) {
 	section := r.FormValue("library")
 	if section != "tv" {
@@ -102,13 +176,25 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 	}
 	action, id := r.FormValue("action"), r.FormValue("id")
 	msg := "Rows saved"
+	user, name := r.FormValue("user"), ""
+	if user != "" {
+		for _, v := range s.rowViewers(r.Context()) {
+			if v.ID == user {
+				name = v.Name
+			}
+		}
+		if name == "" {
+			return "", fmt.Errorf("no such person")
+		}
+	}
 	err := s.Config.Update(func(c *config.Config) error {
 		if action == "region" {
 			c.Rows.Region = strings.ToUpper(strings.TrimSpace(r.FormValue("region")))
 			msg = "Region saved"
 			return nil
 		}
-		rows := append([]config.LibraryRow{}, c.RowsFor(section)...)
+		current, _ := c.RowsForUser(section, user)
+		rows := append([]config.LibraryRow{}, current...)
 		at := -1
 		for i, x := range rows {
 			if x.ID == id {
@@ -119,6 +205,11 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 		case "reset":
 			rows = nil
 			msg = "Rows reset to the defaults"
+			if user != "" {
+				msg = name + " sees everyone's rows again"
+			}
+		case "order":
+			rows = reorder(rows, strings.Split(r.FormValue("order"), ","))
 		case "add":
 			row, err := rowFromForm(r, section)
 			if err != nil {
@@ -134,14 +225,6 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 			switch action {
 			case "toggle":
 				rows[at].Enabled = !rows[at].Enabled
-			case "up":
-				if at > 0 {
-					rows[at-1], rows[at] = rows[at], rows[at-1]
-				}
-			case "down":
-				if at < len(rows)-1 {
-					rows[at+1], rows[at] = rows[at], rows[at+1]
-				}
 			case "rename":
 				if t := strings.TrimSpace(r.FormValue("title")); t != "" {
 					rows[at].Title = t
@@ -151,11 +234,7 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 				msg = "Row removed"
 			}
 		}
-		if section == "tv" {
-			c.Rows.TV = rows
-		} else {
-			c.Rows.Movies = rows
-		}
+		c.SetRows(section, user, name, rows)
 		return nil
 	})
 	return msg, err

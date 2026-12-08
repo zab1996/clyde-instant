@@ -414,7 +414,13 @@ func TestLibraryRowsSettings(t *testing.T) {
 		t.Fatalf("after add: %+v", got)
 	}
 	id := got[n].ID
-	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"up"}, "id": {id}})
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"order"}, "order": {func() string {
+		ids := []string{}
+		for _, r := range got[:n-1] {
+			ids = append(ids, r.ID)
+		}
+		return strings.Join(append(ids, id, got[n-1].ID), ",")
+	}()}})
 	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"toggle"}, "id": {id}})
 	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"rename"}, "id": {id}, "title": {"Cartoons"}})
 	got = rows()

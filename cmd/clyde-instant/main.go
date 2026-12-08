@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -251,6 +252,26 @@ func (o *owner) authorize(ctx context.Context, token string) (bool, error) {
 	return ok, nil
 }
 
+// viewers are the accounts that may use the server: the owner first, then
+// the Plex Home members by name.
+func (o *owner) viewers(ctx context.Context) ([]webui.Viewer, error) {
+	st := o.get()
+	if st.ServerToken == "" {
+		return nil, nil
+	}
+	out := []webui.Viewer{{ID: strconv.FormatInt(st.OwnerID, 10), Name: st.OwnerUsername}}
+	home, err := o.tv.HomeUsers(ctx, st.ServerToken)
+	for id, name := range home {
+		if id != st.OwnerID {
+			out = append(out, webui.Viewer{ID: strconv.FormatInt(id, 10), Name: name})
+		} else if name != "" {
+			out[0].Name = name
+		}
+	}
+	sort.Slice(out[1:], func(i, j int) bool { return strings.ToLower(out[i+1].Name) < strings.ToLower(out[j+1].Name) })
+	return out, err
+}
+
 // viewer is the account a token belongs to; the server token is the owner.
 func (o *owner) viewer(ctx context.Context, token string) int64 {
 	st := o.get()
@@ -355,7 +376,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		Resolve:      od.resolve,
 		PlayStarting: od.subs.playStarting,
 		Watchlist:    wl.For,
-		LibraryRows:  od.libraryRows(wl),
+		LibraryRows:  od.libraryRows(wl, own.viewer),
 		Images:       od.images,
 		Refresh:      od.refresh,
 		Markers: func(ctx context.Context, m *catalog.Movie) []markers.Marker {
@@ -445,6 +466,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	ui := &webui.Server{App: od, Authorize: own.ownerOnly, MachineID: st.MachineID, Config: cfgStore,
 		SessionsPath: filepath.Join(dataDir, "ui_sessions.json"),
 		Logs:         logRing,
+		Viewers:      own.viewers,
 		Claimed:      own.claimed,
 		Claim: func(ctx context.Context, userToken string) error {
 			tok, err := own.tv.ClaimToken(ctx, userToken)

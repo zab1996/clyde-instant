@@ -138,15 +138,21 @@
 {{define "sec_rows"}}
 <div class="note">These are the rows Plex apps show at the top of the <b>Movies</b> and <b>TV Shows</b> libraries, in this order. Turn rows off, rename them, or add your own: a genre, a streaming service, a range of years, a custom mix, or a public TMDB list. Each row is refreshed at most once an hour.</div>
 {{$d := .Rows}}
-{{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Return" .Return}}
-{{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Return" .Return}}
-<form method="post" action="/instant/settings/rows" class="panel">
+{{if $d.Tabs}}<nav class="tabs" aria-label="Whose rows">
+  <a class="{{if not $d.User}}current{{end}}" href="/instant/settings?section=rows">Everyone</a>
+  {{range $d.Tabs}}<a class="{{if eq .ID $d.User}}current{{end}}" href="/instant/settings?section=rows&amp;user={{.ID}}">{{.Name}}{{if .Own}} <span class="pill accent">own rows</span>{{end}}</a>{{end}}
+</nav>
+<p class="panel-desc" style="margin:0 0 14px">{{if $d.User}}What <b>{{$d.UserName}}</b> sees. Until you change a library here it follows Everyone; after that it keeps its own rows, and changes to Everyone no longer reach it.
+  {{else}}What people see unless they have rows of their own. Pick a person to give them different rows.{{end}}</p>{{end}}
+{{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.MoviesOwn}}
+{{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.TVOwn}}
+{{if not $d.User}}<form method="post" action="/instant/settings/rows" class="panel">
 <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="action" value="region">
 <div class="panel-head"><h2>Streaming region</h2></div>
 <div class="panel-body"><div class="fields"><div><label>Country</label><input type="text" name="region" value="{{$d.Region}}" maxlength="2" style="text-transform:uppercase">
   <div class="help">Two letters (US, GB, CA, DE...): which country's catalogue "Streaming service" rows show.</div></div></div></div>
 <div class="panel-foot"><button class="primary small">Save region</button></div>
-</form>
+</form>{{end}}
 <script>
 function rowFields(sel) {
   const form = sel.closest("form"), k = sel.value;
@@ -156,36 +162,95 @@ function rowFields(sel) {
   form.querySelector(".kind-help").textContent = help;
 }
 document.querySelectorAll("select[name=kind]").forEach(rowFields);
+
+// Drag a row by its handle (mouse or touch), or focus the handle and use the
+// arrow keys. The order is saved as soon as the row is dropped.
+document.querySelectorAll("tbody[data-library]").forEach(body => {
+  const status = body.closest(".panel").querySelector(".order-status");
+  const order = () => [...body.querySelectorAll("tr[data-id]")].map(r => r.dataset.id).join(",");
+  let saved = order(), queue = Promise.resolve(), timer;
+  function save() {
+    const now = order();
+    if (now === saved) return;
+    saved = now;
+    status.className = "order-status muted"; status.textContent = "Saving…";
+    queue = queue.then(async () => {
+      try {
+        const r = await fetch("/instant/settings/rows", {method: "POST", headers: {Accept: "application/json"},
+          body: new URLSearchParams({action: "order", library: body.dataset.library, user: body.dataset.user, order: now})});
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.message);
+        if (body.dataset.user && body.dataset.own !== "true") { location.reload(); return; } // now their own rows
+        status.textContent = "Order saved";
+      } catch (e) {
+        saved = ""; // the next drop tries again
+        status.className = "order-status bad"; status.textContent = "Order not saved. Reload the page and try again.";
+      }
+    });
+  }
+  body.querySelectorAll(".drag").forEach(handle => {
+    const row = handle.closest("tr");
+    handle.addEventListener("pointerdown", ev => {
+      if (ev.button) return;
+      ev.preventDefault(); handle.focus();
+      row.classList.add("dragging");
+      // The neighbours move around the row, so the row itself never leaves
+      // the page and the pointer stays with it.
+      const move = e => {
+        if (e.pointerId !== ev.pointerId) return;
+        const prev = row.previousElementSibling, next = row.nextElementSibling;
+        if (prev) { const b = prev.getBoundingClientRect(); if (e.clientY < b.top + b.height / 2) row.after(prev); }
+        if (next) { const b = next.getBoundingClientRect(); if (e.clientY > b.top + b.height / 2) row.before(next); }
+        if (e.clientY < 80) scrollBy(0, -12); else if (e.clientY > innerHeight - 40) scrollBy(0, 12);
+      };
+      const stop = e => {
+        if (e.pointerId !== ev.pointerId) return;
+        removeEventListener("pointermove", move); removeEventListener("pointerup", stop); removeEventListener("pointercancel", stop);
+        row.classList.remove("dragging"); save();
+      };
+      addEventListener("pointermove", move); addEventListener("pointerup", stop); addEventListener("pointercancel", stop);
+    });
+    handle.addEventListener("keydown", ev => {
+      const prev = row.previousElementSibling, next = row.nextElementSibling;
+      if (ev.key === "ArrowUp" && prev) row.after(prev);
+      else if (ev.key === "ArrowDown" && next) row.before(next);
+      else return;
+      ev.preventDefault(); clearTimeout(timer); timer = setTimeout(save, 500);
+    });
+  });
+});
 </script>
 {{end}}
 
 {{define "rows_panel"}}
 <div class="panel">
-<div class="panel-head"><h2>{{.Title}}</h2>
-  <div class="right"><form method="post" action="/instant/settings/rows" onsubmit="return confirm('Reset {{.Title}} rows to the defaults?')">
-    <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}">
-    <button class="small" name="action" value="reset">Reset to defaults</button></form></div></div>
+<div class="panel-head"><h2>{{.Title}}</h2>{{if .User}}<span class="pill{{if .Own}} accent{{end}}">{{if .Own}}own rows{{else}}same as Everyone{{end}}</span>{{end}}
+  <span class="order-status muted" role="status" style="font-size:12px"></span>
+  {{if or (not .User) .Own}}<div class="right"><form method="post" action="/instant/settings/rows" onsubmit="return confirm(this.dataset.ask)"
+    data-ask="{{if .User}}Remove {{.UserName}}'s own {{.Title}} rows and follow Everyone again?{{else}}Reset {{.Title}} rows to the defaults?{{end}}">
+    <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}"><input type="hidden" name="user" value="{{.User}}">
+    <button class="small" name="action" value="reset">{{if .User}}Follow Everyone again{{else}}Reset to defaults{{end}}</button></form></div>{{end}}</div>
 <div class="table-wrap"><table>
-<tr><th style="width:56px">On</th><th>Row</th><th>Kind</th><th></th></tr>
-{{$lib := .Library}}{{$ret := .Return}}
-{{range $i, $r := .Rows}}<tr{{if not $r.Enabled}} style="opacity:.5"{{end}}>
-  <td><form method="post" action="/instant/settings/rows"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}">
+<thead><tr><th style="width:34px"></th><th style="width:56px">On</th><th>Row</th><th>Kind</th><th></th></tr></thead>
+{{$lib := .Library}}{{$ret := .Return}}{{$user := .User}}
+<tbody data-library="{{.Library}}" data-user="{{.User}}" data-own="{{.Own}}">
+{{range $i, $r := .Rows}}<tr data-id="{{$r.ID}}"{{if not $r.Enabled}} class="row-off"{{end}}>
+  <td><button type="button" class="drag" title="Drag to reorder" aria-label="Move {{$r.Title}}: drag, or use the up and down arrow keys">⠿</button></td>
+  <td><form method="post" action="/instant/settings/rows"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}">
     <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="toggle">
     <input type="checkbox" {{if $r.Enabled}}checked{{end}} onchange="this.form.submit()" title="Show this row"></form></td>
   <td><form method="post" action="/instant/settings/rows" class="actions" style="flex-wrap:nowrap">
-    <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}">
+    <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}">
     <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="rename">
     <input type="text" name="title" value="{{$r.Title}}" style="max-width:260px;height:30px" onchange="this.form.submit()"></form></td>
   <td>{{$r.KindLabel}}{{with $r.Detail}}<div class="muted">{{.}}</div>{{end}}</td>
   <td><form method="post" action="/instant/settings/rows" class="actions" style="justify-content:flex-end">
-    <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="id" value="{{$r.ID}}">
-    <button class="small" name="action" value="up" title="Move up" {{if eq $i 0}}disabled{{end}}>↑</button>
-    <button class="small" name="action" value="down" title="Move down">↓</button>
+    <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}"><input type="hidden" name="id" value="{{$r.ID}}">
     <button class="small danger" name="action" value="delete" onclick="return confirm('Remove {{$r.Title}}?')">Remove</button></form></td>
-</tr>{{else}}<tr><td colspan="4" class="muted">No rows: the library shows only its full list.</td></tr>{{end}}
-</table></div>
+</tr>{{else}}<tr><td colspan="5" class="muted">No rows: the library shows only its full list.</td></tr>{{end}}
+</tbody></table></div>
 <form method="post" action="/instant/settings/rows" style="border-top:1px solid var(--line)">
-<input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}"><input type="hidden" name="action" value="add">
+<input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}"><input type="hidden" name="user" value="{{.User}}"><input type="hidden" name="action" value="add">
 <div class="panel-body"><h3 class="panel-title" style="margin-bottom:12px">Add a row</h3><div class="fields">
   <div><label>Kind</label><select name="kind" onchange="rowFields(this)">
     {{$tv := eq .Library "tv"}}{{range .Kinds}}{{if or (and $tv .TV) (and (not $tv) .Movies)}}<option value="{{.Kind}}" data-help="{{.Help}}" {{if eq .Kind "genre"}}selected{{end}}>{{.Label}}</option>{{end}}{{end}}</select>

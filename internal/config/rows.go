@@ -20,12 +20,85 @@ type LibraryRow struct {
 	List     string `json:"list,omitempty"` // TMDB list id
 }
 
-// LibraryRows are the rows of both libraries; nil lists mean the defaults.
+// LibraryRows are the rows of both libraries. A nil list means the defaults;
+// an empty one means no rows, so neither is dropped from the JSON.
 type LibraryRows struct {
-	Movies []LibraryRow `json:"movies,omitempty"`
-	TV     []LibraryRow `json:"tv,omitempty"`
+	Movies []LibraryRow `json:"movies"`
+	TV     []LibraryRow `json:"tv"`
+	// Users are the viewers with rows of their own, by plex.tv account id.
+	Users map[string]UserRows `json:"users,omitempty"`
 	// Region is the country streaming services are looked up in (US, GB...).
 	Region string `json:"region,omitempty"`
+}
+
+// UserRows are one viewer's own rows; a nil list follows everyone's.
+type UserRows struct {
+	Name   string       `json:"name"`
+	Movies []LibraryRow `json:"movies"`
+	TV     []LibraryRow `json:"tv"`
+}
+
+func cloneRows(rows []LibraryRow) []LibraryRow {
+	if rows == nil {
+		return nil
+	}
+	return append(make([]LibraryRow, 0, len(rows)), rows...)
+}
+
+func (r LibraryRows) clone() LibraryRows {
+	out := LibraryRows{Movies: cloneRows(r.Movies), TV: cloneRows(r.TV), Region: r.Region}
+	if r.Users != nil {
+		out.Users = make(map[string]UserRows, len(r.Users))
+		for id, u := range r.Users {
+			out.Users[id] = UserRows{Name: u.Name, Movies: cloneRows(u.Movies), TV: cloneRows(u.TV)}
+		}
+	}
+	return out
+}
+
+// RowsForUser is what a viewer sees in a library, and whether those rows are
+// their own rather than everyone's. user "" is everyone.
+func (c Config) RowsForUser(section, user string) (rows []LibraryRow, own bool) {
+	if u, ok := c.Rows.Users[user]; ok && user != "" {
+		rows = u.Movies
+		if section == "tv" {
+			rows = u.TV
+		}
+		if rows != nil {
+			return rows, true
+		}
+	}
+	return c.RowsFor(section), false
+}
+
+// SetRows saves a library's rows for everyone (user "") or one viewer. nil
+// goes back to the defaults, or for a viewer to everyone's rows.
+func (c *Config) SetRows(section, user, name string, rows []LibraryRow) {
+	if user == "" {
+		if section == "tv" {
+			c.Rows.TV = rows
+		} else {
+			c.Rows.Movies = rows
+		}
+		return
+	}
+	u := c.Rows.Users[user]
+	if name != "" {
+		u.Name = name
+	}
+	if section == "tv" {
+		u.TV = rows
+	} else {
+		u.Movies = rows
+	}
+	if u.Movies == nil && u.TV == nil {
+		delete(c.Rows.Users, user)
+		return
+	}
+	if c.Rows.Users == nil {
+		c.Rows.Users = map[string]UserRows{}
+	}
+	c.Rows.Users[user] = u
 }
 
 // RowKind describes a kind of row for the settings page.

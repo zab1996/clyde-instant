@@ -135,7 +135,11 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	data["S"] = st
 	data["IndexerUse"] = indexerUse(st)
 	if cur.Key == "rows" {
-		data["Rows"] = s.rowsPageData(r.Context())
+		rows := s.rowsPageData(r.Context(), r.URL.Query().Get("user"))
+		data["Rows"] = rows
+		if rows.User != "" {
+			data["Return"] = prefix + "/settings?section=rows&user=" + url.QueryEscape(rows.User)
+		}
 	}
 	switch cur.Key {
 	case "debrid":
@@ -339,6 +343,15 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if strings.Contains(r.Header.Get("Accept"), "application/json") { // dragged rows save in place
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			msg = "Not saved: " + err.Error()
+		}
+		json.NewEncoder(w).Encode(map[string]string{"message": msg})
+		return
+	}
 	if err != nil {
 		back(w, r, ret, "Not saved: "+err.Error())
 		return
@@ -354,7 +367,7 @@ func stripEdit(ret string) string {
 	}
 	var kept []string
 	for _, kv := range strings.Split(q, "&") {
-		if !strings.HasPrefix(kv, "usenet=") && !strings.HasPrefix(kv, "indexer=") && !strings.HasPrefix(kv, "msg=") {
+		if !strings.HasPrefix(kv, "usenet=") && !strings.HasPrefix(kv, "indexer=") && !strings.HasPrefix(kv, "scraper=") && !strings.HasPrefix(kv, "msg=") {
 			kept = append(kept, kv)
 		}
 	}

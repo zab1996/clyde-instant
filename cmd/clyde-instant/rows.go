@@ -2,17 +2,20 @@ package main
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/zab1996/clyde-instant/internal/pms"
 )
 
-// libraryRows are a library's enabled rows, in order, for one viewer.
-func (od *onDemand) libraryRows(wl *watchlists) func(ctx context.Context, section, token string) []pms.LibraryRow {
+// libraryRows are a library's enabled rows, in order, for one viewer: their
+// own when they have any, else everyone's. viewer maps a token to its account.
+func (od *onDemand) libraryRows(wl *watchlists, viewer func(context.Context, string) int64) func(ctx context.Context, section, token string) []pms.LibraryRow {
 	return func(ctx context.Context, section, token string) []pms.LibraryRow {
 		c := od.cfg.Get()
 		lib := od.lib
 		var out []pms.LibraryRow
-		for _, r := range c.RowsFor(section) {
+		rows, _ := c.RowsForUser(section, strconv.FormatInt(viewer(ctx, token), 10))
+		for _, r := range rows {
 			if !r.Enabled {
 				continue
 			}

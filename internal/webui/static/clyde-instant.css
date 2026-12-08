@@ -311,3 +311,12 @@ main.wide { max-width: none; padding: 0; }
 .lv-debug .ll { color: #6b7280; } .lv-info .ll { color: #60a5fa; } .lv-warn .ll { color: var(--amber); } .lv-error .ll { color: var(--bad); }
 .lv-warn .lm { color: #f5d38a; } .lv-error .lm { color: #fca5a5; }
 .hide-req .log-line.req { display: none; }
+
+/* --- library rows: drag to reorder ---------------------------------------- */
+.drag { padding: 4px 7px; background: none; border-color: transparent; color: var(--muted); font-size: 16px; line-height: 1; cursor: grab; touch-action: none; }
+.drag:hover, .drag:focus-visible { color: var(--text-hi); border-color: var(--line); }
+.drag:focus-visible { outline: 2px solid var(--accent); }
+tr.dragging td { background: var(--accent-soft); }
+tr.dragging { outline: 1px solid var(--accent); outline-offset: -1px; user-select: none; }
+tr.dragging .drag { cursor: grabbing; }
+tr.row-off td:not(:first-child) { opacity: .5; }
