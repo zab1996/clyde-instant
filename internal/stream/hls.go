@@ -21,9 +21,9 @@ import (
 // Two ffmpeg behaviours shape this (measured on MKV, see docs/decisions.md):
 //   - input -ss X lands on the last keyframe at or before roughly X-0.1s, so
 //     to start on keyframe k ffmpeg is asked for a point inside k's gap;
-//   - the segment muxer's -segment_times are relative to the first output
-//     packet, which with -copyts is keyframe k (audio may lead it by a few ms,
-//     which only moves a split point earlier than its keyframe).
+//   - the segment muxer's -segment_times count from the first output packet
+//     (6.1) or from zero (5.1), which with -copyts is not the same after a
+//     seek; splitsFromZero finds out which.
 
 // minSegmentSeconds groups short keyframe intervals into one segment.
 const minSegmentSeconds = 4.0
@@ -323,9 +323,13 @@ func (s *hlsSession) startLocked(n int) error {
 	if n == 0 {
 		seek = 0
 	}
+	from := seg.Start
+	if splitsFromZero() {
+		from = 0
+	}
 	var splits []string
 	for _, later := range s.segs[n+1:] {
-		splits = append(splits, strconv.FormatFloat(later.Start-seg.Start, 'f', 3, 64))
+		splits = append(splits, strconv.FormatFloat(later.Start-from, 'f', 3, 64))
 	}
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	if seek > 0 {
@@ -337,6 +341,10 @@ func (s *hlsSession) startLocked(n int) error {
 	args = append(args,
 		"-muxdelay", "0", "-muxpreload", "0", "-f", "segment", "-segment_format", "mpegts",
 		"-segment_start_number", strconv.Itoa(n), "-reset_timestamps", "0")
+	// A cut waits for a keyframe at its time or later. Times are rounded and the
+	// sound can start a frame before or after the picture, so without some room
+	// a cut can miss its own keyframe.
+	args = append(args, "-segment_time_delta", "0.1")
 	if len(splits) > 0 {
 		args = append(args, "-segment_times", strings.Join(splits, ","))
 	} else {

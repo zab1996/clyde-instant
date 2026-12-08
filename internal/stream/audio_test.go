@@ -65,7 +65,7 @@ func TestConvertedSoundStaysWithThePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	segs, _ := h.SessionSegments("s")
-	for _, n := range []int{0, 1, 2, 9, 10, 4} {
+	for _, n := range []int{0, 1, 2, 9, 10, 11, 4, 5, 6, 12, 13, 3, 4} {
 		p, err := h.Segment(ctx, "s", n)
 		if err != nil {
 			t.Fatalf("segment %d: %v", n, err)

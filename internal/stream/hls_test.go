@@ -59,7 +59,7 @@ func TestHLSSegmentsStartWhereThePlaylistSays(t *testing.T) {
 	}
 
 	// Sequential playback, then a seek far ahead, then a seek back.
-	for _, n := range []int{0, 1, 2, len(segs) - 2, 1} {
+	for _, n := range []int{0, 1, 2, len(segs) - 2, 1, 3, 4, 2, 3, 4, 5} {
 		path, err := h.Segment(ctx, "s1", n)
 		if err != nil {
 			t.Fatalf("segment %d: %v", n, err)
