@@ -53,6 +53,22 @@ type Movie struct {
 	streamURL         string
 	release, provider string
 	sidecars          []Sidecar
+	pickedFor         string // the client class the release was picked for ("" any app)
+}
+
+// SetPickedFor records which kind of client the current release was chosen
+// for ("browser" when narrowed to what a browser plays).
+func (m *Movie) SetPickedFor(class string) {
+	m.mu.Lock()
+	m.pickedFor = class
+	m.mu.Unlock()
+}
+
+// PickedFor is the kind of client the current release was chosen for.
+func (m *Movie) PickedFor() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.pickedFor
 }
 
 // Sidecar is an external subtitle file offered beside the media.

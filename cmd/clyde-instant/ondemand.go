@@ -15,6 +15,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/anime"
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/debrid"
 	"github.com/zab1996/clyde-instant/internal/library"
@@ -197,6 +198,10 @@ func target(m *catalog.Movie) resolve.Movie {
 	return t
 }
 
+// browserTries bounds how many releases are probed for a browser before
+// giving up (each costs a debrid add and a probe).
+const browserTries = 4
+
 func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	name, v := od.activeVersion()
 	if v == nil {
@@ -204,26 +209,47 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
-	res, err := od.resolver.Resolve(ctx, target(m), name, v)
-	if err != nil {
-		return err
+	class := pms.ClientClass(ctx)
+	opts := resolve.Options{}
+	if class == compat.Browser && od.cfg.Get().Playback.DirectPlayOnly {
+		opts = resolve.Options{Key: " (browser)", Exclude: map[string]bool{},
+			Allow: func(title string) (bool, string, float64) { return compat.NameAllows(class, title) }}
 	}
-	info, err := catalog.Probe(ctx, res.URL)
-	if err != nil {
-		slog.Warn("probe of resolved stream failed; using placeholder media", "movie", m.Title, "err", err)
-		info = catalog.Placeholder(m.Runtime)
-		info.Placeholder = false
-		info.Size = res.Size
+	for try := 1; ; try++ {
+		res, err := od.resolver.ResolveWith(ctx, target(m), name, v, opts)
+		if err != nil {
+			if opts.Allow != nil {
+				return fmt.Errorf("no release this browser can play directly (direct play only): %w", err)
+			}
+			return err
+		}
+		info, err := catalog.Probe(ctx, res.URL)
+		if err != nil {
+			slog.Warn("probe of resolved stream failed; using placeholder media", "movie", m.Title, "err", err)
+			info = catalog.Placeholder(m.Runtime)
+			info.Placeholder = false
+			info.Size = res.Size
+		}
+		if info.Size == 0 {
+			info.Size = res.Size
+		}
+		if ok, why := compat.Playable(class, info); !ok && opts.Allow != nil {
+			slog.Info("release not playable in a browser as it is; trying the next", "movie", m.Title, "release", res.Release, "why", why)
+			od.resolver.Forget(target(m), name+opts.Key)
+			opts.Exclude[res.Release] = true
+			if try >= browserTries {
+				return fmt.Errorf("none of %d releases tried plays in a browser as it is (last: %s)", try, why)
+			}
+			continue
+		}
+		m.SetStream(res.URL, info)
+		m.SetOrigin(res.Release, res.Provider)
+		m.SetPickedFor(map[bool]string{true: string(compat.Browser), false: ""}[opts.Allow != nil])
+		od.subs.resolved(m)
+		slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
+			"container", info.Container, "size", info.Size, "client", map[bool]string{true: "browser", false: "app"}[class == compat.Browser])
+		return nil
 	}
-	if info.Size == 0 {
-		info.Size = res.Size
-	}
-	m.SetStream(res.URL, info)
-	m.SetOrigin(res.Release, res.Provider)
-	od.subs.resolved(m)
-	slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
-		"container", info.Container, "size", info.Size)
-	return nil
 }
 
 // refresh is same-release failover: a fresh link for the release already

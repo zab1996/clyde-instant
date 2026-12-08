@@ -1,0 +1,57 @@
+package pms
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
+)
+
+type classKey struct{}
+
+// withClientClass records whether the request comes from a browser.
+func withClientClass(r *http.Request) *http.Request {
+	c := compat.ClassOf(plexParam(r, "X-Plex-Product"), plexParam(r, "X-Plex-Platform"))
+	return r.WithContext(context.WithValue(r.Context(), classKey{}, c))
+}
+
+// ClientClass is the kind of client a request (context) comes from.
+func ClientClass(ctx context.Context) compat.Class {
+	c, _ := ctx.Value(classKey{}).(compat.Class)
+	return c
+}
+
+// needsResolve: no stream yet, or (with direct play only) a browser opening
+// a title whose current release it cannot play, or an app opening one whose
+// release was narrowed for a browser; never while somebody is streaming the
+// title (its file must not change under a viewer).
+func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
+	if !m.Remote() || s.Resolve == nil {
+		return false
+	}
+	if m.StreamURL() == "" {
+		return true
+	}
+	class := ClientClass(r.Context())
+	switch {
+	case !s.directPlayOnly():
+		return false
+	case class == compat.Native:
+		// An app gets the Version's own pick back once a browser's
+		// narrower choice is no longer needed.
+		if m.PickedFor() != string(compat.Browser) {
+			return false
+		}
+	default:
+		if ok, _ := compat.Playable(class, m.Info()); ok {
+			return false
+		}
+	}
+	for _, ss := range s.sessions.list() {
+		if ss.MovieID == m.ID {
+			return false
+		}
+	}
+	return true
+}

@@ -194,7 +194,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	video.Children = kept
-	media := mediaNode(m, true)
+	media := mediaNode(m, true, s.directPlayOnly())
 	media.Set("selected", true)
 	part := media.Children[0]
 	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)
@@ -489,12 +489,12 @@ func (s *Server) countSegment(w http.ResponseWriter, session string) http.Respon
 // ensureResolved resolves a remote movie that has no stream yet; on failure
 // it answers the request and returns false.
 func (s *Server) ensureResolved(w http.ResponseWriter, r *http.Request, m *catalog.Movie) bool {
-	if !m.Remote() || m.StreamURL() != "" {
+	if !s.needsResolve(r, m) {
+		if m.Remote() && m.StreamURL() == "" && s.Resolve == nil {
+			http.Error(w, "no resolver configured", http.StatusServiceUnavailable)
+			return false
+		}
 		return true
-	}
-	if s.Resolve == nil {
-		http.Error(w, "no resolver configured", http.StatusServiceUnavailable)
-		return false
 	}
 	if err := s.Resolve(r.Context(), m); err != nil {
 		slog.Warn("resolve failed", "movie", m.Title, "err", err)

@@ -218,10 +218,26 @@ func (r *Resolver) Forget(m Movie, versionName string) {
 	r.mu.Unlock()
 }
 
+// Options narrow a resolve to what one kind of client can play.
+type Options struct {
+	// Key separates its cached resolutions from the default ones.
+	Key string
+	// Allow judges a release by name: not allowed is dropped (with why),
+	// a bonus moves it up the ranking.
+	Allow func(title string) (ok bool, why string, bonus float64)
+	// Exclude are releases already found unplayable for this client.
+	Exclude map[string]bool
+}
+
 // Resolve returns a playable release, resolving at most once at a time per
 // movie and Version.
 func (r *Resolver) Resolve(ctx context.Context, m Movie, versionName string, v rank.Version) (*Resolution, error) {
-	k := key(m, versionName)
+	return r.ResolveWith(ctx, m, versionName, v, Options{})
+}
+
+// ResolveWith is Resolve for one kind of client (see Options).
+func (r *Resolver) ResolveWith(ctx context.Context, m Movie, versionName string, v rank.Version, opts Options) (*Resolution, error) {
+	k := key(m, versionName+opts.Key)
 	r.mu.Lock()
 	if res := r.cache[k]; res != nil && time.Since(res.At) < ttl {
 		r.mu.Unlock()
@@ -240,7 +256,7 @@ func (r *Resolver) Resolve(ctx context.Context, m Movie, versionName string, v r
 	r.group[k] = c
 	r.mu.Unlock()
 
-	c.res, c.err = r.resolve(ctx, m, versionName, v, "")
+	c.res, c.err = r.resolve(ctx, m, versionName, v, "", opts)
 	r.mu.Lock()
 	delete(r.group, k)
 	if c.err == nil {
@@ -251,11 +267,43 @@ func (r *Resolver) Resolve(ctx context.Context, m Movie, versionName string, v r
 	return c.res, c.err
 }
 
+// narrow applies a client's Options to the ranking: disallowed and excluded
+// releases are dropped (recorded with the reason), bonuses re-sort it.
+func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options, cands *[]*rank.Candidate) []*rank.Candidate {
+	type scored struct {
+		c     *rank.Candidate
+		score float64
+	}
+	var keep []scored
+	for _, c := range ranked {
+		if opts.Exclude[c.Title] {
+			c.Reason = "Tried for this device: not playable as it is"
+			continue
+		}
+		bonus := 0.0
+		if opts.Allow != nil {
+			ok, why, b := opts.Allow(c.Title)
+			if !ok {
+				c.Reason = why
+				continue
+			}
+			bonus = b
+		}
+		keep = append(keep, scored{c, c.Score.Total + bonus})
+	}
+	sort.SliceStable(keep, func(i, j int) bool { return keep[i].score > keep[j].score })
+	out := make([]*rank.Candidate, len(keep))
+	for i, k := range keep {
+		out[i] = k.c
+	}
+	return out
+}
+
 // Again finds a fresh link for one release (failover when its link stops
 // working): the same search and ranking, but only that release is tried, on
 // every account and Usenet. The result replaces the cached resolution.
 func (r *Resolver) Again(ctx context.Context, m Movie, versionName string, v rank.Version, release string) (*Resolution, error) {
-	res, err := r.resolve(ctx, m, versionName, v, release)
+	res, err := r.resolve(ctx, m, versionName, v, release, Options{})
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +315,7 @@ func (r *Resolver) Again(ctx context.Context, m Movie, versionName string, v ran
 
 // resolve searches, ranks and tries releases best first; only, when set,
 // limits the attempt to that one release.
-func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v rank.Version, only string) (out *Resolution, err error) {
+func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v rank.Version, only string, opts Options) (out *Resolution, err error) {
 	start := time.Now()
 	name := m.Title
 	if m.IsEpisode() {
@@ -325,6 +373,9 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 			Anime: m.Anime, Absolute: m.Absolute}
 	}
 	ranked := rank.Pick(cands, q, v, r.Settings, lang, m.OriginalLanguage)
+	if opts.Allow != nil || len(opts.Exclude) > 0 {
+		ranked = r.narrow(ranked, opts, &cands)
+	}
 	slog.Info("ranked releases", "movie", m.Title, "version", versionName, "scraped", len(results), "kept", len(ranked))
 	kept := map[*rank.Candidate]bool{}
 	for _, c := range ranked {

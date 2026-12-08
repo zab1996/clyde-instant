@@ -28,8 +28,8 @@
 <div class="panel-body">
   <div class="check"><input type="checkbox" id="direct_play_only" name="direct_play_only" {{if .C.Playback.DirectPlayOnly}}checked{{end}}>
     <label for="direct_play_only">Direct play only</label></div>
-  <div class="help">Clyde Instant never re-encodes video. Without this, apps that cannot play a file as it is (mainly Plex in a web browser) get the same video and audio repackaged, at full quality.
-    With it on, Plex apps are told this server cannot convert video, so they play the original whatever their quality setting, and browsers show Plex's "cannot play" message instead.</div>
+  <div class="help">On: nothing is ever converted or repackaged. Plex apps play the original file; a browser (Plex Web) is given a release it can play as it is: H.264 with AAC audio in MP4, tried until one fits, so browsers often get a smaller copy (YTS-style) and some titles none at all. Image subtitles (PGS, VobSub) are hidden, since picking one would force a conversion; a downloaded SRT replaces them when subtitles are on.
+    Off: apps that cannot play a file as it is get it repackaged at full quality (video and audio copied, never re-encoded).</div>
 </div>
 <div class="panel-foot"><button class="primary">Save playback</button></div>
 </form>

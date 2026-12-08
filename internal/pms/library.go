@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
 )
 
 const (
@@ -185,7 +186,7 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 	}
 	// Opening a title resolves it, so Play already has real media info.
 	// A failure still shows the title; Play retries.
-	if m.Remote() && m.StreamURL() == "" && s.Resolve != nil {
+	if s.needsResolve(r, m) {
 		if err := s.Resolve(r.Context(), m); err != nil {
 			slog.Warn("resolve on open failed", "movie", m.Title, "err", err)
 		}
@@ -255,7 +256,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 		v.Set("art", imageURL(m, "art"))
 	}
 
-	v.Add(mediaNode(m, detail))
+	v.Add(mediaNode(m, detail, s.directPlayOnly()))
 	if hasImage(m, "thumb") {
 		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
 	}
@@ -274,7 +275,10 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 	return v
 }
 
-func mediaNode(m *catalog.Movie, detail bool) *Node {
+// mediaNode lists the media and, in detail, its streams. hideImageSubs
+// (direct play only) leaves out PGS/VobSub tracks: picking one makes Plex
+// convert the video to burn it in. A downloaded SRT stands in for them.
+func mediaNode(m *catalog.Movie, detail, hideImageSubs bool) *Node {
 	mi := m.Info()
 	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs), A("bitrate", mi.BitrateK),
 		A("container", mi.Container))
@@ -298,6 +302,9 @@ func mediaNode(m *catalog.Movie, detail bool) *Node {
 		part.Set("accessible", true).Set("exists", true)
 		audioSelected := false
 		for i, st := range mi.Streams {
+			if hideImageSubs && st.Type == 3 && compat.ImageSubtitle(st.Codec) {
+				continue
+			}
 			selected := st.Type == 2 && !audioSelected
 			audioSelected = audioSelected || selected
 			part.Add(streamNode(m.ID*100+i+1, st, mi.BitrateK, selected))

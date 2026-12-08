@@ -3,6 +3,7 @@ package resolve
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/zab1996/clyde-instant/internal/rank"
@@ -84,5 +85,44 @@ func TestSearchIsCached(t *testing.T) {
 	}
 	if empty.searches != 1 {
 		t.Fatalf("empty title searched %d times, want 1", empty.searches)
+	}
+}
+
+func TestOptionsNarrowTheRanking(t *testing.T) {
+	best := "Inception.2010.1080p.BluRay.DTS.x264-SPARKS"
+	browser := "Inception.2010.1080p.WEBRip.x264.AAC-[YTS.MX]"
+	other := "Inception.2010.720p.WEB-DL.AAC2.0.H.264-GRP"
+	u := &fakeUsenet{results: []scrape.Result{
+		{Title: best, SizeGB: 10, Source: "Newznab - Geek", NZBURL: "u1"},
+		{Title: other, SizeGB: 3, Source: "Newznab - Geek", NZBURL: "u3"},
+		{Title: browser, SizeGB: 2, Source: "Newznab - Geek", NZBURL: "u2"},
+	}}
+	r := New(scrape.NewTorrentio(), nil, rank.Settings{FilterTrash: true, ExactTitlePasses: true})
+	r.Usenet = u
+	m := Movie{IMDbID: "tt1375666", Title: "Inception", Year: 2010, Runtime: 148}
+	v := rank.Version{"max_resolution": "1080p", "resolution_wanted": "<=", "language_code": "en"}
+	opts := Options{Key: " (browser)", Exclude: map[string]bool{},
+		Allow: func(title string) (bool, string, float64) {
+			if strings.Contains(title, "DTS") {
+				return false, "Browser cannot play the audio (DTS)", 0
+			}
+			if strings.Contains(title, "YTS") {
+				return true, "", 1000
+			}
+			return true, "", 0
+		}}
+	got, err := r.ResolveWith(context.Background(), m, "1080p", v, opts)
+	if err != nil || got.Release != browser {
+		t.Fatalf("got %+v, %v; want the bonus release", got, err)
+	}
+	r.Forget(m, "1080p (browser)")
+	opts.Exclude[browser] = true
+	got, err = r.ResolveWith(context.Background(), m, "1080p", v, opts)
+	if err != nil || got.Release != other {
+		t.Fatalf("after excluding it: %+v, %v; want %s", got, err, other)
+	}
+	got, err = r.Resolve(context.Background(), m, "1080p", v)
+	if err != nil || got.Release != best {
+		t.Fatalf("apps: %+v, %v; want the Version's own pick", got, err)
 	}
 }

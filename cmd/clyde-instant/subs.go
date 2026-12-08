@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
@@ -37,11 +38,13 @@ func (h *subtitleHooks) query(m *catalog.Movie) subtitles.Query {
 }
 
 // embedded are the subtitle languages the release carries.
-func embedded(m *catalog.Movie) []string {
+func embedded(m *catalog.Movie, directOnly bool) []string {
 	var out []string
 	if mi := m.Info(); mi != nil {
 		for _, st := range mi.Streams {
-			if st.Type == 3 && st.Language != "" && st.Language != "und" {
+			// Image subtitles (PGS, VobSub) do not count: with direct play
+			// only they are hidden, and a downloaded SRT replaces them.
+			if st.Type == 3 && st.Language != "" && st.Language != "und" && !(directOnly && compat.ImageSubtitle(st.Codec)) {
 				out = append(out, st.Language)
 			}
 		}
@@ -61,7 +64,7 @@ func (h *subtitleHooks) resolved(m *catalog.Movie) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		h.svc.Search(ctx, q, embedded(m))
+		h.svc.Search(ctx, q, embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
 	}()
 }
 
@@ -85,7 +88,7 @@ func (h *subtitleHooks) playStarting(ctx context.Context, m *catalog.Movie) {
 			}()
 			fctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			scs, err := h.svc.Fetch(fctx, h.query(m), embedded(m))
+			scs, err := h.svc.Fetch(fctx, h.query(m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
 			if err != nil {
 				slog.Warn("subtitles", "title", m.Title, "err", err)
 			}

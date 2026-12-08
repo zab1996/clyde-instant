@@ -187,6 +187,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		if s.Viewer != nil {
 			r = r.WithContext(withViewer(r.Context(), s.Viewer(r.Context(), t)))
 		}
+		r = withClientClass(r)
 		next.ServeHTTP(w, r)
 	})
 }
