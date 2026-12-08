@@ -34,6 +34,14 @@ const (
 	searchTimeout = 60 * time.Second
 )
 
+// usenetPatience is how long the Usenet indexers are waited for. They answer
+// in about a second; one that has not by then does not hold up the play, and
+// what the others found is used.
+const usenetPatience = 10 * time.Second
+
+// usenetName stands for the indexers among the sources not answered yet.
+const usenetName = "Usenet"
+
 // found is what a search has so far.
 type found struct {
 	torrents, nzbs []scrape.Result
@@ -104,8 +112,9 @@ func (s *search) soFar() found {
 }
 
 // first waits for everything, or until the scrapers have had their time and
-// the Usenet indexers have answered: those are always waited for, as a torrent
-// is not preferred over the same release on Usenet.
+// the Usenet indexers have answered: those are waited for (up to
+// usenetPatience), as a torrent is not preferred over the same release on
+// Usenet.
 func (s *search) first(ctx context.Context) (found, error) {
 	t := time.NewTimer(time.Until(s.at.Add(patience)))
 	defer t.Stop()
@@ -116,12 +125,15 @@ func (s *search) first(ctx context.Context) (found, error) {
 	case <-ctx.Done():
 		return found{}, ctx.Err()
 	}
+	u := time.NewTimer(time.Until(s.at.Add(usenetPatience)))
+	defer u.Stop()
 	select {
 	case <-s.usenet:
-		return s.soFar(), nil
+	case <-u.C:
 	case <-ctx.Done():
 		return found{}, ctx.Err()
 	}
+	return s.soFar(), nil
 }
 
 // all waits for every source.
@@ -187,14 +199,21 @@ func (r *Resolver) startSearch(m Movie) *search {
 	}
 	var wg sync.WaitGroup
 	if r.Usenet != nil && r.Usenet.Ready() {
+		s.running[usenetName] = 1
 		wg.Go(func() {
 			defer close(s.usenet)
-			rs, err := r.Usenet.Search(ctx, m)
+			err := r.Usenet.Search(ctx, m, func(rs []scrape.Result) {
+				rs = mark(slices.Clone(rs))
+				s.mu.Lock()
+				s.nzbs = append(s.nzbs, rs...)
+				s.mu.Unlock()
+			})
 			if err != nil {
 				slog.Warn("usenet search failed", "movie", m.Title, "err", err)
 			}
 			s.mu.Lock()
-			s.nzbs, s.nerr = mark(slices.Clone(rs)), err
+			s.nerr = err
+			delete(s.running, usenetName)
 			s.mu.Unlock()
 		})
 	} else {
@@ -287,8 +306,15 @@ func (r *Resolver) nyaaResults(ctx context.Context, src scrape.NyaaSource, m Mov
 		pad = "%s %03d"
 	}
 	var out []scrape.Result
-	for _, q := range []string{fmt.Sprintf(pad, m.Title, m.Absolute), m.Title} {
-		rs, err := src.Nyaa(ctx, q)
+	for i, q := range []string{fmt.Sprintf(pad, m.Title, m.Absolute), m.Title} {
+		ask := func() ([]scrape.Result, error) { return src.Nyaa(ctx, q) }
+		var rs []scrape.Result
+		var err error
+		if i == 1 { // the show's title: the same answer for every episode
+			rs, err = scrape.Reuse("nyaa|"+q, ask)
+		} else {
+			rs, err = ask()
+		}
 		if err != nil {
 			slog.Warn("nyaa search failed", "query", q, "err", err)
 			continue

@@ -92,6 +92,7 @@ func TestSlowScrapersAreNotWaitedFor(t *testing.T) {
 		{"the slow one has priority", prefers, 5, "", 0, 20 * time.Second, "Jackett_1", false},
 		{"only the slow one's plays", plain, 4, "Jackett", 0, 20 * time.Second, "Jackett_1", false},
 		{"usenet is waited for", plain, 4, "", 8 * time.Second, 8 * time.Second, "", true},
+		{"a slow indexer is not", plain, 4, "", 15 * time.Second, usenetPatience, "Zilean_1", true},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -143,9 +144,9 @@ type lateUsenet struct {
 	after time.Duration
 }
 
-func (l lateUsenet) Search(ctx context.Context, m Movie) ([]scrape.Result, error) {
+func (l lateUsenet) Search(ctx context.Context, m Movie, found func([]scrape.Result)) error {
 	time.Sleep(l.after)
-	return l.fakeUsenet.Search(ctx, m)
+	return l.fakeUsenet.Search(ctx, m, found)
 }
 
 // Two people opening one title make one search, and a viewer who leaves does

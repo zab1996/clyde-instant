@@ -64,7 +64,9 @@ type Resolution struct {
 // Usenet finds and opens Usenet releases. Results carry NZBURL.
 type Usenet interface {
 	Ready() bool
-	Search(ctx context.Context, m Movie) ([]scrape.Result, error)
+	// Search asks every indexer at once and hands each answer to found as it
+	// comes (from any goroutine); it fails only when every search does.
+	Search(ctx context.Context, m Movie, found func([]scrape.Result)) error
 	Open(ctx context.Context, res scrape.Result) (*Resolution, error)
 }
 

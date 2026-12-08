@@ -28,13 +28,14 @@ type clips struct {
 }
 
 func (*clips) Ready() bool { return true }
-func (c *clips) Search(context.Context, resolve.Movie) ([]scrape.Result, error) {
+func (c *clips) Search(_ context.Context, _ resolve.Movie, found func([]scrape.Result)) error {
 	c.searches++
 	var out []scrape.Result
 	for _, title := range c.order {
 		out = append(out, scrape.Result{Title: title, SizeGB: 4, Source: "Geek", NZBURL: title})
 	}
-	return out, nil
+	found(out)
+	return nil
 }
 func (c *clips) Open(_ context.Context, r scrape.Result) (*resolve.Resolution, error) {
 	c.opened = append(c.opened, r.Title)

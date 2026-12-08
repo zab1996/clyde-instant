@@ -19,9 +19,10 @@ type fakeUsenet struct {
 }
 
 func (f *fakeUsenet) Ready() bool { return true }
-func (f *fakeUsenet) Search(context.Context, Movie) ([]scrape.Result, error) {
+func (f *fakeUsenet) Search(_ context.Context, _ Movie, found func([]scrape.Result)) error {
 	f.searches++
-	return f.results, nil
+	found(f.results)
+	return nil
 }
 func (f *fakeUsenet) Open(_ context.Context, r scrape.Result) (*Resolution, error) {
 	f.opened = append(f.opened, r.Title)
@@ -196,9 +197,9 @@ func TestFallbackVersion(t *testing.T) {
 // slowUsenet answers after the torrent scrapers have.
 type slowUsenet struct{ *fakeUsenet }
 
-func (s slowUsenet) Search(ctx context.Context, m Movie) ([]scrape.Result, error) {
+func (s slowUsenet) Search(ctx context.Context, m Movie, found func([]scrape.Result)) error {
 	time.Sleep(30 * time.Millisecond)
-	return s.fakeUsenet.Search(ctx, m)
+	return s.fakeUsenet.Search(ctx, m, found)
 }
 
 // A season pack is opened for the wanted episode, also when the indexers

@@ -118,8 +118,10 @@ func (u *usenetSource) indexers() []config.Indexer {
 func (u *usenetSource) Ready() bool { return u.pool.Ready() && len(u.indexers()) > 0 }
 
 // Search asks every enabled indexer at once (an episode: the episode and
-// its season, for packs); it fails only when every search does.
-func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Result, error) {
+// its season, for packs) and hands each answer to found as it comes, so one
+// slow indexer does not hold back the others'; it fails only when every
+// search does.
+func (u *usenetSource) Search(ctx context.Context, m resolve.Movie, found func([]scrape.Result)) error {
 	type query func(config.Indexer) ([]newznab.Result, error)
 	var queries []query
 	if m.IsEpisode() {
@@ -150,7 +152,7 @@ func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Re
 	}
 	ixs := u.indexers()
 	var mu sync.Mutex
-	var out []scrape.Result
+	gotSome := false
 	seen := map[string]bool{}
 	var errs []error
 	var wg sync.WaitGroup
@@ -166,6 +168,7 @@ func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Re
 					errs = append(errs, err)
 					return
 				}
+				var out []scrape.Result
 				for _, r := range rs {
 					if seen[r.Indexer+"|"+r.Title] {
 						continue
@@ -174,14 +177,18 @@ func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Re
 					out = append(out, scrape.Result{Title: r.Title, SizeGB: math.Round(float64(r.Size)/(1<<30)*100) / 100,
 						Source: r.Indexer, Indexer: r.Indexer, NZBURL: r.NZBURL})
 				}
+				if len(out) > 0 {
+					gotSome = true
+					found(out) // under mu: answers are handed over one at a time
+				}
 			}(ix, q)
 		}
 	}
 	wg.Wait()
-	if len(out) == 0 && len(errs) == len(ixs)*len(queries) && len(errs) > 0 {
-		return nil, errors.Join(errs...)
+	if !gotSome && len(errs) == len(ixs)*len(queries) && len(errs) > 0 {
+		return errors.Join(errs...)
 	}
-	return out, nil
+	return nil
 }
 
 func total(counts map[int]int) int {
@@ -213,8 +220,9 @@ func (u *usenetSource) Open(ctx context.Context, res scrape.Result) (*resolve.Re
 	return &resolve.Resolution{URL: u.srv.Add(m), Filename: m.Name, Size: m.Size, Provider: "usenet"}, nil
 }
 
-// registerIndexers puts every indexer under the request budget: one search
-// every two seconds at most, and its daily limit when one is set. One whose
+// registerIndexers puts every indexer under the request budget: one request
+// a second, ten back to back (a play's searches and the NZBs it tries), and
+// its daily limit when one is set. One whose
 // key or address changed since old is asked again at once, not after the pause
 // the old key earned it.
 func registerIndexers(old, ixs []config.Indexer) {
@@ -228,7 +236,7 @@ func registerIndexers(old, ixs []config.Indexer) {
 			continue
 		}
 		// host:port: local indexer managers share an address with scrapers.
-		s := budget.Default.Register(newznab.ServiceName(ix), budget.Rule{PerSecond: 0.5, Burst: 3, Daily: ix.DailyLimit}, u.Host)
+		s := budget.Default.Register(newznab.ServiceName(ix), budget.Rule{PerSecond: 1, Burst: 10, Daily: ix.DailyLimit}, u.Host)
 		if o, ok := was[ix.ID]; ok && (o.APIKey != ix.APIKey || o.URL != ix.URL) {
 			s.Resume()
 		}
