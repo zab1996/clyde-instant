@@ -114,10 +114,11 @@
 {{define "sec_indexers"}}
 <fieldset><legend>Newznab indexers (Usenet)</legend>
 {{if .C.Indexers}}<div class="table-wrap" style="margin-bottom:12px"><table>
-<tr><th>Indexer</th><th class="num">Priority</th><th></th></tr>
+<tr><th>Indexer</th><th class="num">Priority</th><th class="num">Daily limit</th><th></th></tr>
 {{range .C.Indexers}}<tr>
   <td>{{.Name}}{{if not .Enabled}} <span class="pill">off</span>{{end}}<div class="muted mono">{{.URL}}</div></td>
   <td class="num">{{.Priority}}</td>
+  <td class="num">{{if .DailyLimit}}{{.DailyLimit}}{{else}}<span class="muted">none</span>{{end}}</td>
   <td><div class="actions">
     <a class="btn small" href="?{{if $.StepKey}}step={{$.StepKey}}&{{end}}indexer={{.ID}}">Edit</a>
     <form method="post" action="/instant/settings/indexers"><input type="hidden" name="return" value="{{$.Return}}">
@@ -135,6 +136,8 @@
     <div class="help">The indexer's address, without /api.</div></div>
   <div><label>API key</label><input type="password" name="api_key" placeholder="{{if .APIKey}}Leave empty to keep{{end}}" autocomplete="off"></div>
   <div><label>Priority</label><input type="number" name="priority" value="{{.Priority}}"></div>
+  <div><label>Daily API limit</label><input type="number" min="0" name="daily_limit" value="{{if .DailyLimit}}{{.DailyLimit}}{{end}}" placeholder="none">
+    <div class="help">Your plan's API hits per day. Clyde Instant stops searching this indexer for the day when it is reached, and always when the indexer says so.</div></div>
   <div class="wide"><div class="check"><input type="checkbox" id="i_enabled" name="enabled" {{if .Enabled}}checked{{end}}><label for="i_enabled" style="margin:0">Enabled</label></div></div>
 </div>
 <div class="actions" style="margin-top:12px;align-items:center">

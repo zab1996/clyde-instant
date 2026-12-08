@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -75,6 +76,7 @@ type Status struct {
 	ActiveVersion                string
 	Resolves                     int
 	CacheUsed, CacheMax          int64 // Usenet disk cache, bytes
+	Budget                       []budget.Stat
 }
 
 // StreamStatus is one client playing a title now.

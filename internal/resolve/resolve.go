@@ -79,7 +79,87 @@ type Resolver struct {
 	cache   map[string]*Resolution
 	group   map[string]*call
 	records records
+
+	// searches remembers what the scrapers and indexers answered, so a
+	// Version change, a failover or a retry does not ask them again.
+	smu      sync.Mutex
+	searches map[string]searchEntry
 }
+
+// searchTTL is how long found releases are reused; emptyTTL how long
+// "nothing found" (or every source failing) is, so a title with no
+// releases does not search again each time it is opened.
+const (
+	searchTTL   = 6 * time.Hour
+	emptyTTL    = 30 * time.Minute
+	failedTTL   = 5 * time.Minute // a source failed: try it again soon
+	maxSearches = 2000
+)
+
+type searchEntry struct {
+	torrents, nzbs []scrape.Result
+	err            error
+	partial        bool // one source failed, the other answered
+	at             time.Time
+}
+
+func (e searchEntry) fresh(now time.Time) bool {
+	ttl := searchTTL
+	switch {
+	case e.err != nil || e.partial:
+		ttl = failedTTL
+	case len(e.torrents) == 0 && len(e.nzbs) == 0:
+		ttl = emptyTTL
+	}
+	return now.Sub(e.at) < ttl
+}
+
+func searchKey(m Movie) string { return fmt.Sprintf("%s|%d|%d", m.IMDbID, m.Season, m.Episode) }
+
+// cachedSearch answers from the search cache, else searches once.
+func (r *Resolver) cachedSearch(ctx context.Context, m Movie) (torrents, nzbs []scrape.Result, err error) {
+	k, now := searchKey(m), time.Now()
+	r.smu.Lock()
+	if e, ok := r.searches[k]; ok && e.fresh(now) {
+		r.smu.Unlock()
+		return clone(e.torrents), clone(e.nzbs), e.err
+	}
+	r.smu.Unlock()
+	var partial bool
+	torrents, nzbs, partial, err = r.search(ctx, m)
+	if ctx.Err() != nil {
+		return torrents, nzbs, err // cancelled: says nothing about the title
+	}
+	r.smu.Lock()
+	if r.searches == nil {
+		r.searches = map[string]searchEntry{}
+	}
+	if len(r.searches) >= maxSearches {
+		for key, e := range r.searches {
+			if !e.fresh(now) {
+				delete(r.searches, key)
+			}
+		}
+		for key := range r.searches { // still full: drop any
+			if len(r.searches) < maxSearches {
+				break
+			}
+			delete(r.searches, key)
+		}
+	}
+	r.searches[k] = searchEntry{clone(torrents), clone(nzbs), err, partial, now}
+	r.smu.Unlock()
+	return torrents, nzbs, err
+}
+
+// ForgetSearch drops a title's cached search (the "search again" button).
+func (r *Resolver) ForgetSearch(m Movie) {
+	r.smu.Lock()
+	delete(r.searches, searchKey(m))
+	r.smu.Unlock()
+}
+
+func clone(rs []scrape.Result) []scrape.Result { return append([]scrape.Result(nil), rs...) }
 
 type call struct {
 	done chan struct{}
@@ -202,7 +282,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		}
 		r.records.add(rec)
 	}()
-	torrents, nzbs, err := r.search(ctx, m)
+	torrents, nzbs, err := r.cachedSearch(ctx, m)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +416,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 
 // search asks Torrentio and the Usenet indexers at once. One failing is
 // fine when the other answers.
-func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape.Result, err error) {
+func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape.Result, partial bool, err error) {
 	var terr, nerr error
 	var wg sync.WaitGroup
 	if r.Usenet != nil && r.Usenet.Ready() {
@@ -378,16 +458,16 @@ func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape
 	if len(torrents) == 0 && len(nzbs) == 0 {
 		switch {
 		case terr != nil && nerr != nil:
-			return nil, nil, fmt.Errorf("search failed: torrents: %v; usenet: %v", terr, nerr)
+			return nil, nil, false, fmt.Errorf("search failed: torrents: %v; usenet: %v", terr, nerr)
 		case terr != nil:
-			return nil, nil, fmt.Errorf("scrape: %w", terr)
+			return nil, nil, false, fmt.Errorf("scrape: %w", terr)
 		case nerr != nil:
-			return nil, nil, fmt.Errorf("usenet search: %w", nerr)
+			return nil, nil, false, fmt.Errorf("usenet search: %w", nerr)
 		case len(r.providers()) == 0 && (r.Usenet == nil || !r.Usenet.Ready()):
-			return nil, nil, errors.New("no debrid account or Usenet provider configured")
+			return nil, nil, false, errors.New("no debrid account or Usenet provider configured")
 		}
 	}
-	return torrents, nzbs, nil
+	return torrents, nzbs, terr != nil || nerr != nil, nil
 }
 
 func scraperOf(r scrape.Result) string {

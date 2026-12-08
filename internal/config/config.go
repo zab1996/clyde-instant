@@ -89,6 +89,9 @@ type Indexer struct {
 	APIKey   string `json:"api_key"`
 	Priority int    `json:"priority"`
 	Enabled  bool   `json:"enabled"`
+	// DailyLimit is the indexer's API hits per day (0: none set). Clyde
+	// Instant stops searching it for the day once reached.
+	DailyLimit int `json:"daily_limit,omitempty"`
 }
 
 // Defaults is a fresh install's configuration, with folders inside the

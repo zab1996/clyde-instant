@@ -16,7 +16,9 @@ import (
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/debrid"
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/library"
+	"github.com/zab1996/clyde-instant/internal/lru"
 	"github.com/zab1996/clyde-instant/internal/pms"
 	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/resolve"
@@ -43,8 +45,7 @@ type onDemand struct {
 	versions map[string]rank.Version
 	settings settings
 
-	imgMu      sync.Mutex
-	imageCache map[string]image
+	imageCache *lru.Cache[image] // posters and art, bounded (imageCacheBytes)
 }
 
 type settings struct {
@@ -52,6 +53,10 @@ type settings struct {
 	Pinned        []int  `json:"pinned"` // TMDB ids, newest first
 	Hidden        []int  `json:"hidden"`
 }
+
+// imageCacheBytes bounds the poster cache: a big library is browsed, not
+// held in memory (Plex apps cache images themselves).
+const imageCacheBytes = 128 << 20
 
 type image struct {
 	data  []byte
@@ -80,7 +85,7 @@ func writeJSON(path string, v any, mode os.FileMode) error {
 }
 
 func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versionFlag string, cat *catalog.Catalog) (*onDemand, error) {
-	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: map[string]image{}, versions: map[string]rank.Version{}}
+	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), versions: map[string]rank.Version{}}
 	if err := readJSON(od.path("versions.json"), &od.versions); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -250,19 +255,14 @@ func (od *onDemand) images(ctx context.Context, m *catalog.Movie, kind string) (
 		return nil, "", fmt.Errorf("no image")
 	}
 	key := size + path
-	od.imgMu.Lock()
-	img, ok := od.imageCache[key]
-	od.imgMu.Unlock()
-	if ok {
+	if img, ok := od.imageCache.Get(key); ok {
 		return img.data, img.ctype, nil
 	}
 	data, ctype, err := od.tmdb.Image(ctx, path, size)
 	if err != nil {
 		return nil, "", err
 	}
-	od.imgMu.Lock()
-	od.imageCache[key] = image{data, ctype}
-	od.imgMu.Unlock()
+	od.imageCache.Put(key, image{data, ctype}, int64(len(data)))
 	return data, ctype, nil
 }
 
@@ -283,6 +283,7 @@ func (od *onDemand) Status(ctx context.Context) webui.Status {
 	st.Providers = []webui.ProviderStatus{{Name: "TorBox", Configured: keys["torbox"]}, {Name: "Real-Debrid", Configured: keys["realdebrid"]},
 		{Name: "Usenet", Configured: usenet}}
 	st.Resolves = len(od.resolver.Records())
+	st.Budget = budget.Default.Stats()
 	return st
 }
 

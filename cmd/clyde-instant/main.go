@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/markers"
@@ -285,6 +286,15 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	}
 	cfg := cfgStore.Get()
 
+	// Every outbound call goes through the request budget (rate limits,
+	// daily caps, back-off on 429): see internal/budget.
+	http.DefaultTransport = budget.Default.Wrap(http.DefaultTransport)
+	if err := budget.Default.Load(filepath.Join(dataDir, "budget.json")); err != nil {
+		slog.Warn("request budget counts not restored", "err", err)
+	}
+	go budget.Default.SaveEvery(ctx, 30*time.Second)
+	registerIndexers(cfg.Indexers)
+
 	own := &owner{path: statePath, st: st, tv: plextv.New(st.MachineID, pms.Version, cfg.Server.PlexProduct)}
 	if statErr != nil && own.claimed() && len(cfg.Keys) > 0 {
 		// An install from before the wizard: it is already set up.
@@ -394,6 +404,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 
 	lis := &listener{}
 	cfgStore.OnChange(func(old, cur config.Config) {
+		registerIndexers(cur.Indexers)
 		if cur.Server.Name != old.Server.Name {
 			srv.SetIdentity(cur.Server.Name, own.get().OwnerUsername)
 		}

@@ -5,6 +5,7 @@ package newznab
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/usenet"
 )
@@ -108,6 +110,9 @@ func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) 
 	req.Header.Set("User-Agent", "Clyde Instant")
 	resp, err := client.Do(req)
 	if err != nil {
+		if le := limited(err); le != nil {
+			return nil, le
+		}
 		// The error text holds the URL, and so the key.
 		return nil, fmt.Errorf("indexer %s: request failed", ix.Name)
 	}
@@ -119,7 +124,55 @@ func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) 
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("indexer %s: HTTP %d", ix.Name, resp.StatusCode)
 	}
-	return parse(ix.Name, body)
+	rs, err := parse(ix.Name, body)
+	var ne *Error
+	if errors.As(err, &ne) {
+		if s := budget.Default.Service(ServiceName(ix)); s != nil {
+			switch {
+			case ne.QuotaReached():
+				s.PauseUntilReset("indexer says its API limit is reached")
+			case ne.BadKey():
+				s.Pause(time.Now().Add(time.Hour), "indexer rejected the API key")
+			}
+		}
+	}
+	return rs, err
+}
+
+// ServiceName is the indexer's name in the request budget.
+func ServiceName(ix config.Indexer) string { return "Indexer " + ix.Name }
+
+// Error is a Newznab <error code=".." description=".."/> answer.
+type Error struct {
+	Indexer, Code, Desc string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("indexer %s: error %s: %s", e.Indexer, e.Code, e.Desc)
+}
+
+// QuotaReached: 500 request limit, 501 download limit, and 429 which some
+// indexers use; others only say so in the text.
+func (e *Error) QuotaReached() bool {
+	switch e.Code {
+	case "429", "500", "501":
+		return true
+	}
+	return strings.Contains(strings.ToLower(e.Desc), "limit")
+}
+
+// BadKey: 100 incorrect user credentials, 101 account suspended, 102 no
+// API access.
+func (e *Error) BadKey() bool { return e.Code == "100" || e.Code == "101" || e.Code == "102" }
+
+// limited returns the request budget's refusal inside err, if any; it holds
+// no URL, so it is safe to show.
+func limited(err error) error {
+	var le *budget.LimitedError
+	if errors.As(err, &le) {
+		return le
+	}
+	return nil
 }
 
 func parse(indexer string, body []byte) ([]Result, error) {
@@ -128,7 +181,7 @@ func parse(indexer string, body []byte) ([]Result, error) {
 		return nil, fmt.Errorf("indexer %s: not a Newznab answer", indexer)
 	}
 	if doc.XMLName.Local == "error" {
-		return nil, fmt.Errorf("indexer %s: error %s: %s", indexer, doc.Code, doc.Desc)
+		return nil, &Error{Indexer: indexer, Code: doc.Code, Desc: doc.Desc}
 	}
 	var out []Result
 	for _, it := range doc.Items {
@@ -165,6 +218,9 @@ func NZB(ctx context.Context, r Result) (*usenet.NZB, error) {
 	req.Header.Set("User-Agent", "Clyde Instant")
 	resp, err := client.Do(req)
 	if err != nil {
+		if le := limited(err); le != nil {
+			return nil, le
+		}
 		return nil, fmt.Errorf("nzb %s from %s: request failed", r.Title, r.Indexer)
 	}
 	defer resp.Body.Close()

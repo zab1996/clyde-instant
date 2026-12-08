@@ -28,6 +28,19 @@ setInterval(async () => {
   } catch (e) {}
 }, 5000);
 </script>
+<h2>API use today</h2>
+{{if .S.Budget}}<div class="table-wrap"><table>
+<tr><th>Service</th><th class="num">Requests</th><th class="num">Daily limit</th><th>State</th></tr>
+{{range .S.Budget}}<tr>
+  <td>{{.Name}}</td>
+  <td class="num">{{.Today}}</td>
+  <td class="num">{{if .Daily}}{{.Daily}}{{else}}<span class="muted">–</span>{{end}}</td>
+  <td>{{if not .PausedTill.IsZero}}<span class="bad">Paused until {{.PausedTill.Local.Format "15:04"}}</span> <span class="muted">· {{.PausedWhy}}</span>
+    {{else if .Refused}}<span class="muted">{{.Refused}} held back</span>{{else}}<span class="ok">OK</span>{{end}}</td>
+</tr>{{end}}
+</table></div>
+<p class="help">Searches only happen when a title is opened or played, and are reused for 6 hours (30 minutes when nothing was found). Each service is rate limited and paused when it asks to slow down.</p>
+{{else}}<p class="muted">No requests yet today.</p>{{end}}
 <h2>Recent plays</h2>
 {{template "records" .Recent}}
 <p style="margin-top:10px"><a href="/instant/log">Full resolve log →</a></p>

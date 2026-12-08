@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"sync"
 	"time"
 
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/newznab"
 	"github.com/zab1996/clyde-instant/internal/resolve"
@@ -28,6 +30,39 @@ type usenetSource struct {
 	cfg  *config.Store
 	pool *usenet.Pool
 	srv  *usenet.Server
+
+	// seasons caches each indexer's season-pack search, which is the same
+	// for every episode of the season: a binge asks it once, not per episode.
+	smu     sync.Mutex
+	seasons map[string]seasonHit
+}
+
+type seasonHit struct {
+	rs []newznab.Result
+	at time.Time
+}
+
+const seasonTTL = 6 * time.Hour
+
+func (u *usenetSource) seasonSearch(ctx context.Context, ix config.Indexer, m resolve.Movie) ([]newznab.Result, error) {
+	k := fmt.Sprintf("%s|%s|%d|%d", ix.ID, m.IMDbID, m.TVDBID, m.Season)
+	u.smu.Lock()
+	if h, ok := u.seasons[k]; ok && time.Since(h.at) < seasonTTL {
+		u.smu.Unlock()
+		return h.rs, nil
+	}
+	u.smu.Unlock()
+	rs, err := newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, 0)
+	if err != nil {
+		return nil, err
+	}
+	u.smu.Lock()
+	if u.seasons == nil || len(u.seasons) > 500 {
+		u.seasons = map[string]seasonHit{}
+	}
+	u.seasons[k] = seasonHit{rs, time.Now()}
+	u.smu.Unlock()
+	return rs, nil
 }
 
 func newUsenetSource(ctx context.Context, cfg *config.Store) (*usenetSource, error) {
@@ -81,7 +116,7 @@ func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Re
 				return newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, m.Episode)
 			},
 			func(ix config.Indexer) ([]newznab.Result, error) {
-				return newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, 0)
+				return u.seasonSearch(ctx, ix, m)
 			},
 		}
 		if m.Anime && m.Absolute > 0 {
@@ -161,4 +196,16 @@ func (u *usenetSource) Open(ctx context.Context, res scrape.Result) (*resolve.Re
 		return nil, fmt.Errorf("health check: %w", err)
 	}
 	return &resolve.Resolution{URL: u.srv.Add(m), Filename: m.Name, Size: m.Size, Provider: "usenet"}, nil
+}
+
+// registerIndexers puts every indexer under the request budget: one search
+// every two seconds at most, and its daily limit when one is set.
+func registerIndexers(ixs []config.Indexer) {
+	for _, ix := range ixs {
+		u, err := url.Parse(ix.URL)
+		if err != nil || u.Hostname() == "" {
+			continue
+		}
+		budget.Default.Register(newznab.ServiceName(ix), budget.Rule{PerSecond: 0.5, Burst: 3, Daily: ix.DailyLimit}, u.Hostname())
+	}
 }
