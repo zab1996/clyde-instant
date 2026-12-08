@@ -198,7 +198,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	video.Children = kept
-	media := mediaNode(m, true, s.directPlayOnly())
+	media := s.withSubChoice(r.Context(), m, mediaNode(m, true, s.directPlayOnly()))
 	media.Set("selected", true)
 	part := media.Children[0]
 	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)

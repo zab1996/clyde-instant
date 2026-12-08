@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,8 +48,9 @@ type onDemand struct {
 	revision int // counts changes of the Versions or the active one
 	settings settings
 
-	imageCache *lru.Cache[image] // posters and art, bounded (imageCacheBytes)
-	subs       *subtitleHooks
+	notInBrowser *lru.Cache[string] // releases a browser cannot play, and why
+	imageCache   *lru.Cache[image]  // posters and art, bounded (imageCacheBytes)
+	subs         *subtitleHooks
 }
 
 type settings struct {
@@ -67,7 +69,7 @@ type image struct {
 }
 
 func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versionFlag string, cat *catalog.Catalog) (*onDemand, error) {
-	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), versions: map[string]rank.Version{}}
+	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), notInBrowser: lru.New[string](5000), versions: map[string]rank.Version{}}
 	od.subs = newSubtitleHooks(od)
 	if err := fsutil.ReadJSON(od.path("versions.json"), &od.versions); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -204,6 +206,11 @@ func target(m *catalog.Movie) resolve.Movie {
 // giving up (each costs a debrid add and a probe).
 const browserTries = 4
 
+// silentTries is how many releases whose name does not tell their audio may
+// turn out unplayable in a browser before the others are left for last: a
+// film's web releases mostly come from the same source, with the same audio.
+const silentTries = 1
+
 // browserKey keeps a browser's picks apart from the apps' in the resolver.
 const browserKey = " (browser)"
 
@@ -220,7 +227,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	probe := func(ctx context.Context, res *resolve.Resolution) *catalog.MediaInfo {
 		began := time.Now()
 		info, err := catalog.Probe(ctx, res.URL)
-		slog.Debug("probed", "title", m.DisplayTitle(), "provider", res.Provider, "took", time.Since(began).Round(time.Millisecond))
+		slog.Info("probed", "title", m.DisplayTitle(), "provider", res.Provider, "took", time.Since(began).Round(time.Millisecond))
 		if err != nil {
 			slog.Warn("probe of resolved stream failed; using placeholder media", "title", m.DisplayTitle(), "err", err)
 			info = catalog.Placeholder(m.Runtime)
@@ -233,6 +240,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	}
 	opts := resolve.Options{}
 	var probed *catalog.MediaInfo
+	silent, leftOut := 0, false
 	if browser {
 		// The Version's ranking narrowed to what a browser plays as it is,
 		// each working link probed before it is taken.
@@ -242,13 +250,31 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 				info := probe(ctx, res)
 				if ok, why := compat.Playable(class, info); !ok {
 					slog.Info("release not playable in a browser as it is; trying the next", "title", m.DisplayTitle(), "release", res.Release, "why", why)
+					od.notInBrowser.Put(res.Release, why, 1)
+					if !compat.SaysPlayable(res.Release, "") {
+						silent++
+					}
 					return errors.New(why)
 				}
 				probed = info
 				return nil
+			},
+			Skip: func(title, file string) string {
+				if why, known := od.notInBrowser.Get(title); known {
+					return "known not to play in a browser (" + why + ")"
+				}
+				if silent >= silentTries && !compat.SaysPlayable(title, file) {
+					leftOut = true
+					return "the name does not say AAC, and others like it were not"
+				}
+				return ""
 			}}
 	}
 	res, used, err := od.resolver.ResolveFallback(ctx, target(m), name, v, od.version, opts)
+	if err != nil && leftOut && ctx.Err() == nil {
+		silent = math.MinInt // nothing else plays: try them after all
+		res, used, err = od.resolver.ResolveFallback(ctx, target(m), name, v, od.version, opts)
+	}
 	if err != nil {
 		if browser {
 			return fmt.Errorf("no release this browser can play directly (direct play only): %w", err)

@@ -86,5 +86,7 @@ func (s *Server) libraryRowItems(w http.ResponseWriter, r *http.Request) {
 		writeNode(w, r, c)
 		return
 	}
-	http.NotFound(w, r)
+	// A row switched off or removed: Plex Web goes on asking for the ones it
+	// knew.
+	empty(w, r)
 }

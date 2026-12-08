@@ -178,3 +178,22 @@ func TestItemFailureDoesNotPauseTheService(t *testing.T) {
 		t.Errorf("still paused after Resume: %v", err)
 	}
 }
+
+// A start that has to try several releases is not slowed down by our own
+// limits, and the busiest minute stays within what the services allow.
+func TestDebridStartsAreNotHeldUp(t *testing.T) {
+	for name, c := range map[string]struct{ calls, perMinute int }{"Real-Debrid": {25, 250}, "TorBox": {15, 300}} {
+		var rule Rule
+		for _, b := range builtin {
+			if b.name == name {
+				rule = b.rule
+			}
+		}
+		if rule.Burst < c.calls {
+			t.Errorf("%s: five tries need %d requests, only %d go through at once", name, c.calls, rule.Burst)
+		}
+		if most := rule.Burst + int(60*rule.PerSecond); most > c.perMinute*9/10 {
+			t.Errorf("%s: up to %d requests a minute, too close to its %d", name, most, c.perMinute)
+		}
+	}
+}

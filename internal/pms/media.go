@@ -80,7 +80,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 		v.Set("art", imageURL(m, "art"))
 	}
 
-	v.Add(mediaNode(m, detail, s.directPlayOnly()))
+	v.Add(s.withSubChoice(ctx, m, mediaNode(m, detail, s.directPlayOnly())))
 	if hasImage(m, "thumb") {
 		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
 	}

@@ -76,6 +76,7 @@ type Server struct {
 	playQueues map[int]*playQueue
 	nextPQ     int
 	prepared   recent // episodes whose next one was got ready
+	subChoices map[subKey]int
 	started    recent // titles PlayStarting ran for
 
 	sessions sessions
@@ -135,6 +136,8 @@ func (s *Server) Handler() http.Handler {
 	get("/photo/:/transcode", s.photoTranscode)
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)
 	get("/library/streams/{id}", s.sidecarFile)
+	get("/subtitles/:/transcode/universal/start", s.subtitleScript)
+	mux.HandleFunc("PUT /library/parts/{id}", s.selectStreams)
 	get("/hubs", s.homeHubs)
 	get("/hubs/sections/{id}", s.sectionHubs)
 	get("/hubs/home/recentlyAdded", s.recentlyAddedHub)

@@ -320,9 +320,11 @@ var builtin = []struct {
 	{"Torrentio", Rule{PerSecond: 1, Burst: 3}, []string{"torrentio.strem.fun"}},
 	{"Nyaa", Rule{PerSecond: 0.5, Burst: 2}, []string{"nyaa.si"}},
 	{"Kitsu", Rule{PerSecond: 2, Burst: 4}, []string{"kitsu.io"}},
-	// Real-Debrid allows 250 requests a minute.
-	{"Real-Debrid", Rule{PerSecond: 3, Burst: 6, BusyPerItem: true}, []string{"api.real-debrid.com"}},
-	{"TorBox", Rule{PerSecond: 2, Burst: 5}, []string{"api.torbox.app"}},
+	// Trying one release takes up to five requests, with a viewer waiting: the
+	// bursts let a whole start through at once. In the busiest minute that is
+	// 210 of the 250 Real-Debrid allows and 140 of TorBox's 300.
+	{"Real-Debrid", Rule{PerSecond: 3, Burst: 30, BusyPerItem: true}, []string{"api.real-debrid.com"}},
+	{"TorBox", Rule{PerSecond: 2, Burst: 20}, []string{"api.torbox.app"}},
 	{"TheIntroDB", Rule{PerSecond: 2, Burst: 4}, []string{"api.theintrodb.org"}},
 	{"OpenSubtitles", Rule{PerSecond: 1, Burst: 2}, []string{"api.opensubtitles.com"}},
 	// SubDL: 2,000 requests a day on a free key; SubSource: 60 a minute.

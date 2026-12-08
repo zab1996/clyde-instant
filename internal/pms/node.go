@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -57,6 +58,11 @@ func (n *Node) Set(key string, value any) *Node {
 	}
 	n.Attrs = append(n.Attrs, Attr{key, value})
 	return n
+}
+
+// Unset drops an attribute.
+func (n *Node) Unset(key string) {
+	n.Attrs = slices.DeleteFunc(n.Attrs, func(a Attr) bool { return a.Key == key })
 }
 
 // Container returns a <MediaContainer> whose size attribute is filled in at

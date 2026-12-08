@@ -1,0 +1,113 @@
+package main
+
+import (
+	"context"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/pms"
+	"github.com/zab1996/clyde-instant/internal/rank"
+	"github.com/zab1996/clyde-instant/internal/resolve"
+	"github.com/zab1996/clyde-instant/internal/scrape"
+)
+
+// clips is Usenet with small real files; opened lists what was tried.
+type clips struct {
+	files  map[string]string // release -> file
+	order  []string
+	opened []string
+}
+
+func (*clips) Ready() bool { return true }
+func (c *clips) Search(context.Context, resolve.Movie) ([]scrape.Result, error) {
+	var out []scrape.Result
+	for _, title := range c.order {
+		out = append(out, scrape.Result{Title: title, SizeGB: 4, Source: "Geek", NZBURL: title})
+	}
+	return out, nil
+}
+func (c *clips) Open(_ context.Context, r scrape.Result) (*resolve.Resolution, error) {
+	c.opened = append(c.opened, r.Title)
+	return &resolve.Resolution{URL: c.files[r.Title], Provider: "usenet"}, nil
+}
+
+func clip(t *testing.T, audio string) string {
+	t.Helper()
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	path := filepath.Join(t.TempDir(), audio+".mkv")
+	out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10", "-f", "lavfi", "-i", "sine",
+		"-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", audio, path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ffmpeg: %v\n%s", err, out)
+	}
+	return path
+}
+
+// openInBrowser opens the film's page in Plex Web and returns its release.
+func openInBrowser(t *testing.T, od *onDemand) string {
+	t.Helper()
+	m := &catalog.Movie{ID: 1, TMDBID: 1, IMDbID: "tt1", Title: "Whalefall", Year: 2026, Runtime: 100}
+	m.SetStream("", catalog.Placeholder(100))
+	s := &pms.Server{Catalog: catalog.New(m), Resolve: od.resolve, DirectPlayOnly: func() bool { return true },
+		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
+	req := httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Token=t&X-Plex-Product=Plex+Web&X-Plex-Platform=Firefox", nil)
+	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	release, _ := m.Origin()
+	return release
+}
+
+func TestBrowserStopsTryingReleasesOfUnknownAudio(t *testing.T) {
+	dolby, aac := clip(t, "eac3"), clip(t, "aac")
+	silent := []string{"Whalefall.2026.1080p.WEB.H.264-AAA", "Whalefall.2026.1080p.WEB.H264-BBB", "Whalefall.2026.1080p.WEB.H264-CCC", "Whalefall.2026.1080p.WEB.H264-DDD"}
+	small := "Whalefall.2026.720p.WEBRip.x264.AAC-YTS"
+	setup := func(c *clips) *onDemand {
+		od := testApp(t)
+		must(t, od.cfg.Update(func(c *config.Config) error { c.Playback.DirectPlayOnly = true; return nil }))
+		must(t, od.SaveVersion("1080p", rank.Version{"max_resolution": "1080p", "resolution_wanted": "==", "fallback_version": "720p"}))
+		must(t, od.SaveVersion("720p", rank.Version{"max_resolution": "720p", "resolution_wanted": "<="}))
+		must(t, od.SetActiveVersion("1080p"))
+		od.resolver.Usenet = c
+		return od
+	}
+
+	t.Run("goes on to one that says AAC", func(t *testing.T) {
+		c := &clips{files: map[string]string{small: aac}, order: append(slices.Clone(silent), small)}
+		for _, s := range silent {
+			c.files[s] = dolby
+		}
+		od := setup(c)
+		if got := openInBrowser(t, od); got != small {
+			t.Fatalf("plays %q, want %q", got, small)
+		}
+		if len(c.opened) != silentTries+1 {
+			t.Errorf("tried %v", c.opened)
+		}
+		// Later, what was found out still counts.
+		c.opened = nil
+		od.resolver.ForgetPicks()
+		openInBrowser(t, od)
+		for _, o := range c.opened {
+			if slices.Contains(silent[:silentTries], o) {
+				t.Errorf("%s was tested again", o)
+			}
+		}
+	})
+	t.Run("tries the others when nothing else plays", func(t *testing.T) {
+		c := &clips{files: map[string]string{}, order: silent}
+		for _, s := range silent {
+			c.files[s] = dolby
+		}
+		c.files[silent[3]] = aac
+		if got := openInBrowser(t, setup(c)); got != silent[3] {
+			t.Errorf("plays %q after trying %s", got, strings.Join(c.opened, ", "))
+		}
+	})
+}

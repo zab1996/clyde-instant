@@ -75,6 +75,13 @@ func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64
 	return true, "", bonus
 }
 
+// SaysPlayable reports a name that claims what a browser plays (AAC, an MP4
+// file, YTS), rather than one that says nothing about its audio.
+func SaysPlayable(title, file string) bool {
+	_, _, bonus := NameAllows(Browser, title, file)
+	return bonus > 0
+}
+
 var browserAudio = map[string]bool{"aac": true, "mp3": true, "opus": true}
 
 // Playable checks a probed file: whether the class can play its video and

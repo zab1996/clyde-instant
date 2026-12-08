@@ -108,6 +108,13 @@ func (t *trial) run(ctx context.Context, options []*option) (*Resolution, float6
 	}
 	for _, o := range options {
 		c := o.lead
+		if t.opts.Skip != nil {
+			if why := t.opts.Skip(c.Title, c.File); why != "" {
+				rec.attempt(c.Title, "", "skipped: "+why)
+				t.errs = append(t.errs, c.Title+": "+why)
+				continue
+			}
+		}
 		if o.torrent != nil && t.refusedHash[strings.ToLower(o.torrent.InfoHash)] {
 			if o.nzb == nil {
 				rec.attempt(c.Title, "", "skipped: same torrent as a release already turned down")

@@ -17,6 +17,9 @@ type Options struct {
 	// Accept checks a working link before it is chosen (e.g. probes the
 	// file); an error moves on to the next release without ranking again.
 	Accept func(ctx context.Context, res *Resolution) error
+	// Skip says why a release need not be tried, "" to try it. It is asked
+	// just before, so what Accept found out so far counts.
+	Skip func(title, file string) string
 	// MaxAccept bounds how many links Accept may turn down (0: no bound).
 	MaxAccept int
 	// DryRun stops after ranking: nothing is added to a debrid account.
