@@ -80,3 +80,10 @@ func TestRealDebridRateLimiterSharedByAPIKey(t *testing.T) {
 		t.Fatalf("shared limiter delay = %v, want 1s", got)
 	}
 }
+
+func TestRDAddErrorIsShort(t *testing.T) {
+	err := rdAddError(451, []byte("{\n\t\"error\": \"infringing_file\",\n\t\"error_code\": 35\n}"))
+	if err.Error() != "Real-Debrid has blocked this torrent (infringing_file)" {
+		t.Fatalf("got %q", err)
+	}
+}

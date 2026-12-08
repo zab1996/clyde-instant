@@ -102,6 +102,21 @@ type WeightedPattern struct {
 	Weight  float64
 }
 
+// normalizeSource reads a filter's source: "both", "nzb", "debrid", or one
+// debrid account. Clyde writes an account as "debrid:<provider>" in any
+// spelling ("debrid:realdebrid", "debrid:Real-Debrid"); the result is the
+// account's debrid.Provider name ("realdebrid", "torbox").
+func normalizeSource(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "both"
+	}
+	if rest, ok := strings.CutPrefix(strings.ToLower(s), "debrid:"); ok {
+		return strings.NewReplacer("-", "", " ", "", "_", "").Replace(rest)
+	}
+	return s
+}
+
 // FilterPatterns reads filter_in/filter_out: plain strings (legacy) or
 // {"pattern", "source"} objects.
 func (v Version) FilterPatterns(key string) []FilterPattern {
@@ -112,10 +127,7 @@ func (v Version) FilterPatterns(key string) []FilterPattern {
 		case map[string]any:
 			p, _ := t["pattern"].(string)
 			s, _ := t["source"].(string)
-			if s == "" {
-				s = "both"
-			}
-			out = append(out, FilterPattern{Pattern: p, Source: s})
+			out = append(out, FilterPattern{Pattern: p, Source: normalizeSource(s)})
 		default:
 			out = append(out, FilterPattern{Pattern: fmt.Sprint(t), Source: "both"})
 		}

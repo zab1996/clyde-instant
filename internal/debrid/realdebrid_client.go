@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -381,7 +382,7 @@ func (c *RealDebridClient) AddMagnet(ctx context.Context, magnetURL string) (*Ad
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, fmt.Errorf("add magnet failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, rdAddError(resp.StatusCode, body)
 	}
 
 	var result addMagnetResponse
@@ -675,4 +676,22 @@ func (c *RealDebridClient) SelectFiles(ctx context.Context, torrentID string, fi
 	}
 
 	return nil
+}
+
+// rdAddError turns Real-Debrid's refusal into a short reason: 451
+// infringing_file means Real-Debrid has blocked that torrent (a takedown),
+// so it can only play from another account.
+func rdAddError(status int, body []byte) error {
+	var e struct {
+		Error string `json:"error"`
+		Code  int    `json:"error_code"`
+	}
+	_ = json.Unmarshal(body, &e)
+	switch {
+	case status == 451 || e.Error == "infringing_file":
+		return errors.New("Real-Debrid has blocked this torrent (infringing_file)")
+	case e.Error != "":
+		return fmt.Errorf("Real-Debrid refused it: %s (HTTP %d)", e.Error, status)
+	}
+	return fmt.Errorf("add magnet failed with status %d: %s", status, strings.TrimSpace(string(body)))
 }

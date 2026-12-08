@@ -141,3 +141,23 @@ func TestOtherShowYear(t *testing.T) {
 		t.Error("a year that is part of the title is not another show")
 	}
 }
+
+// Clyde scopes a filter to one account as "debrid:<provider>": the release
+// is then ruled out for that account only, not rejected.
+func TestClydeAccountScopedFilters(t *testing.T) {
+	v := Version{"filter_out": []any{
+		map[string]any{"pattern": "WEB-DL", "source": "debrid:realdebrid"},
+		map[string]any{"pattern": "CAM", "source": "debrid:Real-Debrid"},
+	}}
+	for _, fp := range v.FilterPatterns("filter_out") {
+		if fp.Source != "realdebrid" {
+			t.Fatalf("source %q, want realdebrid", fp.Source)
+		}
+	}
+	if ok, _ := AccountAllows("Show.S01E01.1080p.WEB-DL.x264-GRP", "", v, "realdebrid"); ok {
+		t.Error("Real-Debrid should be ruled out")
+	}
+	if ok, _ := AccountAllows("Show.S01E01.1080p.WEB-DL.x264-GRP", "", v, "torbox"); !ok {
+		t.Error("TorBox should still take it")
+	}
+}
