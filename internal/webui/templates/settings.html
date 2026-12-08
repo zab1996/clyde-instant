@@ -1,17 +1,34 @@
 {{define "content"}}
-<h1>Settings</h1>
-<p class="sub">Saved to config.json in Clyde Instant's data folder (owner-only). Changes apply right away; keys and passwords are never shown again.</p>
-{{template "sec_server" .}}
-{{template "sec_storage" .}}
-{{template "sec_keys" .}}
-{{template "sec_usenet" .}}
-{{template "sec_indexers" .}}
-{{template "sec_subtitles" .}}
-<h2>plex.tv</h2>
-<div class="grid">
-  <div class="card"><h3>Registration</h3>{{if .S.TokenOK}}<span class="ok">Registered</span>{{else}}<span class="bad">Token not accepted</span>{{end}} · owner {{.S.Owner}}</div>
-  <div class="card"><h3>Machine id</h3><span class="mono">{{.S.MachineID}}</span></div>
+<div class="settings-layout">
+<aside class="settings-sidebar">
+  <div class="sb-head"><div class="sb-title">Settings</div><div class="sb-sub">Configure Clyde Instant</div></div>
+  {{$group := ""}}{{range .Sections}}{{if ne .Group $group}}{{$group = .Group}}<div class="sb-group">{{.Group}}</div>{{end}}
+  <a class="sb-item{{if eq .Key $.Cur.Key}} active{{end}}" href="/instant/settings?section={{.Key}}">{{icon .Icon}}<span>{{.Title}}</span>{{if .Dot}}<i class="dot {{.Dot}}" title="{{if eq .Dot "ok"}}Set up{{else}}Not set up{{end}}"></i>{{end}}</a>{{end}}
+</aside>
+<section class="settings-main">
+  <div class="page-head"><h1>{{.Cur.Title}}</h1><p class="page-sub">{{.Cur.Sub}}</p></div>
+  {{if .Flash}}<div class="flash{{if hasPrefix .Flash "Not saved"}} bad{{end}}">{{.Flash}}</div>{{end}}
+  {{if eq .Cur.Key "server"}}{{template "sec_server" .}}
+  {{else if eq .Cur.Key "playback"}}{{template "sec_playback" .}}
+  {{else if eq .Cur.Key "debrid"}}
+    <div class="note">Torrents are found with Torrentio and played from your debrid account's cache, so playback starts in seconds. Add one or both; each release is tried on every account at once.</div>
+    {{template "sec_keys" .}}
+  {{else if eq .Cur.Key "usenet"}}{{template "sec_usenet" .}}
+  {{else if eq .Cur.Key "indexers"}}{{template "sec_indexers" .}}
+  {{else if eq .Cur.Key "metadata"}}{{template "sec_keys" .}}
+  {{else if eq .Cur.Key "subtitles"}}{{template "sec_subtitles" .}}
+  {{else if eq .Cur.Key "storage"}}{{template "sec_storage" .}}
+  {{else if eq .Cur.Key "limits"}}{{template "sec_limits" .}}
+  {{else if eq .Cur.Key "plex"}}
+  <div class="panel"><div class="panel-head"><h2>plex.tv</h2></div>
+  <div class="panel-body"><div class="grid">
+    <div class="card"><h3>Registration</h3>{{if .S.TokenOK}}<div class="big ok">Registered</div>{{else}}<div class="big bad">Token not accepted</div>{{end}}<div class="muted">Owner: {{.S.Owner}}</div></div>
+    <div class="card"><h3>Machine id</h3><span class="mono">{{.S.MachineID}}</span></div>
+    <div class="card"><h3>Published connections</h3>{{range .S.Connections}}<div class="mono">{{.}}</div>{{else}}<span class="muted">none</span>{{end}}</div>
+  </div></div>
+  <div class="panel-foot"><a class="btn" href="/instant/setup">Run the setup wizard again</a></div></div>
+  {{end}}
+</section>
 </div>
-<p style="margin-top:14px"><a href="/instant/setup">Run the setup wizard again →</a></p>
 {{template "test_script"}}
 {{end}}

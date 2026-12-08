@@ -1,6 +1,6 @@
 {{define "content"}}
-<h1>Library</h1>
-<p class="sub">The whole TMDB catalogue is already in the Plex apps (search finds any movie). Pin titles to put them in <b>Recently Added</b>, hide ones you never want to see.</p>
+<div class="page-head"><h1>Library</h1>
+<p class="page-sub">The whole TMDB catalogue is already in the Plex apps (search finds any movie). Pin titles to put them in <b>Recently Added</b>, hide ones you never want to see.</p></div>
 {{if not .HasLibrary}}<div class="flash">Add a TMDB key in <a href="/instant/settings">Settings</a> to browse TMDB.</div>{{else}}
 <form class="search" method="get" action="/instant/library">
   <input type="search" name="q" value="{{.Query}}" placeholder="Search TMDB…" autofocus>

@@ -1,6 +1,6 @@
 {{define "content"}}
-<h1>{{.R.Movie}} ({{.R.Year}})</h1>
-<p class="sub"><a href="/instant/log">← Resolve log</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p>
+<div class="page-head"><h1>{{.R.Movie}} ({{.R.Year}})</h1>
+<p class="page-sub"><a href="/instant/log">← Activity</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p></div>
 {{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b></div>{{else}}<div class="flash">No release: {{.R.Err}}</div>{{end}}
 
 <h2>Ranked releases</h2>

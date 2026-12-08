@@ -1,6 +1,6 @@
 {{define "content"}}
-<h1>Status</h1>
-<p class="sub">{{.S.ServerName}} · <span class="mono">{{.S.MachineID}}</span></p>
+<div class="page-head"><h1>Home</h1>
+<p class="page-sub">{{.S.ServerName}} · what is playing and how Clyde Instant is doing</p></div>
 <div class="grid">
   <div class="card"><h3>plex.tv</h3>
     {{if .S.TokenOK}}<div class="big ok">Registered</div>{{else}}<div class="big bad">Token not accepted</div>{{end}}
@@ -13,8 +13,9 @@
   <div class="card"><h3>Usenet cache</h3>
     {{if .S.CacheMax}}<div class="big">{{bytes .S.CacheUsed}}</div><div class="muted">of {{bytes .S.CacheMax}} · oldest removed first</div>
     {{else}}<div class="muted">Off (set a size under Settings → Storage)</div>{{end}}</div>
-  <div class="card"><h3>Published connections</h3>
-    {{range .S.Connections}}<div class="mono">{{.}}</div>{{else}}<div class="muted">none</div>{{end}}</div>
+  <div class="card"><h3>API use today</h3>
+    {{$paused := 0}}{{$total := 0}}{{range .S.Budget}}{{$total = add $total .Today}}{{if not .PausedTill.IsZero}}{{$paused = add $paused 1}}{{end}}{{end}}
+    <div class="big">{{$total}}</div><div class="muted">requests · {{if $paused}}<span class="bad">{{$paused}} paused</span>{{else}}none paused{{end}} · <a href="/instant/settings?section=limits">details</a></div></div>
 </div>
 <h2>Now streaming</h2>
 <div id="streams">{{template "streams" .Streams}}</div>
@@ -28,22 +29,9 @@ setInterval(async () => {
   } catch (e) {}
 }, 5000);
 </script>
-<h2>API use today</h2>
-{{if .S.Budget}}<div class="table-wrap"><table>
-<tr><th>Service</th><th class="num">Requests</th><th class="num">Daily limit</th><th>State</th></tr>
-{{range .S.Budget}}<tr>
-  <td>{{.Name}}</td>
-  <td class="num">{{.Today}}</td>
-  <td class="num">{{if .Daily}}{{.Daily}}{{else}}<span class="muted">–</span>{{end}}</td>
-  <td>{{if not .PausedTill.IsZero}}<span class="bad">Paused until {{.PausedTill.Local.Format "15:04"}}</span> <span class="muted">· {{.PausedWhy}}</span>
-    {{else if .Refused}}<span class="muted">{{.Refused}} held back</span>{{else}}<span class="ok">OK</span>{{end}}</td>
-</tr>{{end}}
-</table></div>
-<p class="help">Searches only happen when a title is opened or played, and are reused for 6 hours (30 minutes when nothing was found). Each service is rate limited and paused when it asks to slow down.</p>
-{{else}}<p class="muted">No requests yet today.</p>{{end}}
 <h2>Recent plays</h2>
 {{template "records" .Recent}}
-<p style="margin-top:10px"><a href="/instant/log">Full resolve log →</a></p>
+<p style="margin-top:10px"><a href="/instant/log">All activity →</a></p>
 {{end}}
 
 {{define "records"}}

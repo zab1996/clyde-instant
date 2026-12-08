@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/check"
 	"github.com/zab1996/clyde-instant/internal/config"
 )
@@ -23,11 +24,13 @@ var keyNames = []struct{ Key, Label, Help string }{
 
 // setupSteps are the wizard's pages, after Plex sign-in (which claims the
 // server) has already happened.
-var setupSteps = []struct{ Key, Title string }{
-	{"plex", "Plex"},
-	{"sources", "Where streams come from"},
-	{"metadata", "Catalogue and indexers"},
-	{"storage", "Storage and playback"},
+var setupSteps = []struct{ Key, Num, Title string }{
+	{"plex", "1", "Your Plex server"},
+	{"sources", "2", "Connect your services"},
+	{"metadata", "3", "Metadata"},
+	{"versions", "3a", "Versions"},
+	{"subtitles", "4", "Subtitles"},
+	{"review", "5", "Review & start"},
 }
 
 type keyRow struct {
@@ -82,9 +85,60 @@ func (s *Server) settingsData(r *http.Request, ret string) map[string]any {
 	return data
 }
 
+// settingsSection is one entry of the Settings sidebar.
+type settingsSection struct {
+	Key, Title, Sub, Group, Icon string
+	Dot                          string // "ok", "off" or "" (no dot)
+}
+
+var settingsSections = []settingsSection{
+	{Key: "server", Title: "Server", Sub: "Name in Plex apps and the addresses they connect to", Group: "General", Icon: "server"},
+	{Key: "playback", Title: "Playback", Sub: "How Plex apps play what Clyde Instant streams", Group: "General", Icon: "play"},
+	{Key: "debrid", Title: "Debrid accounts", Sub: "Real-Debrid and TorBox: cached torrents play instantly", Group: "Sources", Icon: "cloud"},
+	{Key: "usenet", Title: "Usenet providers", Sub: "Servers releases are streamed from", Group: "Sources", Icon: "net"},
+	{Key: "indexers", Title: "Indexers", Sub: "Newznab indexers searched for Usenet releases", Group: "Sources", Icon: "search"},
+	{Key: "metadata", Title: "Metadata", Sub: "TMDB for the catalogue, TVDB for episode orders", Group: "Media", Icon: "film"},
+	{Key: "subtitles", Title: "Subtitles", Sub: "Automatic subtitles for whatever plays", Group: "Media", Icon: "subs"},
+	{Key: "storage", Title: "Storage", Sub: "Usenet cache and repackaging folders", Group: "System", Icon: "disk"},
+	{Key: "limits", Title: "Request limits", Sub: "What each service was asked today", Group: "System", Icon: "gauge"},
+	{Key: "plex", Title: "Plex", Sub: "This server's registration with plex.tv", Group: "System", Icon: "plex"},
+}
+
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
-	data := s.settingsData(r, prefix+"/settings")
-	data["S"] = s.App.Status(r.Context())
+	key := r.URL.Query().Get("section")
+	cur := settingsSections[0]
+	for _, sec := range settingsSections {
+		if sec.Key == key {
+			cur = sec
+		}
+	}
+	data := s.settingsData(r, prefix+"/settings?section="+cur.Key)
+	data["Q"] = "section=" + cur.Key + "&"
+	st := s.App.Status(r.Context())
+	data["S"] = st
+	data["IndexerUse"] = indexerUse(st)
+	switch cur.Key {
+	case "debrid":
+		data["Keys"], data["KeysTitle"] = s.keyRows("realdebrid", "torbox"), "Debrid accounts"
+	case "metadata":
+		data["Keys"], data["KeysTitle"] = s.keyRows("tmdb", "tvdb"), "Metadata keys"
+	}
+	c, keys := s.Config.Get(), s.App.Keys()
+	dots := map[string]bool{
+		"debrid":    keys["realdebrid"] || keys["torbox"],
+		"usenet":    hasEnabledUsenet(c),
+		"indexers":  hasEnabledIndexer(c),
+		"metadata":  keys["tmdb"],
+		"subtitles": c.Subs.Auto && c.Subs.APIKey != "",
+	}
+	var secs []settingsSection
+	for _, sec := range settingsSections {
+		if ok, has := dots[sec.Key]; has {
+			sec.Dot = map[bool]string{true: "ok", false: "off"}[ok]
+		}
+		secs = append(secs, sec)
+	}
+	data["Sections"], data["Cur"] = secs, cur
 	s.render(w, r, "settings", data)
 }
 
@@ -97,7 +151,9 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := s.settingsData(r, prefix+"/setup?step="+setupSteps[idx].Key)
+	data["Q"] = "step=" + setupSteps[idx].Key + "&"
 	data["Steps"] = setupSteps
+	data["Cur"] = setupSteps[idx]
 	data["Step"] = idx
 	data["StepKey"] = setupSteps[idx].Key
 	if idx > 0 {
@@ -106,15 +162,58 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 	if idx < len(setupSteps)-1 {
 		data["Next"] = setupSteps[idx+1].Key
 	}
+	st := s.App.Status(r.Context())
+	data["S"] = st
+	data["IndexerUse"] = indexerUse(st)
 	switch setupSteps[idx].Key {
-	case "plex":
-		data["S"] = s.App.Status(r.Context())
 	case "sources":
 		data["Keys"] = s.keyRows("realdebrid", "torbox")
+		c := s.Config.Get()
+		data["UseUsenet"] = len(c.Usenet) > 0 || len(c.Indexers) > 0 || r.URL.Query().Get("usenet") != "" || r.URL.Query().Get("indexer") != ""
 	case "metadata":
 		data["Keys"] = s.keyRows("tmdb", "tvdb")
+	case "versions":
+		data["Rows"] = s.versionRows()
+		data["Return"] = prefix + "/setup?step=versions"
+	case "review":
+		data["Checks"] = s.setupChecks()
 	}
 	s.render(w, r, "setup", data)
+}
+
+// setupCheck is one line of the wizard's review step.
+type setupCheck struct {
+	Title, Detail, Step string
+	OK, Required        bool
+}
+
+func (s *Server) setupChecks() []setupCheck {
+	c, keys := s.Config.Get(), s.App.Keys()
+	debrid := keys["realdebrid"] || keys["torbox"]
+	usenet := hasEnabledUsenet(c)
+	_, active := s.App.Versions()
+	src := "none yet"
+	switch {
+	case debrid && usenet:
+		src = "debrid and Usenet"
+	case debrid:
+		src = "debrid"
+	case usenet:
+		src = "Usenet"
+	}
+	subs := "off"
+	if c.Subs.Auto && c.Subs.APIKey != "" {
+		subs = "automatic: " + strings.Join(c.Subs.Languages, ", ")
+	}
+	return []setupCheck{
+		{"Plex", "Registered as " + c.Server.Name, "plex", true, true},
+		{"Somewhere to stream from", "Sources: " + src, "sources", debrid || usenet, true},
+		{"Usenet indexer", "Needed only with Usenet", "sources", !usenet || hasEnabledIndexer(c), usenet},
+		{"TMDB key", "The catalogue and search", "metadata", keys["tmdb"], true},
+		{"TVDB key", "Episode orders (optional)", "metadata", keys["tvdb"], false},
+		{"Active Version", active, "versions", active != "", true},
+		{"Subtitles", subs, "subtitles", c.Subs.Auto && c.Subs.APIKey != "", false},
+	}
 }
 
 // setupFinish checks the minimum (a TMDB key and somewhere to stream from)
@@ -130,11 +229,11 @@ func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
 		back(w, r, prefix+"/setup?step=sources", "Add a debrid account or a Usenet provider first.")
 		return
 	case hasEnabledUsenet(c) && !hasEnabledIndexer(c):
-		back(w, r, prefix+"/setup?step=metadata", "Usenet needs at least one Newznab indexer.")
+		back(w, r, prefix+"/setup?step=sources", "Usenet needs at least one Newznab indexer.")
 		return
 	}
 	if err := s.Config.Update(func(c *config.Config) error { c.SetupDone = true; return nil }); err != nil {
-		back(w, r, prefix+"/setup?step=storage", err.Error())
+		back(w, r, prefix+"/setup?step=review", err.Error())
 		return
 	}
 	back(w, r, prefix+"/", "Clyde Instant is set up. Open any Plex app and pick this server.")
@@ -183,7 +282,13 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		msg = "Server settings saved"
 	case "storage":
 		err = s.saveStorage(r)
-		msg = "Storage and playback saved"
+		msg = "Storage saved"
+	case "playback":
+		err = s.Config.Update(func(c *config.Config) error {
+			c.Playback.DirectPlayOnly = r.FormValue("direct_play_only") == "on"
+			return nil
+		})
+		msg = "Playback saved"
 	case "keys":
 		msg, err = s.saveKeys(r)
 	case "usenet":
@@ -205,7 +310,7 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 			c.Subs = o
 			return nil
 		})
-		msg = "OpenSubtitles saved"
+		msg = "Subtitles saved"
 	default:
 		http.NotFound(w, r)
 		return
@@ -259,7 +364,6 @@ func (s *Server) saveStorage(r *http.Request) error {
 	}
 	return s.Config.Update(func(c *config.Config) error {
 		c.Storage.CacheDir, c.Storage.SegmentsDir, c.Storage.CacheMaxGB = cache, segs, gb
-		c.Playback.DirectPlayOnly = r.FormValue("direct_play_only") == "on"
 		return nil
 	})
 }
@@ -414,8 +518,13 @@ func subsFromForm(r *http.Request) config.OpenSubtitles {
 	for _, l := range strings.FieldsFunc(r.FormValue("languages"), func(r rune) bool { return r == ',' || r == ' ' }) {
 		langs = append(langs, strings.ToLower(strings.TrimSpace(l)))
 	}
+	hi := r.FormValue("hearing_impaired")
+	if hi != "prefer" && hi != "avoid" {
+		hi = ""
+	}
 	return config.OpenSubtitles{APIKey: strings.TrimSpace(r.FormValue("api_key")),
-		Username: strings.TrimSpace(r.FormValue("username")), Password: r.FormValue("password"), Languages: langs}
+		Username: strings.TrimSpace(r.FormValue("username")), Password: r.FormValue("password"), Languages: langs,
+		Auto: r.FormValue("auto") == "on", AddWhenEmbedded: r.FormValue("add_when_embedded") == "on", HearingImpaired: hi}
 }
 
 // testAction runs a Test button against the values in its form, falling
@@ -469,4 +578,15 @@ func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out)
+}
+
+// indexerUse is today's request budget per indexer name.
+func indexerUse(st Status) map[string]budget.Stat {
+	use := map[string]budget.Stat{}
+	for _, b := range st.Budget {
+		if name, ok := strings.CutPrefix(b.Name, "Indexer "); ok {
+			use[name] = b
+		}
+	}
+	return use
 }

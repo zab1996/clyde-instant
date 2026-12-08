@@ -1,6 +1,6 @@
 {{define "content"}}
-<h1>Edit Version</h1>
-<p class="sub"><a href="/instant/versions">← Versions</a></p>
+<div class="page-head"><h1>Edit Version</h1>
+<p class="page-sub"><a href="/instant/versions">← Versions</a></p></div>
 <form method="post" action="/instant/versions/edit">
 <input type="hidden" name="name" value="{{.Name}}">
 <fieldset><legend>Name</legend><div class="fields"><div><input type="text" name="new_name" value="{{.Name}}"></div></div></fieldset>

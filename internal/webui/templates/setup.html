@@ -1,38 +1,83 @@
 {{define "content"}}
-<h1>Set up Clyde Instant</h1>
-<ol class="steps">
-{{range $i, $s := .Steps}}<li class="{{if eq $i $.Step}}current{{else if lt $i $.Step}}done{{end}}">
-  <a href="/instant/setup?step={{$s.Key}}">{{inc $i}}. {{$s.Title}}</a></li>{{end}}
-</ol>
+<div class="onb">
+<nav class="onb-progress">{{range $i, $s := .Steps}}
+  <a href="/instant/setup?step={{$s.Key}}" class="{{if eq $i $.Step}}current{{else if lt $i $.Step}}done{{end}}"><b>{{if lt $i $.Step}}✓ {{end}}STEP {{$s.Num}}</b>{{$s.Title}}</a>{{end}}
+</nav>
 
+<div class="onb-card">
 {{if eq .StepKey "plex"}}
-<div class="card" style="margin-bottom:16px">
-  <h3>Plex</h3>
-  <div class="big ok">Claimed by {{.S.Owner}}</div>
-  <p class="help">This server is registered with plex.tv as <b>{{.S.ServerName}}</b>. Once setup is done it appears in every Plex app signed in to that account.</p>
-</div>
-{{template "sec_server" .}}
+  <h2 class="onb-title">Welcome to Clyde Instant!</h2>
+  <p class="onb-text">Clyde Instant shows up in your Plex apps as its own server with the whole TMDB catalogue. Nothing is downloaded ahead of time: when someone presses <b>Play</b>, it finds a release with your Clyde Versions and streams it straight from your debrid account or Usenet.</p>
+  <div class="note">This server is claimed by <b>{{.S.Owner}}</b> and registered with plex.tv{{if not .S.TokenOK}}, <span class="bad">but plex.tv does not accept its token right now</span>{{end}}. It appears in every Plex app signed in to that account.</div>
+  <div class="onb-section"><h3>1. Name and addresses</h3>
+    <p class="onb-text">How the server is called in Plex apps, and where they reach it. The defaults work at home.</p>
+    {{template "sec_server" .}}</div>
 
 {{else if eq .StepKey "sources"}}
-<p class="sub">Add a debrid account, a Usenet provider, or both. Clyde Instant tries every source and plays whichever has the best release cached first.</p>
-{{template "sec_keys" .}}
-{{template "sec_usenet" .}}
+  <h2 class="onb-title">Step 2: Connect your services</h2>
+  <p class="onb-text">Pick where your media comes from. Every source is tried at once when something plays, and the best release that is ready wins.</p>
+  <div class="choice-row">
+    <label class="choice"><input type="checkbox" id="use_debrid" checked onchange="toggleSrc()"><div><div class="c-t">Debrid</div><div class="c-d">Real-Debrid, TorBox · cached torrents start in seconds</div></div></label>
+    <label class="choice"><input type="checkbox" id="use_usenet" {{if .UseUsenet}}checked{{end}} onchange="toggleSrc()"><div><div class="c-t">Usenet</div><div class="c-d">Your provider + a Newznab indexer · streamed straight from the servers</div></div></label>
+  </div>
+  <div class="onb-section" id="src_debrid"><h3>1. Debrid accounts</h3>
+    <p class="onb-text">Paste an API key for each account you have. Test checks it before you save.</p>
+    {{template "sec_keys" .}}</div>
+  <div id="src_usenet">
+    <div class="onb-section"><h3>2. Usenet provider</h3>
+      <p class="onb-text">The news server releases are streamed from. A block account can be added as backfill.</p>
+      {{template "sec_usenet" .}}</div>
+    <div class="onb-section"><h3>3. Indexer</h3>
+      <p class="onb-text">Where Usenet releases are searched. Most indexers report their daily API limit, and Clyde Instant stops just before it.</p>
+      {{template "sec_indexers" .}}</div>
+  </div>
+  <script>
+  function toggleSrc() {
+    document.getElementById("src_debrid").style.display = document.getElementById("use_debrid").checked ? "" : "none";
+    document.getElementById("src_usenet").style.display = document.getElementById("use_usenet").checked ? "" : "none";
+  }
+  toggleSrc();
+  </script>
 
 {{else if eq .StepKey "metadata"}}
-<p class="sub">TMDB powers the catalogue and search (required). TVDB is used for TV episode lists. Usenet needs at least one Newznab indexer; torrents come from Torrentio without setup.</p>
-{{template "sec_keys" .}}
-{{template "sec_indexers" .}}
+  <h2 class="onb-title">Step 3: Metadata</h2>
+  <details class="advice"><summary>💡 Want my advice?</summary><div><ul>
+    <li><b>TMDB</b> is required: it is the catalogue, search and artwork Plex apps show. A key is free at themoviedb.org/settings/api.</li>
+    <li><b>TVDB</b> is optional but worth it for anime and long-running shows: releases are often numbered in TVDB's order, and the key lets episodes match.</li></ul></div></details>
+  <div class="onb-section"><h3>1. API keys</h3>
+    <p class="onb-text">Keys are stored in Clyde Instant's data folder and never shown again.</p>
+    {{template "sec_keys" .}}</div>
 
-{{else if eq .StepKey "storage"}}
-{{template "sec_storage" .}}
-<form method="post" action="/instant/setup/finish" style="margin-top:20px">
-  <button class="primary">Finish setup</button>
-</form>
+{{else if eq .StepKey "versions"}}
+  <h2 class="onb-title">Step 3a: Configure Versions</h2>
+  <div class="note">Versions decide which releases Clyde Instant picks: resolution, size, HDR, languages, preferred and unwanted words. They work exactly like Clyde's, so you can tune them the same way under <b>Versions</b> later.</div>
+  <div class="onb-section"><h3>Current Versions</h3>
+    <p class="onb-text">The active Version is used for everything that plays. Keep the default or make another one active.</p>
+    {{template "versions_table" .}}</div>
+
+{{else if eq .StepKey "subtitles"}}
+  <h2 class="onb-title">Optional: Subtitles</h2>
+  <p class="onb-text">Clyde Instant can fetch subtitles that match the release being played, so they are in the Plex app's subtitle menu without anyone searching. Skip this step if you don't need them.</p>
+  <div class="onb-section"><h3>Automatic subtitles</h3>
+    {{template "sec_subtitles" .}}</div>
+
+{{else if eq .StepKey "review"}}
+  <h2 class="onb-title">Step 5: Review &amp; start</h2>
+  <p class="onb-text">Everything marked required has to be ready. The rest can be added later in Settings.</p>
+  <div class="review">{{range .Checks}}
+    <a class="card" href="/instant/setup?step={{.Step}}" style="color:inherit;text-decoration:none">
+      <div class="mark">{{if .OK}}<span class="ok">✓</span>{{else if .Required}}<span class="bad">✗</span>{{else}}<span class="muted">○</span>{{end}}</div>
+      <div><b>{{.Title}}</b>{{if and .Required (not .OK)}} <span class="pill bad">required</span>{{end}}<div class="muted" style="font-size:12px">{{.Detail}}</div></div>
+    </a>{{end}}</div>
+  <details class="advice" style="margin-top:18px"><summary>Storage (advanced)</summary><div>{{template "sec_storage" .}}{{template "sec_playback" .}}</div></details>
 {{end}}
+</div>
 
-<div class="actions" style="margin-top:20px">
-  {{if .Prev}}<a class="btn" href="/instant/setup?step={{.Prev}}">← Back</a>{{end}}
-  {{if .Next}}<a class="btn" href="/instant/setup?step={{.Next}}">Next →</a>{{end}}
+<div class="onb-card onb-nav">
+  {{if .Prev}}<a class="btn" href="/instant/setup?step={{.Prev}}">Previous Step</a>{{end}}
+  {{if .Next}}<a class="btn primary" href="/instant/setup?step={{.Next}}">{{if eq .Next "versions"}}Configure Versions{{else}}Next Step{{end}}</a>{{end}}
+  {{if eq .StepKey "review"}}<form method="post" action="/instant/setup/finish" style="display:inline"><button class="primary">Finish Setup</button></form>{{end}}
+</div>
 </div>
 {{template "test_script"}}
 {{end}}

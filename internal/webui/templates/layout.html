@@ -4,26 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clyde Instant</title>
+<link rel="icon" href="/instant/static/clyde-instant-mark.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/instant/static/clyde-instant.css">
+<link rel="stylesheet" href="/instant/static/clyde-instant.css?v={{.AppVersion}}">
 </head>
 <body>
-<header><div class="bar">
-  <a class="brand" href="/instant/"><span class="dot"></span><span>Clyde Instant</span></a>
-  {{if .SignedIn}}
-  <nav>
-    <a href="/instant/" {{if eq .Page "status"}}class="active"{{end}}>Status</a>
-    <a href="/instant/library" {{if eq .Page "library"}}class="active"{{end}}>Library</a>
+<header class="st-nav">
+  <a class="st-brand" href="/instant/">
+    <img src="/instant/static/clyde-instant-mark.svg" alt="">
+    <div><div class="st-brand-name">Clyde Instant</div><div class="st-brand-ver">v{{.AppVersion}}</div></div>
+  </a>
+  {{if and .SignedIn (ne .Page "setup")}}
+  <nav class="st-links">
+    <a href="/instant/" {{if eq .Page "status"}}class="active"{{end}}>Home</a>
+    <a href="/instant/library" {{if or (eq .Page "library") (eq .Page "show")}}class="active"{{end}}>Library</a>
     <a href="/instant/versions" {{if or (eq .Page "versions") (eq .Page "version_edit")}}class="active"{{end}}>Versions</a>
-    <a href="/instant/log" {{if or (eq .Page "log") (eq .Page "log_detail")}}class="active"{{end}}>Resolve log</a>
+    <a href="/instant/log" {{if or (eq .Page "log") (eq .Page "log_detail")}}class="active"{{end}}>Activity</a>
     <a href="/instant/settings" {{if eq .Page "settings"}}class="active"{{end}}>Settings</a>
   </nav>
-  <form method="post" action="/instant/logout"><button class="small">Sign out</button></form>
+  {{else}}<div style="flex:1"></div>{{end}}
+  {{if .SignedIn}}
+  <div class="st-actions">
+    <form method="post" action="/instant/logout"><button class="st-btn logout">Sign out</button></form>
+  </div>
   {{end}}
-</div></header>
-<main>
-{{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+</header>
+<main{{if eq .Page "settings"}} class="wide"{{end}}>
+{{if and .Flash (ne .Page "settings")}}<div class="flash{{if hasPrefix .Flash "Not saved"}} bad{{end}}">{{.Flash}}</div>{{end}}
 {{template "content" .}}
 </main>
 </body>

@@ -52,6 +52,9 @@ const (
 	sessionTTL    = 30 * 24 * time.Hour
 )
 
+// AppVersion is shown under the name in the top bar (set by main).
+var AppVersion = "0.1.0-dev"
+
 // App is what the UI reads and changes.
 type App interface {
 	Status(ctx context.Context) Status
@@ -146,16 +149,30 @@ func (s *Server) init() {
 				}
 				return "https://image.tmdb.org/t/p/w185" + path
 			},
-			"tmdbURL": func(id int) string { return fmt.Sprintf("https://www.themoviedb.org/movie/%d", id) },
-			"inc":     func(i int) int { return i + 1 },
-			"other":   otherScore,
-			"bytes":   humanBytes,
-			"clock":   clock,
-			"pct": func(pos, total int64) int64 {
-				if total <= 0 {
+			"tmdbURL":   func(id int) string { return fmt.Sprintf("https://www.themoviedb.org/movie/%d", id) },
+			"inc":       func(i int) int { return i + 1 },
+			"other":     otherScore,
+			"bytes":     humanBytes,
+			"hasPrefix": strings.HasPrefix,
+			"icon":      icon,
+			"add":       func(a, b int) int { return a + b },
+			"clock":     clock,
+			"pct": func(pos, total any) int64 {
+				p, t := toInt64(pos), toInt64(total)
+				if t <= 0 {
 					return 0
 				}
-				return min(100, pos*100/total)
+				return min(100, p*100/t)
+			},
+			"rate": func(perSecond float64) string {
+				switch {
+				case perSecond <= 0:
+					return "no limit"
+				case perSecond >= 1:
+					return strconv.FormatFloat(perSecond, 'f', -1, 64) + " a second"
+				default:
+					return "1 every " + strconv.FormatFloat(1/perSecond, 'f', 0, 64) + " s"
+				}
 			},
 		}
 		s.tmpl = map[string]*template.Template{}
@@ -436,6 +453,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	data["Page"] = name
 	data["SignedIn"] = s.signedIn(r)
 	data["Flash"] = r.URL.Query().Get("msg")
+	data["AppVersion"] = AppVersion
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := t.Execute(w, data); err != nil {
@@ -595,22 +613,36 @@ func (s *Server) libraryAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) versionsPage(w http.ResponseWriter, r *http.Request) {
+type versionRow struct {
+	Name, Summary string
+	Active        bool
+}
+
+func (s *Server) versionRows() []versionRow {
 	versions, active := s.App.Versions()
 	var names []string
 	for n := range versions {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	type row struct {
-		Name, Summary string
-		Active        bool
-	}
-	var rows []row
+	var rows []versionRow
 	for _, n := range names {
-		rows = append(rows, row{n, summary(versions[n]), n == active})
+		rows = append(rows, versionRow{n, summary(versions[n]), n == active})
 	}
-	s.render(w, r, "versions", map[string]any{"Rows": rows})
+	return rows
+}
+
+func (s *Server) versionsPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, "versions", map[string]any{"Rows": s.versionRows(), "Return": prefix + "/versions"})
+}
+
+// versionsReturn is where a Versions action goes back to: the Versions page
+// or the setup wizard's Versions step.
+func versionsReturn(r *http.Request) string {
+	if ret := r.FormValue("return"); strings.HasPrefix(ret, prefix+"/setup") {
+		return ret
+	}
+	return prefix + "/versions"
 }
 
 func summary(v rank.Version) string {
@@ -639,20 +671,20 @@ func (s *Server) versionsAction(w http.ResponseWriter, r *http.Request) {
 	switch r.FormValue("action") {
 	case "activate":
 		if err := s.App.SetActiveVersion(name); err != nil {
-			back(w, r, prefix+"/versions", err.Error())
+			back(w, r, versionsReturn(r), err.Error())
 			return
 		}
-		back(w, r, prefix+"/versions", "Now playing with "+name)
+		back(w, r, versionsReturn(r), "Now playing with "+name)
 	case "delete":
 		if err := s.App.DeleteVersion(name); err != nil {
-			back(w, r, prefix+"/versions", err.Error())
+			back(w, r, versionsReturn(r), err.Error())
 			return
 		}
-		back(w, r, prefix+"/versions", "Deleted "+name)
+		back(w, r, versionsReturn(r), "Deleted "+name)
 	case "duplicate":
 		v, ok := versions[name]
 		if !ok {
-			back(w, r, prefix+"/versions", "No such Version")
+			back(w, r, versionsReturn(r), "No such Version")
 			return
 		}
 		copyName := name + " copy"
@@ -664,12 +696,12 @@ func (s *Server) versionsAction(w http.ResponseWriter, r *http.Request) {
 			c[k] = x
 		}
 		if err := s.App.SaveVersion(copyName, c); err != nil {
-			back(w, r, prefix+"/versions", err.Error())
+			back(w, r, versionsReturn(r), err.Error())
 			return
 		}
 		http.Redirect(w, r, prefix+"/versions/edit?name="+url.QueryEscape(copyName), http.StatusSeeOther)
 	default:
-		back(w, r, prefix+"/versions", "Unknown action")
+		back(w, r, versionsReturn(r), "Unknown action")
 	}
 }
 
@@ -869,4 +901,16 @@ func parsePatternLine(line string) rank.FilterPattern {
 		}
 	}
 	return rank.FilterPattern{Pattern: line, Source: "both"}
+}
+
+func toInt64(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	}
+	return 0
 }

@@ -63,6 +63,12 @@ type OpenSubtitles struct {
 	Username  string   `json:"username"`
 	Password  string   `json:"password"`
 	Languages []string `json:"languages"` // ISO 639-1, e.g. en, fr
+	// Auto downloads subtitles when a title starts playing.
+	Auto bool `json:"auto"`
+	// AddWhenEmbedded also adds a language the release already carries.
+	AddWhenEmbedded bool `json:"add_when_embedded,omitempty"`
+	// HearingImpaired is "" (either), "prefer" or "avoid" (SDH/CC).
+	HearingImpaired string `json:"hearing_impaired,omitempty"`
 }
 
 type UsenetProvider struct {

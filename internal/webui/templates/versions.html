@@ -1,18 +1,5 @@
 {{define "content"}}
-<h1>Versions</h1>
-<p class="sub">cli_debrid's Versions: how a release is filtered and scored. The active one decides what plays.</p>
-<div class="table-wrap"><table>
-<tr><th>Name</th><th>Rules</th><th></th></tr>
-{{range .Rows}}<tr>
-  <td><b>{{.Name}}</b> {{if .Active}}<span class="pill accent">active</span>{{end}}</td>
-  <td class="muted">{{.Summary}}</td>
-  <td><div class="actions">
-    <a class="btn small" href="/instant/versions/edit?name={{.Name}}">Edit</a>
-    <form method="post" action="/instant/versions"><input type="hidden" name="name" value="{{.Name}}">
-      {{if not .Active}}<button class="small" name="action" value="activate">Make active</button>{{end}}
-      <button class="small" name="action" value="duplicate">Duplicate</button>
-      {{if not .Active}}<button class="small danger" name="action" value="delete" onclick="return confirm('Delete {{.Name}}?')">Delete</button>{{end}}
-    </form></div></td>
-</tr>{{end}}
-</table></div>
+<div class="page-head"><h1>Versions</h1>
+<p class="page-sub">Clyde's Versions: how releases are filtered and scored. The active Version decides what plays.</p></div>
+{{template "versions_table" .}}
 {{end}}

@@ -1,12 +1,13 @@
 {{define "content"}}
 <div class="login"><div class="card">
-  <h1>Clyde Instant</h1>
+  <h1>Sign in</h1>
   {{if .Unclaimed}}
   <p>This server isn't set up yet. Sign in with Plex: that account becomes its owner, and setup continues here.</p>
   {{else}}
   <p>Sign in with the Plex account that owns this server.</p>
   {{end}}
-  {{if .Error}}<div class="flash">{{.Error}}</div>{{end}}
-  <form method="post" action="/instant/login"><button class="primary">Sign in with Plex</button></form>
+  {{if .Error}}<div class="flash bad">{{.Error}}</div>{{end}}
+  <form method="post" action="/instant/login"><button class="gradient">Sign in with Plex</button></form>
+  <div class="hint">You go to plex.tv to approve, then come straight back here.</div>
 </div></div>
 {{end}}

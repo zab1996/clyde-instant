@@ -7,6 +7,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -170,7 +171,10 @@ type Catalog struct {
 // paths are resolved against the catalogue file's directory.
 func Load(ctx context.Context, path string) (*Catalog, error) {
 	raw, err := os.ReadFile(path)
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
+		// No local files: the whole catalogue comes from TMDB.
+		raw = []byte(`{"movies":[]}`)
+	} else if err != nil {
 		return nil, err
 	}
 	var doc struct {

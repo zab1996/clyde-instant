@@ -76,7 +76,7 @@ var seedFlags = []string{"listen", "publish", "name", "plex-product"}
 
 func main() {
 	dataDir := flag.String("data", "data", "directory for state, settings and stream segments")
-	catalogPath := flag.String("catalog", "catalog.json", "catalogue file")
+	catalogPath := flag.String("catalog", "catalog.json", "optional file of local movies shown beside the TMDB catalogue")
 	listen := flag.String("listen", "0.0.0.0:32450", "first run only: address to serve the PMS protocol and web UI on")
 	publish := flag.String("publish", "", "first run only: comma-separated URLs published to plex.tv (default: this machine's LAN address)")
 	name := flag.String("name", "Clyde Instant", "first run only: server name shown in Plex apps")

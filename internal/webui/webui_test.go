@@ -207,7 +207,8 @@ func TestSettingsSections(t *testing.T) {
 
 	dir := t.TempDir()
 	post(t, h, cookie, "/instant/settings/storage", url.Values{"return": {ret}, "cache_dir": {filepath.Join(dir, "c")},
-		"segments_dir": {filepath.Join(dir, "s")}, "cache_max_gb": {"100"}, "direct_play_only": {"on"}})
+		"segments_dir": {filepath.Join(dir, "s")}, "cache_max_gb": {"100"}})
+	post(t, h, cookie, "/instant/settings/playback", url.Values{"return": {ret}, "direct_play_only": {"on"}})
 	c = s.Config.Get()
 	if !c.Playback.DirectPlayOnly || c.Storage.CacheMaxGB != 100 || c.Storage.CacheDir != filepath.Join(dir, "c") {
 		t.Errorf("storage = %+v %+v", c.Storage, c.Playback)
@@ -291,7 +292,7 @@ func TestSubtitlesSettings(t *testing.T) {
 	if c.APIKey != "K" || c.Username != "me" || c.Password != "pw" || len(c.Languages) != 1 || c.Languages[0] != "en" {
 		t.Errorf("subs = %+v", c)
 	}
-	if !strings.Contains(get200(t, h, cookie, "/instant/settings"), "OpenSubtitles") {
+	if !strings.Contains(get200(t, h, cookie, "/instant/settings?section=subtitles"), "OpenSubtitles") {
 		t.Error("settings page lacks the OpenSubtitles section")
 	}
 }
