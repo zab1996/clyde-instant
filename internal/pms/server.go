@@ -45,8 +45,8 @@ type Server struct {
 	// Resolve finds a stream for a remote movie and records it on the movie
 	// (catalog.Movie.SetStream). Images serves remote artwork.
 	Resolve func(ctx context.Context, m *catalog.Movie) error
-	// PlayStarting runs when a play queue is created for a resolved title
-	// (Play was pressed): subtitles are fetched here. It may wait briefly so
+	// PlayStarting runs when a resolved title starts (Play was pressed, or
+	// the client went on to the next episode): subtitles are fetched here. It may wait briefly so
 	// the answer already lists them.
 	PlayStarting func(ctx context.Context, m *catalog.Movie)
 	// Watchlist is the viewer's own Plex watchlist (by the token their app
@@ -75,6 +75,8 @@ type Server struct {
 	mu         sync.Mutex
 	playQueues map[int]*playQueue
 	nextPQ     int
+	prepared   recent // episodes whose next one was got ready
+	started    recent // titles PlayStarting ran for
 
 	sessions sessions
 }

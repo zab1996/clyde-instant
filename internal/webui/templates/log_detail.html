@@ -3,6 +3,7 @@
 <p class="page-sub"><a href="/instant/log">← Activity</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p></div>
 {{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b>{{if .R.Client}} <span class="pill accent">picked for a {{.R.Client}}</span>{{end}}</div>{{else}}<div class="flash bad">No release: {{.R.Err}}</div>{{end}}
 {{if .R.FallbackFrom}}<div class="note warn"><b>Played with the fallback Version.</b> <b>{{.R.FallbackFrom}}</b> had nothing playable ({{.R.FallbackWhy}}), so its fallback <b>{{.R.Version}}</b> was used.</div>{{end}}
+{{if .R.Late}}<div class="note">Not waited for: <b>{{join .R.Late ", "}}</b>. Enough releases were found without it; what it finds is used if the title is picked again.</div>{{end}}
 {{if eq .R.Client "browser"}}<div class="note">
   <b>Why a browser got this release.</b> A browser can only play H.264 video with AAC, MP3 or Opus audio, so it gets the best release in your Version's ranking that it can decode. MP4 files go first because they play with nothing done to them; any other file is repackaged into MP4 as it streams (copied, never re-encoded). Plex apps are not affected: they still get the Version's own pick.
   {{if and .R.TopPick (ne .R.TopPick .R.Chosen)}}<div style="margin-top:8px">Your Version's top pick is <b>{{.R.TopPick}}</b>. Not used here: {{.R.TopPickWhy}}.</div>

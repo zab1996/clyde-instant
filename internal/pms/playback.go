@@ -55,9 +55,7 @@ func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureResolved(w, r, m) {
 		return
 	}
-	if s.PlayStarting != nil {
-		s.PlayStarting(r.Context(), m)
-	}
+	s.playStarting(r.Context(), m, false)
 	s.mu.Lock()
 	if s.playQueues == nil {
 		s.playQueues = map[int]*playQueue{}
@@ -153,14 +151,15 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	if id, err := strconv.Atoi(q.Get("ratingKey")); err == nil {
 		if m := s.item(r.Context(), id); m != nil {
 			s.sessions.timeline(r, m)
+			t, _ := strconv.ParseInt(q.Get("time"), 10, 64)
+			d, _ := strconv.ParseInt(q.Get("duration"), 10, 64)
+			if d == 0 && m.Info() != nil {
+				d = m.Info().DurationMs
+			}
 			if s.Watch != nil {
-				t, _ := strconv.ParseInt(q.Get("time"), 10, 64)
-				d, _ := strconv.ParseInt(q.Get("duration"), 10, 64)
-				if d == 0 && m.Info() != nil {
-					d = m.Info().DurationMs
-				}
 				s.Watch.Progress(viewer(r.Context()), id, t, d, q.Get("state"))
 			}
+			s.prepareNext(r, m, q.Get("state"), t, d)
 		}
 	}
 	writeNode(w, r, Container(A("size", 0)))
@@ -181,6 +180,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureResolved(w, r, m) {
 		return
 	}
+	s.playStarting(r.Context(), m, true)
 	c := s.itemContainer(m)
 	rs := q.Get("X-Plex-Session-Identifier")
 	if rs == "" {

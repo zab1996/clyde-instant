@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -87,7 +88,7 @@ type Resolver struct {
 	// searches remembers what the scrapers and indexers answered, so a
 	// Version change, a failover or a retry does not ask them again.
 	smu      sync.Mutex
-	searches map[string]searchEntry
+	searches map[string]*search
 }
 
 type call struct {
@@ -214,8 +215,33 @@ func (r *Resolver) Again(ctx context.Context, m Movie, versionName string, v ran
 	return res, nil
 }
 
+// enough is how many releases must pass the Version before slow scrapers are
+// no longer waited for.
+const enough = 3
+
+// goAhead reports whether options can be tried while the scrapers in waiting
+// have not answered: there is a choice, and none of them has a higher priority
+// in the Version than where the best release was found.
+func goAhead(v rank.Version, options []*option, waiting []string) bool {
+	if len(options) < enough {
+		return false
+	}
+	if !v.Bool("enable_scraper_priorities", false) {
+		return true
+	}
+	from, _, _ := strings.Cut(options[0].lead.Source, " - ")
+	best := Priority(v, from)
+	for _, name := range waiting {
+		if Priority(v, name) > best {
+			return false
+		}
+	}
+	return true
+}
+
 // resolve searches, ranks and tries releases best first; only, when set,
-// limits the attempt to that one release.
+// limits the attempt to that one release. When the first picks were made
+// without slow scrapers and none works, theirs are tried too.
 func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v rank.Version, only string, opts Options) (out *Resolution, err error) {
 	start := time.Now()
 	name := m.Title
@@ -227,29 +253,85 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	if only != "" {
 		rec.Version += " (failover)"
 	}
-	var allCands []*rank.Candidate
+	var cands []*rank.Candidate
 	defer func() {
-		rec.explainTopPick(allCands)
+		rec.explainTopPick(cands)
 		rec.Took = time.Since(start)
 		if err != nil {
 			rec.Err = err.Error()
 		}
 		r.records.add(rec)
 	}()
-	torrents, nzbs, err := r.cachedSearch(ctx, m)
+	if len(r.providers()) == 0 && (r.Usenet == nil || !r.Usenet.Ready()) {
+		return nil, errors.New("no debrid account or Usenet provider configured")
+	}
+
+	s := r.searchFor(m)
+	var f found
+	var options []*option
+	rankFound := func() error {
+		searched := time.Now()
+		var rerr error
+		options, cands, rerr = r.rankFound(rec, m, v, f, only, opts)
+		slog.Info("ranked releases", "movie", name, "version", versionName, "scraped", rec.Scraped, "kept", len(options),
+			"search", searched.Sub(start).Round(time.Millisecond), "rank", time.Since(searched).Round(time.Millisecond))
+		return rerr
+	}
+	if f, err = s.first(ctx); err != nil {
+		return nil, err
+	}
+	err = rankFound()
+	if len(f.waiting) > 0 && (opts.DryRun || (only == "" && !goAhead(v, options, f.waiting)) || (only != "" && err != nil)) {
+		if f, err = s.all(ctx); err != nil {
+			return nil, err
+		}
+		err = rankFound()
+	}
 	if err != nil {
 		return nil, err
 	}
-	searched := time.Now()
-	results := append(append([]scrape.Result(nil), torrents...), nzbs...)
-	rec.Scraped = len(results)
-	if len(results) == 0 {
-		return nil, errors.New("no releases found yet")
+	if opts.DryRun {
+		return nil, errDryRun
 	}
-	cands := make([]*rank.Candidate, 0, len(results))
+
+	t := &trial{r: r, rec: rec, v: v, opts: opts, refusedHash: map[string]bool{}, tried: map[string]bool{}}
+	if rec.Late = f.waiting; len(f.waiting) > 0 {
+		slog.Info("not waiting for slow scrapers", "movie", name, "scrapers", strings.Join(f.waiting, ", "))
+	}
+	out, score := t.run(ctx, options)
+	if out == nil && !t.over && len(f.waiting) > 0 {
+		if f, err = s.all(ctx); err != nil {
+			return nil, err
+		}
+		rec.Late = nil
+		if err = rankFound(); err != nil {
+			return nil, err
+		}
+		out, score = t.run(ctx, options)
+	}
+	if out == nil {
+		return nil, t.err()
+	}
+	out.At = time.Now()
+	rec.Chosen, rec.Provider = out.Release, out.Provider
+	slog.Info("resolved", "movie", name, "version", versionName, "release", out.Release,
+		"provider", out.Provider, "score", score, "took", time.Since(start).Round(time.Millisecond))
+	return out, nil
+}
+
+// rankFound filters and ranks what was found and writes it in the record.
+// It also returns every candidate, rejected ones included.
+func (r *Resolver) rankFound(rec *Record, m Movie, v rank.Version, f found, only string, opts Options) ([]*option, []*rank.Candidate, error) {
+	rec.Scraped, rec.Ranked, rec.Rejected, rec.TopPick = len(f.torrents)+len(f.nzbs), nil, nil, ""
+	if f.err != nil {
+		return nil, nil, f.err
+	}
+	if rec.Scraped == 0 {
+		return nil, nil, errors.New("no releases found yet")
+	}
+	cands := make([]*rank.Candidate, 0, rec.Scraped)
 	src := map[*rank.Candidate]scrape.Result{}
-	torrents = dedupeTorrents(torrents)
-	for _, res := range torrents {
+	for _, res := range dedupeTorrents(f.torrents) {
 		// Filename/BingeGroup stay out of ranking: cli_debrid never sees
 		// them for Torrentio results.
 		cands = append(cands, &rank.Candidate{
@@ -259,21 +341,19 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		})
 		src[cands[len(cands)-1]] = res
 	}
-	for _, res := range nzbs {
+	for _, res := range f.nzbs {
 		cands = append(cands, &rank.Candidate{
 			Release:   &rank.Release{Title: res.Title, Source: versionSource(v, res.Source), Scraper: "newznab"},
 			RawSizeGB: res.SizeGB, ScraperType: "Newznab", Protocol: "nzb",
 		})
 		src[cands[len(cands)-1]] = res
 	}
-	lang := preferredLanguage(v)
 	q := rank.FilterQuery{Title: m.Title, Year: m.Year, Runtime: m.Runtime, Genres: m.Genres, IMDbID: m.IMDbID}
 	if m.IsEpisode() {
 		q.Episode = &rank.EpisodeTarget{Season: m.Season, Episode: m.Episode, SeasonCounts: m.SeasonCounts,
 			Anime: m.Anime, Absolute: m.Absolute}
 	}
-	ranked := rank.Pick(cands, q, v, r.Settings, lang, m.OriginalLanguage)
-	allCands = cands
+	ranked := rank.Pick(cands, q, v, r.Settings, preferredLanguage(v), m.OriginalLanguage)
 	var bonus map[string]float64
 	if opts.Allow != nil || len(opts.Exclude) > 0 {
 		if len(ranked) > 0 {
@@ -281,8 +361,6 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		}
 		ranked, bonus = r.narrow(ranked, opts)
 	}
-	slog.Info("ranked releases", "movie", name, "version", versionName, "scraped", len(results), "kept", len(ranked),
-		"search", searched.Sub(start).Round(time.Millisecond), "rank", time.Since(searched).Round(time.Millisecond))
 	kept := map[*rank.Candidate]bool{}
 	for _, c := range ranked {
 		kept[c] = true
@@ -301,120 +379,15 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		}
 	}
 	if len(ranked) == 0 {
-		return nil, errors.New("no release passes the Version's filters")
-	}
-	if opts.DryRun {
-		return nil, errDryRun
+		return nil, cands, errors.New("no release passes the Version's filters")
 	}
 	if only != "" {
-		var same []*option
-		for _, o := range options {
-			if o.named(only) {
-				same = append(same, o)
-			}
-		}
-		if len(same) == 0 {
-			return nil, fmt.Errorf("release %q is no longer offered", only)
-		}
-		options = same
-	}
-	if len(options) > MaxCandidates {
-		options = options[:MaxCandidates]
-	}
-
-	r.fetchHashes(ctx, options)
-	var hashes []string
-	for _, o := range options {
-		if o.torrent != nil && o.torrent.InfoHash != "" {
-			hashes = append(hashes, o.torrent.InfoHash)
+		options = slices.DeleteFunc(options, func(o *option) bool { return !o.named(only) })
+		if len(options) == 0 {
+			return nil, cands, fmt.Errorf("release %q is no longer offered", only)
 		}
 	}
-	providers := r.providers()
-	cachedOn := map[string]map[string]bool{} // provider -> hash -> cached
-	for _, p := range providers {
-		if bulk, ok := p.(debrid.InstantAvailabilityBulkProvider); ok && len(hashes) > 0 {
-			if known, err := bulk.CheckInstantAvailabilityBulk(ctx, hashes); err == nil {
-				cachedOn[p.Name()] = lowerKeys(known)
-			} else {
-				slog.Warn("cache check failed", "provider", p.Name(), "err", err)
-			}
-		}
-	}
-
-	var errs []string
-	refused := 0
-	refusedHash := map[string]bool{} // torrents Accept turned down, under any name
-	for _, o := range options {
-		c := o.lead
-		if o.torrent != nil && refusedHash[strings.ToLower(o.torrent.InfoHash)] {
-			if o.nzb == nil {
-				rec.attempt(c.Title, "", "skipped: same torrent as a release already turned down")
-				continue
-			}
-			o.torrent = nil
-		}
-		var eligible []debrid.Provider
-		var res scrape.Result
-		if o.torrent != nil && o.torrent.InfoHash == "" {
-			rec.attempt(c.Title, "", "skipped: its .torrent link gave no hash")
-		} else if o.torrent != nil {
-			res = *o.torrent
-			for _, p := range providers {
-				if ok, why := rank.AccountAllows(res.Title, res.Filename, v, p.Name()); !ok {
-					rec.attempt(c.Title, p.Name(), "skipped: "+why)
-					continue
-				}
-				if r.blocked.has(p.Name(), res.InfoHash) {
-					rec.attempt(c.Title, p.Name(), "skipped: the account said it is blocked")
-					continue
-				}
-				if known, ok := cachedOn[p.Name()]; ok && !known[strings.ToLower(res.InfoHash)] {
-					rec.attempt(c.Title, p.Name(), "not cached (cache check)")
-					continue
-				}
-				eligible = append(eligible, p)
-			}
-		}
-		out, attemptErrs := r.tryRelease(ctx, eligible, res, o.nzb)
-		for prov, err := range attemptErrs {
-			if errors.Is(err, debrid.ErrBlocked) {
-				r.blocked.add(prov, res.InfoHash)
-			}
-			errs = append(errs, fmt.Sprintf("%s via %s: %v", c.Title, prov, err))
-			rec.attempt(c.Title, prov, err.Error())
-			slog.Info("release not usable", "release", c.Title, "provider", prov, "err", err)
-		}
-		if out == nil {
-			continue
-		}
-		if opts.Accept != nil {
-			out.Release = c.Title
-			if aerr := opts.Accept(ctx, out); aerr != nil {
-				for _, p := range eligible {
-					if p.Name() == out.Provider {
-						go remove(p, out) // nothing unplayed stays on the account
-					}
-				}
-				if res.InfoHash != "" {
-					refusedHash[strings.ToLower(res.InfoHash)] = true
-				}
-				rec.attempt(c.Title, out.Provider, "not playable here: "+aerr.Error())
-				errs = append(errs, fmt.Sprintf("%s: %v", c.Title, aerr))
-				refused++
-				if opts.MaxAccept > 0 && refused >= opts.MaxAccept {
-					return nil, fmt.Errorf("none of the %d releases tried plays here: %s", refused, aerr)
-				}
-				continue
-			}
-		}
-		rec.attempt(c.Title, out.Provider, "")
-		out.Release, out.Score, out.At = c.Title, c.Score.Total, time.Now()
-		rec.Chosen, rec.Provider = c.Title, out.Provider
-		slog.Info("resolved", "movie", name, "version", versionName, "release", c.Title,
-			"provider", out.Provider, "score", c.Score.Total, "took", time.Since(start).Round(time.Millisecond))
-		return out, nil
-	}
-	return nil, fmt.Errorf("none of the top %d releases is playable: %s", len(options), strings.Join(errs, "; "))
+	return options, cands, nil
 }
 
 // preferredLanguage is how scrape() picks preferred_language from the

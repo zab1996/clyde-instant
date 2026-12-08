@@ -18,6 +18,9 @@ Not affiliated with Plex, Inc.
 - **Instant play.** On Play it searches your scrapers and indexers, ranks the
   releases with your Version (the same filters and scoring as Clyde), and
   plays the best one that is ready: cached on Real-Debrid/TorBox, or on Usenet.
+- **Next episode ready:** its release is picked during the last ten minutes of
+  the one playing. A slow scraper is not waited for once there is enough to
+  choose from, unless your Version prefers it.
 - **Scrapers:** Torrentio, Zilean, Jackett, Nyaa, and any Stremio stream
   add-on (Comet, MediaFusion, AIOStreams, ...).
 - **Usenet:** streamed directly from your providers (balanced by speed or in

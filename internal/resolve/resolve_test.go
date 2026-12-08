@@ -200,7 +200,8 @@ func (s slowUsenet) Search(ctx context.Context, m Movie) ([]scrape.Result, error
 func TestUsenetResultsCarryTheEpisode(t *testing.T) {
 	r := New(scrape.NewTorrentio(), nil, rank.Settings{})
 	r.Usenet = slowUsenet{&fakeUsenet{results: []scrape.Result{{Title: "Show.S02.1080p.WEB-DL", NZBURL: "u"}}}}
-	_, nzbs, _, err := r.search(context.Background(), Movie{IMDbID: "tt1", Title: "Show", Season: 2, Episode: 3, Absolute: 15})
+	f, err := r.searchFor(Movie{IMDbID: "tt1", Title: "Show", Season: 2, Episode: 3, Absolute: 15}).all(context.Background())
+	nzbs := f.nzbs
 	if err != nil || len(nzbs) != 1 {
 		t.Fatalf("%v, %v", nzbs, err)
 	}

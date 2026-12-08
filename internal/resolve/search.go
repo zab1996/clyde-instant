@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,47 +26,129 @@ const (
 	maxSearches = 2000
 )
 
-type searchEntry struct {
+// patience is how long slow scrapers are waited for once others have found
+// enough; searchTimeout ends the whole search.
+const (
+	patience      = 3 * time.Second
+	searchTimeout = 60 * time.Second
+)
+
+// found is what a search has so far.
+type found struct {
 	torrents, nzbs []scrape.Result
-	err            error
-	partial        bool // one source failed, the other answered
-	at             time.Time
+	waiting        []string // scrapers that have not answered yet
+	err            error    // nothing was found because sources failed
 }
 
-func (e searchEntry) fresh(now time.Time) bool {
+// search is one title's search. It runs on its own, whoever asked: several
+// viewers share it, and answers that come late are still kept.
+type search struct {
+	at     time.Time
+	usenet chan struct{} // closed when the indexers have answered
+	done   chan struct{} // closed when everything has
+
+	mu             sync.Mutex
+	torrents, nzbs []scrape.Result
+	running        map[string]int // by scraper name
+	terrs          []error
+	nerr           error
+	scrapers       int
+}
+
+// fresh reports whether the answers may still be used.
+func (s *search) fresh(now time.Time) bool {
+	select {
+	case <-s.done:
+	default:
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	ttl := searchTTL
 	switch {
-	case e.err != nil || e.partial:
+	case s.nerr != nil || s.torrentErrLocked() != nil:
 		ttl = failedTTL
-	case len(e.torrents) == 0 && len(e.nzbs) == 0:
+	case len(s.torrents) == 0 && len(s.nzbs) == 0:
 		ttl = emptyTTL
 	}
-	return now.Sub(e.at) < ttl
+	return now.Sub(s.at) < ttl
+}
+
+// torrentErrLocked: the scrapers failed only when every one did and nothing
+// was found.
+func (s *search) torrentErrLocked() error {
+	if len(s.torrents) == 0 && len(s.terrs) > 0 && len(s.terrs) >= s.scrapers {
+		return errors.Join(s.terrs...)
+	}
+	return nil
+}
+
+// soFar copies what has been found until now.
+func (s *search) soFar() found {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f := found{torrents: slices.Clone(s.torrents), nzbs: slices.Clone(s.nzbs), waiting: slices.Sorted(maps.Keys(s.running))}
+	if len(f.torrents) == 0 && len(f.nzbs) == 0 && len(f.waiting) == 0 {
+		terr := s.torrentErrLocked()
+		switch {
+		case terr != nil && s.nerr != nil:
+			f.err = fmt.Errorf("search failed: torrents: %w; usenet: %w", terr, s.nerr)
+		case terr != nil:
+			f.err = fmt.Errorf("scrape: %w", terr)
+		case s.nerr != nil:
+			f.err = fmt.Errorf("usenet search: %w", s.nerr)
+		}
+	}
+	return f
+}
+
+// first waits for everything, or until the scrapers have had their time and
+// the Usenet indexers have answered: those are always waited for, as a torrent
+// is not preferred over the same release on Usenet.
+func (s *search) first(ctx context.Context) (found, error) {
+	t := time.NewTimer(time.Until(s.at.Add(patience)))
+	defer t.Stop()
+	select {
+	case <-s.done:
+		return s.soFar(), nil
+	case <-t.C:
+	case <-ctx.Done():
+		return found{}, ctx.Err()
+	}
+	select {
+	case <-s.usenet:
+		return s.soFar(), nil
+	case <-ctx.Done():
+		return found{}, ctx.Err()
+	}
+}
+
+// all waits for every source.
+func (s *search) all(ctx context.Context) (found, error) {
+	select {
+	case <-s.done:
+		return s.soFar(), nil
+	case <-ctx.Done():
+		return found{}, ctx.Err()
+	}
 }
 
 func searchKey(m Movie) string { return fmt.Sprintf("%s|%d|%d", m.IMDbID, m.Season, m.Episode) }
 
-// cachedSearch answers from the search cache, else searches once.
-func (r *Resolver) cachedSearch(ctx context.Context, m Movie) (torrents, nzbs []scrape.Result, err error) {
+// searchFor is the title's search: the one running or still fresh, else new.
+func (r *Resolver) searchFor(m Movie) *search {
 	k, now := searchKey(m), time.Now()
 	r.smu.Lock()
-	if e, ok := r.searches[k]; ok && e.fresh(now) {
-		r.smu.Unlock()
-		return clone(e.torrents), clone(e.nzbs), e.err
+	defer r.smu.Unlock()
+	if s := r.searches[k]; s != nil && s.fresh(now) {
+		return s
 	}
-	r.smu.Unlock()
-	var partial bool
-	torrents, nzbs, partial, err = r.search(ctx, m)
-	if ctx.Err() != nil {
-		return torrents, nzbs, err // cancelled: says nothing about the title
-	}
-	r.smu.Lock()
 	if r.searches == nil {
-		r.searches = map[string]searchEntry{}
+		r.searches = map[string]*search{}
 	}
 	if len(r.searches) >= maxSearches {
-		for key, e := range r.searches {
-			if !e.fresh(now) {
+		for key, s := range r.searches {
+			if !s.fresh(now) {
 				delete(r.searches, key)
 			}
 		}
@@ -75,9 +159,9 @@ func (r *Resolver) cachedSearch(ctx context.Context, m Movie) (torrents, nzbs []
 			delete(r.searches, key)
 		}
 	}
-	r.searches[k] = searchEntry{clone(torrents), clone(nzbs), err, partial, now}
-	r.smu.Unlock()
-	return torrents, nzbs, err
+	s := r.startSearch(m)
+	r.searches[k] = s
+	return s
 }
 
 // ForgetSearches drops every cached search: results carry the name their
@@ -88,50 +172,83 @@ func (r *Resolver) ForgetSearches() {
 	r.smu.Unlock()
 }
 
-func clone(rs []scrape.Result) []scrape.Result { return append([]scrape.Result(nil), rs...) }
-
-// search asks Torrentio and the Usenet indexers at once. One failing is
-// fine when the other answers.
-func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape.Result, partial bool, err error) {
-	var terr, nerr error
+// startSearch asks every scraper and the Usenet indexers at once; anime
+// episodes also by Kitsu id (Torrentio) and absolute number (Nyaa).
+func (r *Resolver) startSearch(m Movie) *search {
+	s := &search{at: time.Now(), usenet: make(chan struct{}), done: make(chan struct{}), running: map[string]int{}}
+	ctx, cancel := context.WithTimeout(context.Background(), searchTimeout)
+	// Which episode is wanted, so the right file of a pack is picked.
+	mark := func(rs []scrape.Result) []scrape.Result {
+		for i := range rs {
+			rs[i].Season, rs[i].Episode, rs[i].Absolute = m.Season, m.Episode, m.Absolute
+		}
+		return rs
+	}
 	var wg sync.WaitGroup
 	if r.Usenet != nil && r.Usenet.Ready() {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			nzbs, nerr = r.Usenet.Search(ctx, m)
-		}()
+		wg.Go(func() {
+			defer close(s.usenet)
+			rs, err := r.Usenet.Search(ctx, m)
+			if err != nil {
+				slog.Warn("usenet search failed", "movie", m.Title, "err", err)
+			}
+			s.mu.Lock()
+			s.nzbs, s.nerr = mark(slices.Clone(rs)), err
+			s.mu.Unlock()
+		})
+	} else {
+		close(s.usenet)
+	}
+	ask := func(name string, f func() ([]scrape.Result, error)) {
+		s.mu.Lock()
+		s.running[name]++
+		s.mu.Unlock()
+		wg.Go(func() {
+			rs, err := f()
+			took := time.Since(s.at).Round(time.Millisecond)
+			if err != nil {
+				slog.Warn("scraper failed", "scraper", name, "title", m.Title, "took", took, "err", err)
+			} else {
+				slog.Debug("scraper answered", "scraper", name, "title", m.Title, "results", len(rs), "took", took)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.torrents = append(s.torrents, mark(slices.Clone(rs))...)
+			if err != nil {
+				s.terrs = append(s.terrs, err)
+			}
+			if s.running[name]--; s.running[name] == 0 {
+				delete(s.running, name)
+			}
+		})
 	}
 	if len(r.providers()) > 0 {
-		torrents, terr = r.torrentSearch(ctx, m)
-	}
-	wg.Wait()
-	// Which episode is wanted, so the right file of a pack is picked.
-	for i := range torrents {
-		torrents[i].Season, torrents[i].Episode, torrents[i].Absolute = m.Season, m.Episode, m.Absolute
-	}
-	for i := range nzbs {
-		nzbs[i].Season, nzbs[i].Episode, nzbs[i].Absolute = m.Season, m.Episode, m.Absolute
-	}
-	if terr != nil {
-		slog.Warn("torrent search failed", "movie", m.Title, "err", terr)
-	}
-	if nerr != nil {
-		slog.Warn("usenet search failed", "movie", m.Title, "err", nerr)
-	}
-	if len(torrents) == 0 && len(nzbs) == 0 {
-		switch {
-		case terr != nil && nerr != nil:
-			return nil, nil, false, fmt.Errorf("search failed: torrents: %v; usenet: %v", terr, nerr)
-		case terr != nil:
-			return nil, nil, false, fmt.Errorf("scrape: %w", terr)
-		case nerr != nil:
-			return nil, nil, false, fmt.Errorf("usenet search: %w", nerr)
-		case len(r.providers()) == 0 && (r.Usenet == nil || !r.Usenet.Ready()):
-			return nil, nil, false, errors.New("no debrid account or Usenet provider configured")
+		q := scrape.Query{IMDbID: m.IMDbID, Title: m.Title, Year: m.Year, Season: m.Season, Episode: m.Episode}
+		srcs := r.sources()
+		s.mu.Lock()
+		s.scrapers = len(srcs)
+		s.mu.Unlock()
+		for _, src := range srcs {
+			ask(src.Name(), func() ([]scrape.Result, error) { return src.Search(ctx, q) })
+			if !m.Anime || m.Absolute <= 0 {
+				continue
+			}
+			switch x := src.(type) {
+			case scrape.TorrentioSource:
+				if r.KitsuID != nil {
+					ask(x.Name(), func() ([]scrape.Result, error) { return r.kitsuResults(ctx, x.Client, m), nil })
+				}
+			case scrape.NyaaSource:
+				ask(x.Name(), func() ([]scrape.Result, error) { return r.nyaaResults(ctx, x, m), nil })
+			}
 		}
 	}
-	return torrents, nzbs, terr != nil || nerr != nil, nil
+	go func() {
+		wg.Wait()
+		cancel()
+		close(s.done)
+	}()
+	return s
 }
 
 func scraperOf(r scrape.Result) string { return strings.ToLower(scraperTypeOf(r)) }
@@ -148,56 +265,6 @@ func (r *Resolver) sources() []scrape.Source {
 		return r.Sources()
 	}
 	return []scrape.Source{scrape.TorrentioSource{Client: r.Scraper}, scrape.NyaaSource{Client: r.Scraper, Instance: "Nyaa"}}
-}
-
-// torrentSearch asks every scraper at once; anime episodes also by Kitsu
-// id (Torrentio) and absolute number (Nyaa). It fails only when every
-// scraper did and nothing was found.
-func (r *Resolver) torrentSearch(ctx context.Context, m Movie) ([]scrape.Result, error) {
-	q := scrape.Query{IMDbID: m.IMDbID, Title: m.Title, Year: m.Year, Season: m.Season, Episode: m.Episode}
-	srcs := r.sources()
-	var (
-		mu   sync.Mutex
-		out  []scrape.Result
-		errs []error
-		wg   sync.WaitGroup
-	)
-	add := func(rs []scrape.Result, err error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if err != nil {
-			errs = append(errs, err)
-		}
-		out = append(out, rs...)
-	}
-	for _, src := range srcs {
-		wg.Add(1)
-		go func(src scrape.Source) {
-			defer wg.Done()
-			rs, err := src.Search(ctx, q)
-			if err != nil {
-				slog.Warn("scraper failed", "scraper", src.Name(), "title", m.Title, "err", err)
-			}
-			add(rs, err)
-		}(src)
-		if m.Anime && m.Absolute > 0 {
-			switch s := src.(type) {
-			case scrape.TorrentioSource:
-				if r.KitsuID != nil {
-					wg.Add(1)
-					go func() { defer wg.Done(); add(r.kitsuResults(ctx, s.Client, m), nil) }()
-				}
-			case scrape.NyaaSource:
-				wg.Add(1)
-				go func() { defer wg.Done(); add(r.nyaaResults(ctx, s, m), nil) }()
-			}
-		}
-	}
-	wg.Wait()
-	if len(out) == 0 && len(errs) > 0 && len(errs) >= len(srcs) {
-		return nil, errors.Join(errs...)
-	}
-	return out, nil
 }
 
 // nyaaResults searches nyaa.si for an anime episode: by absolute number

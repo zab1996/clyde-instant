@@ -14,10 +14,166 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/debrid"
 	"github.com/zab1996/clyde-instant/internal/epmatch"
+	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/scrape"
 )
 
 // Trying a release: on every account that may have it and on Usenet at once.
+
+// trial is one resolve's attempts, over one or two rankings.
+type trial struct {
+	r    *Resolver
+	rec  *Record
+	v    rank.Version
+	opts Options
+
+	errs        []string
+	count       int             // releases tried
+	refused     int             // working links Accept turned down
+	over        bool            // Accept turned down as many as it may
+	refusedHash map[string]bool // torrents Accept turned down, under any name
+	tried       map[string]bool // torrents and NZBs already tried
+}
+
+func (t *trial) err() error {
+	if t.over {
+		return fmt.Errorf("none of the %d releases tried plays here: %s", t.refused, t.errs[len(t.errs)-1])
+	}
+	return fmt.Errorf("none of the top %d releases is playable: %s", t.count, strings.Join(t.errs, "; "))
+}
+
+// copyKey names a torrent or NZB whatever release name it was found under.
+func copyKey(res *scrape.Result) string {
+	if res.NZBURL != "" {
+		return res.NZBURL
+	}
+	if res.InfoHash != "" {
+		return strings.ToLower(res.InfoHash)
+	}
+	return res.TorrentURL
+}
+
+// untried leaves out what an earlier ranking already tried.
+func (t *trial) untried(options []*option) []*option {
+	var out []*option
+	for _, o := range options {
+		if o.torrent != nil && t.tried[copyKey(o.torrent)] {
+			o.torrent = nil
+		}
+		if o.nzb != nil && t.tried[copyKey(o.nzb)] {
+			o.nzb = nil
+		}
+		if o.torrent != nil || o.nzb != nil {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// run tries options best first and returns the first that plays, with its
+// score, or nil.
+func (t *trial) run(ctx context.Context, options []*option) (*Resolution, float64) {
+	r, rec := t.r, t.rec
+	options = t.untried(options)
+	if len(options) > MaxCandidates {
+		options = options[:MaxCandidates]
+	}
+	t.count += len(options)
+	for _, o := range options {
+		if o.torrent != nil {
+			t.tried[copyKey(o.torrent)] = true
+		}
+		if o.nzb != nil {
+			t.tried[copyKey(o.nzb)] = true
+		}
+	}
+	r.fetchHashes(ctx, options)
+	var hashes []string
+	for _, o := range options {
+		if o.torrent != nil && o.torrent.InfoHash != "" {
+			t.tried[copyKey(o.torrent)] = true
+			hashes = append(hashes, o.torrent.InfoHash)
+		}
+	}
+	providers := r.providers()
+	cachedOn := map[string]map[string]bool{} // provider -> hash -> cached
+	for _, p := range providers {
+		if bulk, ok := p.(debrid.InstantAvailabilityBulkProvider); ok && len(hashes) > 0 {
+			if known, err := bulk.CheckInstantAvailabilityBulk(ctx, hashes); err == nil {
+				cachedOn[p.Name()] = lowerKeys(known)
+			} else {
+				slog.Warn("cache check failed", "provider", p.Name(), "err", err)
+			}
+		}
+	}
+	for _, o := range options {
+		c := o.lead
+		if o.torrent != nil && t.refusedHash[strings.ToLower(o.torrent.InfoHash)] {
+			if o.nzb == nil {
+				rec.attempt(c.Title, "", "skipped: same torrent as a release already turned down")
+				continue
+			}
+			o.torrent = nil
+		}
+		var eligible []debrid.Provider
+		var res scrape.Result
+		if o.torrent != nil && o.torrent.InfoHash == "" {
+			rec.attempt(c.Title, "", "skipped: its .torrent link gave no hash")
+		} else if o.torrent != nil {
+			res = *o.torrent
+			for _, p := range providers {
+				if ok, why := rank.AccountAllows(res.Title, res.Filename, t.v, p.Name()); !ok {
+					rec.attempt(c.Title, p.Name(), "skipped: "+why)
+					continue
+				}
+				if r.blocked.has(p.Name(), res.InfoHash) {
+					rec.attempt(c.Title, p.Name(), "skipped: the account said it is blocked")
+					continue
+				}
+				if known, ok := cachedOn[p.Name()]; ok && !known[strings.ToLower(res.InfoHash)] {
+					rec.attempt(c.Title, p.Name(), "not cached (cache check)")
+					continue
+				}
+				eligible = append(eligible, p)
+			}
+		}
+		out, attemptErrs := r.tryRelease(ctx, eligible, res, o.nzb)
+		for prov, err := range attemptErrs {
+			if errors.Is(err, debrid.ErrBlocked) {
+				r.blocked.add(prov, res.InfoHash)
+			}
+			t.errs = append(t.errs, fmt.Sprintf("%s via %s: %v", c.Title, prov, err))
+			rec.attempt(c.Title, prov, err.Error())
+			slog.Info("release not usable", "release", c.Title, "provider", prov, "err", err)
+		}
+		if out == nil {
+			continue
+		}
+		out.Release, out.Score = c.Title, c.Score.Total
+		if t.opts.Accept != nil {
+			if err := t.opts.Accept(ctx, out); err != nil {
+				for _, p := range eligible {
+					if p.Name() == out.Provider {
+						go remove(p, out) // nothing unplayed stays on the account
+					}
+				}
+				if res.InfoHash != "" {
+					t.refusedHash[strings.ToLower(res.InfoHash)] = true
+				}
+				rec.attempt(c.Title, out.Provider, "not playable here: "+err.Error())
+				t.errs = append(t.errs, fmt.Sprintf("%s: %v", c.Title, err))
+				t.refused++
+				if t.over = t.opts.MaxAccept > 0 && t.refused >= t.opts.MaxAccept; t.over {
+					return nil, 0
+				}
+				continue
+			}
+		}
+		rec.attempt(c.Title, out.Provider, "")
+		return out, c.Score.Total
+	}
+	return nil, 0
+}
 
 // tryRelease tries one release on every source that has it at once (debrid
 // accounts for the torrent, Usenet for the NZB) and takes the first that

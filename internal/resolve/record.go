@@ -34,6 +34,9 @@ type Record struct {
 	// used its fallback Version; FallbackWhy says why.
 	FallbackFrom, FallbackWhy string
 
+	// Late are the scrapers that were too slow to be waited for.
+	Late []string
+
 	mu *sync.Mutex
 }
 
