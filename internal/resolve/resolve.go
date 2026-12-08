@@ -161,6 +161,14 @@ func (r *Resolver) ForgetSearch(m Movie) {
 	r.smu.Unlock()
 }
 
+// ForgetSearches drops every cached search: results carry the name their
+// scraper or indexer had, so a rename makes them outdated.
+func (r *Resolver) ForgetSearches() {
+	r.smu.Lock()
+	r.searches = nil
+	r.smu.Unlock()
+}
+
 func clone(rs []scrape.Result) []scrape.Result { return append([]scrape.Result(nil), rs...) }
 
 type call struct {
@@ -618,11 +626,8 @@ func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape
 func scraperOf(r scrape.Result) string { return strings.ToLower(scraperTypeOf(r)) }
 
 func scraperTypeOf(r scrape.Result) string {
-	switch {
-	case r.ScraperType != "":
+	if r.ScraperType != "" {
 		return r.ScraperType
-	case r.Source == "Nyaa":
-		return "Nyaa"
 	}
 	return "Torrentio"
 }
@@ -673,7 +678,7 @@ func (r *Resolver) torrentSearch(ctx context.Context, m Movie) ([]scrape.Result,
 				}
 			case scrape.NyaaSource:
 				wg.Add(1)
-				go func() { defer wg.Done(); add(r.nyaaResults(ctx, s.Client, m), nil) }()
+				go func() { defer wg.Done(); add(r.nyaaResults(ctx, s, m), nil) }()
 			}
 		}
 	}
@@ -732,7 +737,7 @@ func dedupeTorrents(rs []scrape.Result) []scrape.Result {
 
 // nyaaResults searches nyaa.si for an anime episode: by absolute number
 // ("Dragon Ball 001") and by title (season and series batches).
-func (r *Resolver) nyaaResults(ctx context.Context, c *scrape.Client, m Movie) []scrape.Result {
+func (r *Resolver) nyaaResults(ctx context.Context, src scrape.NyaaSource, m Movie) []scrape.Result {
 	pad := "%s %02d"
 	n := 0
 	for s, c := range m.SeasonCounts {
@@ -745,10 +750,13 @@ func (r *Resolver) nyaaResults(ctx context.Context, c *scrape.Client, m Movie) [
 	}
 	var out []scrape.Result
 	for _, q := range []string{fmt.Sprintf(pad, m.Title, m.Absolute), m.Title} {
-		rs, err := c.Nyaa(ctx, q)
+		rs, err := src.Nyaa(ctx, q)
 		if err != nil {
 			slog.Warn("nyaa search failed", "query", q, "err", err)
 			continue
+		}
+		for i := range rs { // the owner's name for it, which Versions refer to
+			rs[i].Source = src.Instance
 		}
 		out = append(out, rs...)
 	}

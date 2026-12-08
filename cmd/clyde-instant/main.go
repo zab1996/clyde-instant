@@ -436,6 +436,9 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	lis := &listener{}
 	cfgStore.OnChange(func(old, cur config.Config) {
 		registerIndexers(cur.Indexers)
+		if renamed(old, cur) {
+			od.resolver.ForgetSearches()
+		}
 		if cur.Server.Name != old.Server.Name {
 			srv.SetIdentity(cur.Server.Name, own.get().OwnerUsername)
 		}
@@ -604,4 +607,26 @@ func confirmServerToken(ctx context.Context, tv *plextv.Client, token string) {
 		}
 	}
 	slog.Warn("plex.tv still rejects the server token; Plex apps will say Not authorized", "err", err)
+}
+
+// renamed reports whether a scraper or indexer got another name.
+func renamed(old, cur config.Config) bool {
+	names := map[string]string{}
+	for _, x := range old.ScraperList() {
+		names["s"+x.ID] = x.Name
+	}
+	for _, x := range old.Indexers {
+		names["i"+x.ID] = x.Name
+	}
+	for _, x := range cur.ScraperList() {
+		if n, ok := names["s"+x.ID]; ok && n != x.Name {
+			return true
+		}
+	}
+	for _, x := range cur.Indexers {
+		if n, ok := names["i"+x.ID]; ok && n != x.Name {
+			return true
+		}
+	}
+	return false
 }

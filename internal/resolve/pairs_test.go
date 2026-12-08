@@ -3,6 +3,9 @@ package resolve
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,5 +95,39 @@ func TestPairingNeedsTheSameRelease(t *testing.T) {
 	}
 	if sameSize(15, 2) || !sameSize(10, 11) || !sameSize(0, 5) {
 		t.Error("a 15 GB and a 2 GB file are different encodes whatever their names")
+	}
+}
+
+func TestRenamePriority(t *testing.T) {
+	v := rank.Version{"A_1": 40.0, "B_1": 10.0}
+	if got, ok := RenamePriority(v, "A", "New", []string{"New", "B_1"}); !ok || got["New"] != 40.0 || got["A_1"] != nil || v["A_1"] != 40.0 {
+		t.Errorf("moved: %v (was %v)", got, v)
+	}
+	if got, ok := RenamePriority(v, "A_1", "New", []string{"New", "A"}); !ok || got["New"] != 40.0 || got["A_1"] != 40.0 {
+		t.Errorf("another one still uses the old name: %v", got)
+	}
+	for _, to := range []string{"B", "A_1"} {
+		if _, ok := RenamePriority(v, "A", to, []string{to}); ok {
+			t.Errorf("to %s: the Version already has that name", to)
+		}
+	}
+	if _, ok := RenamePriority(v, "Unknown", "New", nil); ok {
+		t.Error("no priority to move")
+	}
+}
+
+type nyaaFeed struct{}
+
+func (nyaaFeed) RoundTrip(r *http.Request) (*http.Response, error) {
+	body := `<rss xmlns:nyaa="https://nyaa.si/xmlns/nyaa"><channel><item><title>[G] Show - 05</title><nyaa:infoHash>` + hashA + `</nyaa:infoHash><nyaa:size>1 GiB</nyaa:size></item></channel></rss>`
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}, Request: r}, nil
+}
+
+func TestNyaaResultsCarryTheOwnersName(t *testing.T) {
+	c := scrape.NewTorrentio()
+	c.HTTP = &http.Client{Transport: nyaaFeed{}}
+	rs := New(c, nil, rank.Settings{}).nyaaResults(context.Background(), scrape.NyaaSource{Client: c, Instance: "Anime site"}, Movie{Title: "Show", Absolute: 5})
+	if len(rs) == 0 || rs[0].Source != "Anime site" || scraperOf(rs[0]) != "nyaa" {
+		t.Fatalf("%+v", rs)
 	}
 }

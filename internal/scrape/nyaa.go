@@ -46,7 +46,7 @@ func (c *Client) Nyaa(ctx context.Context, query string) ([]Result, error) {
 		if it.InfoHash == "" || it.Title == "" {
 			continue
 		}
-		out = append(out, Result{Title: it.Title, SizeGB: round2(nyaaSize(it.Size)), Source: "Nyaa", Indexer: "Nyaa",
+		out = append(out, Result{Title: it.Title, SizeGB: round2(nyaaSize(it.Size)), Source: "Nyaa", Indexer: "Nyaa", ScraperType: "Nyaa",
 			Magnet:   "magnet:?xt=urn:btih:" + it.InfoHash + "&dn=" + url.QueryEscape(it.Title),
 			InfoHash: strings.ToLower(it.InfoHash), Seeders: it.Seeders})
 	}

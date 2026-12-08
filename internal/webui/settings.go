@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/check"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/resolve"
 	"github.com/zab1996/clyde-instant/internal/scrape"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
@@ -130,7 +132,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := s.settingsData(r, prefix+"/settings?section="+cur.Key)
-	data["Q"] = "section=" + cur.Key + "&"
+	data["Q"] = template.URL("section=" + cur.Key + "&") // a fixed key; plain text would be escaped
 	st := s.App.Status(r.Context())
 	data["S"] = st
 	data["IndexerUse"] = indexerUse(st)
@@ -176,7 +178,7 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := s.settingsData(r, prefix+"/setup?step="+setupSteps[idx].Key)
-	data["Q"] = "step=" + setupSteps[idx].Key + "&"
+	data["Q"] = template.URL("step=" + setupSteps[idx].Key + "&") // a fixed key; plain text would be escaped
 	data["Steps"] = setupSteps
 	data["Cur"] = setupSteps[idx]
 	data["Step"] = idx
@@ -519,14 +521,15 @@ func (s *Server) saveIndexer(r *http.Request) (string, error) {
 			return nil
 		})
 	}
-	ix := indexerFromForm(r)
-	return "Indexer saved", s.Config.Update(func(c *config.Config) error {
+	ix, was := indexerFromForm(r), ""
+	ix.Name = sourceName(ix.Name)
+	err := s.Config.Update(func(c *config.Config) error {
 		for i, x := range c.Indexers {
 			if x.ID == id && id != "" {
 				if ix.APIKey == "" {
 					ix.APIKey = x.APIKey
 				}
-				ix.ID = id
+				ix.ID, was = id, x.Name
 				c.Indexers[i] = ix
 				return nil
 			}
@@ -535,6 +538,39 @@ func (s *Server) saveIndexer(r *http.Request) (string, error) {
 		c.Indexers = append(c.Indexers, ix)
 		return nil
 	})
+	if err == nil {
+		err = s.renamePriorities(was, ix.Name)
+	}
+	return "Indexer saved", err
+}
+
+// sourceName keeps " - " out of a name: it separates a scraper from the site
+// a result came from.
+func sourceName(n string) string { return strings.ReplaceAll(n, " - ", "-") }
+
+// renamePriorities moves a renamed scraper's or indexer's priority to its new
+// name in every Version.
+func (s *Server) renamePriorities(from, to string) error {
+	if from == "" || from == to {
+		return nil
+	}
+	var inUse []string
+	c := s.Config.Get()
+	for _, x := range c.ScraperList() {
+		inUse = append(inUse, x.Name)
+	}
+	for _, x := range c.Indexers {
+		inUse = append(inUse, x.Name)
+	}
+	versions, _ := s.App.Versions()
+	for name, v := range versions {
+		if nv, changed := resolve.RenamePriority(v, from, to, inUse); changed {
+			if err := s.App.SaveVersion(name, nv); err != nil {
+				return fmt.Errorf("the new name is saved, but Version %s still has the old one: %w", name, err)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Server) saveScraper(r *http.Request) (string, error) {
@@ -555,7 +591,9 @@ func (s *Server) saveScraper(r *http.Request) (string, error) {
 	if sc.Type != "torrentio" && sc.Type != "nyaa" && sc.URL == "" && id == "" {
 		return "", errors.New("the scraper needs a URL")
 	}
-	return "Scraper saved", s.Config.Update(func(c *config.Config) error {
+	sc.Name = sourceName(sc.Name)
+	was := ""
+	err := s.Config.Update(func(c *config.Config) error {
 		list := append([]config.Scraper{}, c.ScraperList()...)
 		for i, x := range list {
 			if x.ID == id && id != "" {
@@ -565,7 +603,7 @@ func (s *Server) saveScraper(r *http.Request) (string, error) {
 				if sc.APIKey == "" {
 					sc.APIKey = x.APIKey
 				}
-				sc.ID = id
+				sc.ID, was = id, x.Name
 				list[i] = sc
 				c.Scrapers = list
 				return nil
@@ -575,6 +613,10 @@ func (s *Server) saveScraper(r *http.Request) (string, error) {
 		c.Scrapers = append(list, sc)
 		return nil
 	})
+	if err == nil {
+		err = s.renamePriorities(was, sc.Name)
+	}
+	return "Scraper saved", err
 }
 
 func scraperFromForm(r *http.Request) config.Scraper {
