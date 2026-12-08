@@ -170,8 +170,8 @@ func (s *Server) init() {
 				}
 				return m
 			},
-			"add":       func(a, b int) int { return a + b },
-			"clock":     clock,
+			"add":   func(a, b int) int { return a + b },
+			"clock": clock,
 			"pct": func(pos, total any) int64 {
 				p, t := toInt64(pos), toInt64(total)
 				if t <= 0 {
