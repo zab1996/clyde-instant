@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/debrid"
@@ -263,4 +264,38 @@ func lowerKeys(m map[string]bool) map[string]bool {
 		out[strings.ToLower(k)] = v
 	}
 	return out
+}
+
+// blockedFor is how long a ban is believed before the account is asked again.
+const blockedFor = 24 * time.Hour
+
+// blockList remembers torrents an account said it has banned, so that the next
+// title that finds them does not wait for the same answer.
+type blockList struct {
+	mu sync.Mutex
+	at map[string]time.Time // "provider|hash"
+}
+
+func (b *blockList) add(provider, hash string) {
+	if hash == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.at == nil {
+		b.at = map[string]time.Time{}
+	}
+	for k, t := range b.at {
+		if time.Since(t) > blockedFor {
+			delete(b.at, k)
+		}
+	}
+	b.at[provider+"|"+strings.ToLower(hash)] = time.Now()
+}
+
+func (b *blockList) has(provider, hash string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t, ok := b.at[provider+"|"+strings.ToLower(hash)]
+	return ok && time.Since(t) <= blockedFor
 }

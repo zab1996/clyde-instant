@@ -184,7 +184,7 @@ func (c *TorboxClient) GetTorrentInfo(ctx context.Context, torrentID string) (*T
 		return nil, fmt.Errorf("invalid torrent ID: 0 (torrent may not have been added)")
 	}
 
-	endpoint := fmt.Sprintf("%s/torrents/mylist?id=%s", c.baseURL, trimmedID)
+	endpoint := fmt.Sprintf("%s/torrents/mylist?id=%s&bypass_cache=true", c.baseURL, trimmedID) // the cached list lacks a torrent just added
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

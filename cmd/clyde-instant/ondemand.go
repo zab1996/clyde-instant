@@ -212,12 +212,15 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	if v == nil {
 		return fmt.Errorf("no active Version")
 	}
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
 	class := pms.ClientClass(ctx)
 	browser := class == compat.Browser && od.cfg.Get().Playback.DirectPlayOnly
 	probe := func(ctx context.Context, res *resolve.Resolution) *catalog.MediaInfo {
+		began := time.Now()
 		info, err := catalog.Probe(ctx, res.URL)
+		slog.Debug("probed", "title", m.DisplayTitle(), "provider", res.Provider, "took", time.Since(began).Round(time.Millisecond))
 		if err != nil {
 			slog.Warn("probe of resolved stream failed; using placeholder media", "title", m.DisplayTitle(), "err", err)
 			info = catalog.Placeholder(m.Runtime)
@@ -268,7 +271,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	m.SetPick(pick)
 	od.subs.resolved(m)
 	slog.Info("ready to play", "title", m.DisplayTitle(), "release", res.Release, "provider", res.Provider,
-		"container", info.Container, "size", info.Size, "client", client)
+		"container", info.Container, "size", info.Size, "client", client, "took", time.Since(start).Round(time.Millisecond))
 	return nil
 }
 

@@ -4,7 +4,14 @@
 
 package debrid
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrBlocked means the provider has banned the torrent (a takedown): asking
+// again gives the same answer.
+var ErrBlocked = errors.New("blocked this torrent")
 
 // ProviderError preserves structured provider API failures with the
 // provider's own code and message.

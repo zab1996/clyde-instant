@@ -82,6 +82,7 @@ type Resolver struct {
 	group   map[string]*call
 	round   int // part of both maps' keys; see ForgetPicks
 	records records
+	blocked blockList
 
 	// searches remembers what the scrapers and indexers answered, so a
 	// Version change, a failover or a retry does not ask them again.
@@ -239,6 +240,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	if err != nil {
 		return nil, err
 	}
+	searched := time.Now()
 	results := append(append([]scrape.Result(nil), torrents...), nzbs...)
 	rec.Scraped = len(results)
 	if len(results) == 0 {
@@ -279,7 +281,8 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		}
 		ranked, bonus = r.narrow(ranked, opts)
 	}
-	slog.Info("ranked releases", "movie", m.Title, "version", versionName, "scraped", len(results), "kept", len(ranked))
+	slog.Info("ranked releases", "movie", name, "version", versionName, "scraped", len(results), "kept", len(ranked),
+		"search", searched.Sub(start).Round(time.Millisecond), "rank", time.Since(searched).Round(time.Millisecond))
 	kept := map[*rank.Candidate]bool{}
 	for _, c := range ranked {
 		kept[c] = true
@@ -361,6 +364,10 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 					rec.attempt(c.Title, p.Name(), "skipped: "+why)
 					continue
 				}
+				if r.blocked.has(p.Name(), res.InfoHash) {
+					rec.attempt(c.Title, p.Name(), "skipped: the account said it is blocked")
+					continue
+				}
 				if known, ok := cachedOn[p.Name()]; ok && !known[strings.ToLower(res.InfoHash)] {
 					rec.attempt(c.Title, p.Name(), "not cached (cache check)")
 					continue
@@ -370,6 +377,9 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		}
 		out, attemptErrs := r.tryRelease(ctx, eligible, res, o.nzb)
 		for prov, err := range attemptErrs {
+			if errors.Is(err, debrid.ErrBlocked) {
+				r.blocked.add(prov, res.InfoHash)
+			}
 			errs = append(errs, fmt.Sprintf("%s via %s: %v", c.Title, prov, err))
 			rec.attempt(c.Title, prov, err.Error())
 			slog.Info("release not usable", "release", c.Title, "provider", prov, "err", err)
@@ -400,7 +410,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		rec.attempt(c.Title, out.Provider, "")
 		out.Release, out.Score, out.At = c.Title, c.Score.Total, time.Now()
 		rec.Chosen, rec.Provider = c.Title, out.Provider
-		slog.Info("resolved", "movie", m.Title, "version", versionName, "release", c.Title,
+		slog.Info("resolved", "movie", name, "version", versionName, "release", c.Title,
 			"provider", out.Provider, "score", c.Score.Total, "took", time.Since(start).Round(time.Millisecond))
 		return out, nil
 	}

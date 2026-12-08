@@ -181,19 +181,19 @@ func Filter(cands []*Candidate, q FilterQuery, v Version, s Settings) []*Candida
 	}
 	spanish := v.Bool("enable_spanish_episode_parsing", false)
 
-	var kept []*Candidate
-	for _, c := range cands {
-		if reason := filterOne(c, q, v, s, filterState{
+	each(cands, func(c *Candidate) {
+		c.Reason = filterOne(c, q, v, s, filterState{
 			nq: nq, nAliases: nAliases, nTranslated: nTranslated, threshold: threshold, isAnime: isAnime,
 			shouldFilterLanguage: shouldFilterLanguage, expectedCode: expectedCode, spanish: spanish,
 			maxResolution: maxResolution, resolutionWanted: resolutionWanted, enableHDR: enableHDR,
 			minSize: minSize, maxSize: maxSize, filterIn: filterIn, filterOut: filterOut,
-		}); reason != "" {
-			c.Reason = reason
-			continue
+		})
+	})
+	var kept []*Candidate
+	for _, c := range cands {
+		if c.Reason == "" {
+			kept = append(kept, c)
 		}
-		c.Reason = ""
-		kept = append(kept, c)
 	}
 	return kept
 }

@@ -1,8 +1,13 @@
 package rank
 
 import (
+	"fmt"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/zab1996/clyde-instant/internal/lru"
 )
 
 // TestPipelinePicksWhatCliDebridPicks runs the whole Go pipeline (go-ptt
@@ -90,5 +95,39 @@ func TestExactTitlePassesFixesShortTitles(t *testing.T) {
 		case len(off) > 0 && (len(on) == 0 || on[0].Title != off[0].Title):
 			t.Errorf("%s: the fix changed the pick from %q", d.Query.Title, off[0].Title)
 		}
+	}
+}
+
+// Working on all processors and remembering parsed names must not change
+// what is picked, why others are rejected, or any score.
+func TestPickIsTheSameEveryTime(t *testing.T) {
+	v := Version{"max_resolution": "1080p", "resolution_wanted": "<=", "language_code": "en"}
+	for _, d := range loadGolden(t)[:4] {
+		q := FilterQuery{Title: d.Query.Title, Runtime: d.Query.Runtime, Genres: d.Query.Genres}
+		if d.Query.Year != nil {
+			q.Year = *d.Query.Year
+		}
+		run := func() string {
+			cands := candidatesFrom(d)
+			var b strings.Builder
+			for _, c := range Pick(cands, q, v, Settings{FilterTrash: true, ExactTitlePasses: true}, "en", "en") {
+				fmt.Fprintln(&b, c.Title, c.Source, c.Score.Total)
+			}
+			for _, c := range cands {
+				fmt.Fprintln(&b, c.Title, c.Reason)
+			}
+			return b.String()
+		}
+		old := runtime.GOMAXPROCS(1)
+		parses = lru.New[parse](20_000)
+		want := run()
+		runtime.GOMAXPROCS(max(old, 8))
+		parses = lru.New[parse](20_000)
+		for range 3 {
+			if got := run(); got != want {
+				t.Errorf("%s: another result in parallel or from remembered names", d.Query.Title)
+			}
+		}
+		runtime.GOMAXPROCS(old)
 	}
 }

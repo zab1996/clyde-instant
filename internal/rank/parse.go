@@ -6,13 +6,37 @@ import (
 
 	ptt "github.com/MunifTanjim/go-ptt"
 	"github.com/dlclark/regexp2"
+
+	"github.com/zab1996/clyde-instant/internal/lru"
 )
 
 // ParseRelease reproduces cli_debrid's batch_parse_torrent_info wrapper
 // around PTT (scraper/functions/file_processing.py) on top of go-ptt, a Go
 // port of the same parser. TestParserMatchesCliDebrid measures how far
 // go-ptt's output is from parsett 1.7.0 on the corpus.
+//
+// Parsing is most of the work of ranking, and the same names come back when a
+// title is opened again, gets a fresh link or plays with a fallback Version, so
+// answers are remembered. Callers must not change the slices in them.
 func ParseRelease(title string) (Parsed, SeasonEpisodeInfo, string) {
+	if x, ok := parses.Get(title); ok {
+		return x.p, x.si, x.paren
+	}
+	p, si, paren := parseRelease(title)
+	parses.Put(title, parse{p, si, paren}, 1)
+	return p, si, paren
+}
+
+type parse struct {
+	p     Parsed
+	si    SeasonEpisodeInfo
+	paren string
+}
+
+// parses remembers the last names parsed (a popular title has about 2,000).
+var parses = lru.New[parse](20_000)
+
+func parseRelease(title string) (Parsed, SeasonEpisodeInfo, string) {
 	r := ptt.Parse(title)
 	if r.Title == "" {
 		if m, _ := wrappedRe.FindStringMatch(title); m != nil {

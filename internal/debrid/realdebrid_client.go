@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -634,7 +633,7 @@ func rdAddError(status int, body []byte) error {
 	_ = json.Unmarshal(body, &e)
 	switch {
 	case status == 451 || e.Error == "infringing_file":
-		return errors.New("Real-Debrid has blocked this torrent (infringing_file)")
+		return fmt.Errorf("Real-Debrid has %w (infringing_file)", ErrBlocked)
 	case e.Error != "":
 		return fmt.Errorf("Real-Debrid refused it: %s (HTTP %d)", e.Error, status)
 	}

@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -93,5 +94,37 @@ func TestAgainFindsALowRankedRelease(t *testing.T) {
 	app, err := r.Resolve(context.Background(), m, "1080p", v)
 	if err != nil || app.Release == low {
 		t.Errorf("a browser's fresh link became the apps' pick: %+v, %v", app, err)
+	}
+}
+
+// banned is an account that has taken every torrent down.
+type banned struct {
+	debrid.Provider
+	asked *int
+}
+
+func (banned) Name() string { return "realdebrid" }
+func (b banned) AddMagnet(context.Context, string) (*debrid.AddMagnetResult, error) {
+	*b.asked++
+	return nil, fmt.Errorf("Real-Debrid has %w", debrid.ErrBlocked)
+}
+
+func TestBannedTorrentsAreAskedForOnce(t *testing.T) {
+	asked := 0
+	r := New(scrape.NewTorrentio(), []debrid.Provider{banned{asked: &asked}}, rank.Settings{})
+	r.Sources = func() []scrape.Source {
+		return []scrape.Source{fixedSource{{Title: "Inception.2010.1080p.BluRay.x264-SPARKS", SizeGB: 10, InfoHash: hashA, Magnet: "magnet:?xt=urn:btih:" + hashA}}}
+	}
+	m := Movie{IMDbID: "tt1375666", Title: "Inception", Year: 2010, Runtime: 148}
+	for range 3 {
+		if _, err := r.Resolve(context.Background(), m, "v", rank.Version{"max_resolution": "1080p"}); err == nil {
+			t.Fatal("a banned torrent played")
+		}
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times, want once", asked)
+	}
+	if r.blocked.has("torbox", hashA) {
+		t.Error("another account is not affected")
 	}
 }
