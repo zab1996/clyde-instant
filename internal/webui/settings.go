@@ -64,7 +64,7 @@ func contains(list []string, v string) bool {
 // settingsData is what the shared settings sections render from.
 func (s *Server) settingsData(r *http.Request, ret string) map[string]any {
 	c := s.Config.Get()
-	data := map[string]any{"C": c, "Return": ret, "Keys": s.keyRows()}
+	data := map[string]any{"C": c, "Return": ret, "Keys": s.keyRows(), "SubLangs": subtitles.Languages()}
 	q := r.URL.Query()
 	if id := q.Get("usenet"); id != "" {
 		p := config.UsenetProvider{Port: 563, TLS: true, Connections: 20, Enabled: true}
@@ -565,8 +565,12 @@ func testSubtitleProvider(ctx context.Context, kind string, o config.Subtitles) 
 
 func subsFromForm(r *http.Request) config.Subtitles {
 	var langs []string
+	seen := map[string]bool{}
 	for _, l := range strings.FieldsFunc(r.FormValue("languages"), func(r rune) bool { return r == ',' || r == ' ' }) {
-		langs = append(langs, strings.ToLower(strings.TrimSpace(l)))
+		if lang, ok := subtitles.Find(l); ok && !seen[lang.Code1] {
+			seen[lang.Code1] = true
+			langs = append(langs, lang.Code1)
+		}
 	}
 	hi := r.FormValue("hearing_impaired")
 	if hi != "prefer" && hi != "avoid" {
@@ -576,7 +580,7 @@ func subsFromForm(r *http.Request) config.Subtitles {
 		Username: strings.TrimSpace(r.FormValue("username")), Password: r.FormValue("password"), Languages: langs,
 		Auto: r.FormValue("auto") == "on", AddWhenEmbedded: r.FormValue("add_when_embedded") == "on", HearingImpaired: hi,
 		SubDLKey: strings.TrimSpace(r.FormValue("subdl_key")), SubSourceKey: strings.TrimSpace(r.FormValue("subsource_key")),
-		Gestdown: r.FormValue("gestdown") == "on", Select: selectMode(r.FormValue("select"))}
+		Gestdown: r.FormValue("gestdown") == "on", Select: selectMode(r)}
 }
 
 // testAction runs a Test button against the values in its form, falling
@@ -640,9 +644,14 @@ func indexerUse(st Status) map[string]budget.Stat {
 	return use
 }
 
-func selectMode(v string) string {
-	if v == "always" || v == "never" {
-		return v
+// selectMode reads the two switches: always on, else on for audio in
+// another language (""), else never (only listed).
+func selectMode(r *http.Request) string {
+	switch {
+	case r.FormValue("always_on") == "on":
+		return "always"
+	case r.FormValue("foreign_on") == "on":
+		return ""
 	}
-	return ""
+	return "never"
 }

@@ -308,3 +308,30 @@ func get200(t *testing.T, h http.Handler, cookie *http.Cookie, path string) stri
 	}
 	return rec.Body.String()
 }
+
+func TestSubtitleSwitchesAndLanguages(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	ret := "/instant/settings?section=subtitles"
+	for _, tc := range []struct {
+		form url.Values
+		want string
+	}{
+		{url.Values{"always_on": {"on"}, "foreign_on": {"on"}}, "always"},
+		{url.Values{"foreign_on": {"on"}}, ""},
+		{url.Values{}, "never"},
+	} {
+		tc.form.Set("return", ret)
+		tc.form.Set("languages", "fr,EN,fr,xx")
+		post(t, h, cookie, "/instant/settings/subtitles", tc.form)
+		c := s.Config.Get().Subs
+		if c.Select != tc.want {
+			t.Errorf("%v: select = %q, want %q", tc.form, c.Select, tc.want)
+		}
+		if strings.Join(c.Languages, ",") != "fr,en" {
+			t.Errorf("languages = %v, want fr,en (deduped, unknown dropped)", c.Languages)
+		}
+	}
+	if body := get200(t, h, cookie, ret); !strings.Contains(body, `<option value="nl">Dutch</option>`) || !strings.Contains(body, "Always turn subtitles on") {
+		t.Error("subtitles page lacks the language picker or the switch")
+	}
+}

@@ -237,3 +237,9 @@ main.wide { max-width: none; padding: 0; }
   main { padding: 20px 12px 48px; }
   th, td { padding: 8px 10px; }
 }
+
+.lang-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; align-items: center; }
+.lang-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 11px; border-radius: 999px; background: #2a2a2a; border: 1px solid #383838; font-size: 12px; }
+.lang-chip.first { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-hi); }
+.lang-chip button { padding: 0 6px; border: 0; background: none; font-size: 14px; line-height: 1; color: inherit; }
+.lang-chip button:hover { background: rgba(255,255,255,.08); }

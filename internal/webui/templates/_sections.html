@@ -184,13 +184,43 @@
   <div class="check" style="margin-bottom:4px"><input type="checkbox" id="subs_auto" name="auto" {{if .C.Subs.Auto}}checked{{end}}><label for="subs_auto">Download subtitles when a title plays</label></div>
   <div class="help" style="margin:0 0 18px 23px">Only on Play, never while browsing. Every provider below is searched and the subtitle made for the release that plays wins; it is in the Plex app's subtitle menu from the start, and kept for the next time.</div>
   <div class="fields">
-  <div><label>Languages</label><input type="text" name="languages" value="{{range $i, $l := .C.Subs.Languages}}{{if $i}}, {{end}}{{$l}}{{end}}" placeholder="en, fr">
-    <div class="help">Two-letter codes, in order of preference.</div></div>
-  <div><label>Turn on</label><select name="select">
-    <option value="" {{if eq .C.Subs.Select ""}}selected{{end}}>When the audio is in another language</option>
-    <option value="always" {{if eq .C.Subs.Select "always"}}selected{{end}}>Always</option>
-    <option value="never" {{if eq .C.Subs.Select "never"}}selected{{end}}>Never (only listed in the menu)</option></select>
-    <div class="help">For the first language. Viewers can still switch in the app.</div></div>
+  <div class="wide"><label>Languages</label>
+    <input type="hidden" name="languages" id="sub_langs" value="{{range $i, $l := .C.Subs.Languages}}{{if $i}},{{end}}{{$l}}{{end}}">
+    <div class="lang-chips" id="sub_chips"></div>
+    <select id="sub_add" style="max-width:280px;margin-top:8px"><option value="">+ Add a language…</option>
+      {{range .SubLangs}}<option value="{{.Code1}}">{{.Name}}</option>{{end}}</select>
+    <div class="help">In order of preference: the first one is the one turned on. To reorder, remove a language and add it again.</div></div>
+  <div class="wide" style="display:grid;gap:8px">
+    <div class="check"><input type="checkbox" id="sub_always" name="always_on" {{if eq .C.Subs.Select "always"}}checked{{end}} onchange="subSwitches()"><label for="sub_always">Always turn subtitles on</label></div>
+    <div class="help" style="margin:-4px 0 0 23px">Whatever language the audio is in.</div>
+    <div class="check" id="sub_foreign_row"><input type="checkbox" id="sub_foreign" name="foreign_on" {{if ne .C.Subs.Select "never"}}checked{{end}}><label for="sub_foreign">Turn on when the audio is in another language</label></div>
+    <div class="help" style="margin:-4px 0 0 23px">With both off, subtitles are only listed in the Plex app's subtitle menu.</div>
+  </div>
+  <script>
+  (() => {
+    const input = document.getElementById("sub_langs"), chips = document.getElementById("sub_chips"), add = document.getElementById("sub_add");
+    const names = {}; for (const o of add.options) if (o.value) names[o.value] = o.textContent;
+    let codes = input.value ? input.value.split(",").filter(Boolean) : [];
+    function render() {
+      input.value = codes.join(",");
+      chips.innerHTML = "";
+      codes.forEach((c, i) => {
+        const chip = document.createElement("span");
+        chip.className = "lang-chip" + (i === 0 ? " first" : "");
+        chip.textContent = (names[c] || c) + (i === 0 ? " · preferred" : "");
+        const x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.title = "Remove";
+        x.onclick = () => { codes.splice(i, 1); render(); };
+        chip.appendChild(x); chips.appendChild(chip);
+      });
+      if (!codes.length) chips.innerHTML = '<span class="muted">No language yet</span>';
+      for (const o of add.options) o.disabled = codes.includes(o.value);
+    }
+    add.onchange = () => { if (add.value && !codes.includes(add.value)) codes.push(add.value); add.value = ""; render(); };
+    render();
+    window.subSwitches = () => { document.getElementById("sub_foreign_row").style.opacity = document.getElementById("sub_always").checked ? .4 : 1; };
+    subSwitches();
+  })();
+  </script>
   <div><label>Hearing impaired (SDH)</label><select name="hearing_impaired">
     <option value="" {{if eq .C.Subs.HearingImpaired ""}}selected{{end}}>Either</option>
     <option value="prefer" {{if eq .C.Subs.HearingImpaired "prefer"}}selected{{end}}>Prefer SDH</option>

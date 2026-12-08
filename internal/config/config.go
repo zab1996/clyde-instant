@@ -27,9 +27,9 @@ type Config struct {
 	// "" balanced (speed-aware: faster providers get more requests) or
 	// "priority" (the lowest priority number with a free connection first,
 	// overflow to the next).
-	UsenetMode string `json:"usenet_mode,omitempty"`
-	Subs     Subtitles         `json:"opensubtitles"`
-	Indexers []Indexer         `json:"indexers"`
+	UsenetMode string    `json:"usenet_mode,omitempty"`
+	Subs       Subtitles `json:"opensubtitles"`
+	Indexers   []Indexer `json:"indexers"`
 	// SetupDone is set when the setup wizard finishes. Until then the web
 	// UI sends the owner to the wizard.
 	SetupDone bool `json:"setup_done"`

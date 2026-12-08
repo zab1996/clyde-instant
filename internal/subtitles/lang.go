@@ -1,6 +1,9 @@
 package subtitles
 
-import "strings"
+import (
+	"sort"
+	"strings"
+)
 
 // Lang is one language under the names the providers and Plex use.
 type Lang struct {
@@ -53,4 +56,11 @@ func Same(a, b string) bool {
 	la, ok1 := Find(a)
 	lb, ok2 := Find(b)
 	return ok1 && ok2 && la.Code1 == lb.Code1
+}
+
+// Languages lists every language subtitles can be fetched in, by name.
+func Languages() []Lang {
+	out := append([]Lang(nil), langs...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
