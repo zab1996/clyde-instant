@@ -44,7 +44,7 @@ func (l *Library) fetchFor(tv bool, r config.LibraryRow, region string) func(con
 	case "new_digital":
 		if !tv {
 			d.Sort, d.DigitalSince = "", time.Now().AddDate(0, -3, 0).Format("2006-01-02")
-			d.OnlyReleasedUntil = time.Now().Format("2006-01-02")
+			d.OnlyReleasedUntil = time.Now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
 			d.MinVotes = 20
 			return func(ctx context.Context) ([]int, error) { return l.TMDB.DiscoverIDs(ctx, d) }
 		}

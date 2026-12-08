@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -77,23 +78,47 @@ type Movie struct {
 	} `json:"release_dates"`
 }
 
-// AvailableFrom is the day the film can be obtained: its earliest digital,
-// physical or TV release (cli_debrid's rule for leaving Unreleased), else
-// 120 days after the theatrical date. Empty when TMDB has no dates.
+// AvailableFrom is the day the film can be obtained, by Clyde's rules
+// (metadata.get_release_date): its earliest digital, physical or TV release in
+// any country. A lone such date within 3 days of the cinema release is a
+// mistake in the data and is ignored. Without one, the film counts 180 days
+// after its first cinema release, or two years after its premiere. Empty when
+// TMDB has no dates.
 func (m *Movie) AvailableFrom() string {
-	best := ""
+	var digital, theatrical, premiere []time.Time
 	for _, c := range m.ReleaseDates.Results {
 		for _, d := range c.Dates {
-			if d.Type >= 4 && len(d.Date) >= 10 && (best == "" || d.Date[:10] < best) {
-				best = d.Date[:10]
+			t, err := time.Parse("2006-01-02", d.Date[:min(10, len(d.Date))])
+			if err != nil {
+				continue
+			}
+			switch d.Type {
+			case 1:
+				premiere = append(premiere, t)
+			case 2, 3:
+				theatrical = append(theatrical, t)
+			case 4, 5, 6:
+				digital = append(digital, t)
 			}
 		}
 	}
-	if best != "" {
-		return best
+	if len(digital) == 1 && len(theatrical) > 0 {
+		slices.SortFunc(theatrical, time.Time.Compare)
+		if gap := digital[0].Sub(theatrical[len(theatrical)/2]); gap.Abs() <= 3*24*time.Hour {
+			digital = nil
+		}
+	}
+	day := func(t time.Time) string { return t.Format("2006-01-02") }
+	switch {
+	case len(digital) > 0:
+		return day(slices.MinFunc(digital, time.Time.Compare))
+	case len(theatrical) > 0:
+		return day(slices.MinFunc(theatrical, time.Time.Compare).AddDate(0, 0, 180))
+	case len(premiere) > 0:
+		return day(slices.MinFunc(premiere, time.Time.Compare).AddDate(2, 0, 0))
 	}
 	if t, err := time.Parse("2006-01-02", m.ReleaseDate); err == nil {
-		return t.AddDate(0, 0, 120).Format("2006-01-02")
+		return day(t.AddDate(0, 0, 180))
 	}
 	return ""
 }

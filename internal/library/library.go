@@ -20,6 +20,10 @@ import (
 // with catalogue ids: ratingKey = RemoteBase + TMDB id.
 const RemoteBase = 10_000_000
 
+// EarlyDays is how long before its digital release date a film is shown:
+// releases often come out the day before.
+const EarlyDays = 1
+
 const (
 	rowTTL       = time.Hour
 	listTTL      = 5 * time.Minute // My List follows watchlists closely
@@ -288,11 +292,12 @@ func (l *Library) row(ctx context.Context, name string, fetch func(context.Conte
 	movies := l.many(ctx, cr.ids)
 	if name == "trending" || name == "popular" || strings.HasPrefix(name, "row:") {
 		// TMDB's charts include films only in theatres (or not out at all);
-		// there is nothing to stream until a digital/physical release.
-		today := time.Now().Format("2006-01-02")
+		// there is nothing to stream until a digital/physical release, though
+		// releases often appear the day before.
+		until := time.Now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
 		kept := movies[:0]
 		for _, m := range movies {
-			if m.AvailableFrom != "" && m.AvailableFrom <= today {
+			if m.AvailableFrom != "" && m.AvailableFrom <= until {
 				kept = append(kept, m)
 			}
 		}
