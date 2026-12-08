@@ -56,6 +56,9 @@ type Show struct {
 	Anime            bool // Japanese animation: absolute numbering, Kitsu
 	AddedAt          int64
 	Seasons          []*Season // numbered seasons; specials (0) left out
+	// The latest episode that has aired, as TMDB says; empty date when none.
+	LastAired                         string // YYYY-MM-DD
+	LastAiredSeason, LastAiredEpisode int
 }
 
 // Season is one season of a show.

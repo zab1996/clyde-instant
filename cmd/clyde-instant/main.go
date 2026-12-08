@@ -190,7 +190,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		Resolve:      od.resolve,
 		PlayStarting: od.subs.playStarting,
 		Watchlist:    wl.For,
-		LibraryRows:  od.libraryRows(wl, own.viewer),
+		LibraryRows:  od.libraryRows(wl, watched, own.viewer),
 		Images:       od.images,
 		Refresh:      od.refresh,
 		Outdated:     od.outdated,

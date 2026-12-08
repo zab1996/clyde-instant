@@ -133,3 +133,33 @@ func TestHiddenTitlesAreNotPlayable(t *testing.T) {
 		t.Error("the web UI still lists hidden titles")
 	}
 }
+
+func TestNewEpisodes(t *testing.T) {
+	day := func(d int) string { return time.Now().AddDate(0, 0, d).Format("2006-01-02") }
+	shows := map[string]string{ // TMDB answer per show: the latest episode aired
+		"1": `{"id":1,"name":"Weekly","seasons":[{"season_number":1,"episode_count":3,"air_date":"` + day(-20) + `"}],"last_episode_to_air":{"air_date":"` + day(-2) + `","season_number":1,"episode_number":3}}`,
+		"2": `{"id":2,"name":"New season","seasons":[{"season_number":1,"episode_count":8,"air_date":"2020-01-01"},{"season_number":2,"episode_count":1,"air_date":"` + day(-5) + `"}],"last_episode_to_air":{"air_date":"` + day(-5) + `","season_number":2,"episode_number":1}}`,
+		"3": `{"id":3,"name":"Ended","seasons":[{"season_number":1,"episode_count":2,"air_date":"2019-01-01"}],"last_episode_to_air":{"air_date":"2019-02-01","season_number":1,"episode_number":2}}`,
+		"4": `{"id":4,"name":"Seen","seasons":[{"season_number":1,"episode_count":1,"air_date":"` + day(-3) + `"}],"last_episode_to_air":{"air_date":"` + day(-3) + `","season_number":1,"episode_number":1}}`,
+	}
+	l := testLibrary(func(path string) (string, error) {
+		parts := strings.Split(strings.TrimPrefix(path, "/tv/"), "/")
+		if len(parts) == 1 {
+			return shows[parts[0]], nil
+		}
+		var eps []string // /tv/{id}/season/{n}: every episode up to today's
+		for n := 1; n <= 8; n++ {
+			eps = append(eps, fmt.Sprintf(`{"episode_number":%d,"air_date":"%s"}`, n, day(-1-n)))
+		}
+		return `{"episodes":[` + strings.Join(eps, ",") + `]}`, nil
+	})
+	seen := catalog.EpisodeKey(4, 1, 1)
+	got := l.NewEpisodes(context.Background(), []int{3, 1, 4, 2}, func(key int) bool { return key == seen })
+	var names []string
+	for _, m := range got {
+		names = append(names, m.DisplayTitle())
+	}
+	if want := "Weekly S01E03, New season S02E01"; strings.Join(names, ", ") != want {
+		t.Errorf("got %v, want %s", names, want)
+	}
+}

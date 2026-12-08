@@ -8,7 +8,8 @@ import (
 )
 
 // LibraryRow is one row of a library's home as configured: Kind "continue"
-// is Plex's Continue Watching (built here); others carry their titles.
+// is Plex's Continue Watching (built here); others carry their titles. A TV
+// row with Movies holds episodes.
 type LibraryRow struct {
 	ID, Title, Kind string
 	Movies          []*catalog.Movie
@@ -37,7 +38,10 @@ func (s *Server) rowHubs(r *http.Request, section string) []*Node {
 
 func (s *Server) libraryRowHub(ctx context.Context, section string, row LibraryRow) *Node {
 	typ, n := "movie", len(row.Movies)
-	if section == "tv" {
+	switch {
+	case section == "tv" && len(row.Movies) > 0:
+		typ = "episode" // New Episodes
+	case section == "tv":
 		typ, n = "show", len(row.Shows)
 	}
 	if n == 0 {
@@ -66,6 +70,16 @@ func (s *Server) libraryRowItems(w http.ResponseWriter, r *http.Request) {
 	for _, row := range s.LibraryRows(r.Context(), section, token(r)) {
 		if row.ID != id {
 			continue
+		}
+		if section == "tv" && len(row.Movies) > 0 {
+			c := s.tvContainer(row.Title).Set("viewGroup", "episode")
+			items, paging := page(r, row.Movies)
+			c.Attrs = append(c.Attrs, paging...)
+			for _, m := range items {
+				c.Add(s.movieNode(r.Context(), m, false))
+			}
+			writeNode(w, r, c)
+			return
 		}
 		if section == "tv" {
 			c := s.tvContainer(row.Title)

@@ -114,6 +114,7 @@ var RowKinds = []RowKind{
 	{"watchlist", "Your Watchlist", "Each viewer's own Plex watchlist.", true, true, true},
 	{"mylist", "My List", "The owner's watchlist and lists (Settings).", true, false, true},
 	{"recent", "Recently Added", "Movies pinned in the Library page.", true, false, true},
+	{"new_episodes", "New Episodes", "New episodes of shows each viewer watches, as they air.", false, true, true},
 	{"trending", "Trending", "TMDB's trending this week.", true, true, true},
 	{"popular", "Popular", "TMDB's most popular right now.", true, true, true},
 	{"top_rated", "Top Rated", "TMDB's best rated of all time.", true, true, true},
@@ -154,6 +155,7 @@ func DefaultMovieRows() []LibraryRow {
 func DefaultTVRows() []LibraryRow {
 	return []LibraryRow{
 		{ID: "continue", Title: "Continue Watching", Kind: "continue", Enabled: true},
+		{ID: "new_episodes", Title: "New Episodes", Kind: "new_episodes", Enabled: true},
 		{ID: "watchlist", Title: "Your Watchlist", Kind: "watchlist", Enabled: true},
 		{ID: "trending", Title: "Trending Shows", Kind: "trending", Enabled: true},
 		{ID: "on_the_air", Title: "On the Air", Kind: "on_the_air", Enabled: true},

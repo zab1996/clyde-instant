@@ -15,15 +15,14 @@ import (
 
 // Details of a title change rarely; keeping them on disk makes a restart
 // cheap instead of looking up every row's titles again. Airing shows gain
-// episodes, so series and seasons are kept for less time.
+// episodes, so series and seasons are kept for a few hours: a new episode is
+// in New Episodes the same day.
 var detailPath = regexp.MustCompile(`^/(movie|tv)/\d+(/season/\d+)?$`)
 
 func detailTTL(path string) time.Duration {
 	switch {
-	case strings.Contains(path, "/season/"):
-		return 12 * time.Hour
 	case strings.HasPrefix(path, "/tv/"):
-		return 24 * time.Hour
+		return 6 * time.Hour
 	}
 	return 3 * 24 * time.Hour
 }

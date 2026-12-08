@@ -73,6 +73,9 @@ func (l *Library) Show(ctx context.Context, tmdbID int) *catalog.Show {
 		Title: t.Name, Year: t.Year(), Summary: t.Overview, Released: t.FirstAirDate, Genres: t.GenreNames(),
 		OriginalLanguage: t.OriginalLanguage, PosterPath: t.PosterPath, ArtPath: t.BackdropPath,
 		Runtime: t.Runtime(), AddedAt: time.Now().Unix()}
+	if e := t.LastEpisodeToAir; e != nil {
+		s.LastAired, s.LastAiredSeason, s.LastAiredEpisode = e.AirDate, e.SeasonNumber, e.EpisodeNumber
+	}
 	if known.show != nil {
 		s.AddedAt = known.show.AddedAt // part of the artwork's address
 	}

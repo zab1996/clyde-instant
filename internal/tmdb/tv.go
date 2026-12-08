@@ -32,6 +32,11 @@ type Show struct {
 		PosterPath   string `json:"poster_path"`
 		Overview     string `json:"overview"`
 	} `json:"seasons"`
+	LastEpisodeToAir *struct {
+		AirDate       string `json:"air_date"`
+		SeasonNumber  int    `json:"season_number"`
+		EpisodeNumber int    `json:"episode_number"`
+	} `json:"last_episode_to_air"`
 	ExternalIDs struct {
 		IMDbID string `json:"imdb_id"`
 		TVDBID int    `json:"tvdb_id"`

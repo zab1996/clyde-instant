@@ -25,7 +25,7 @@ func TestLibraryRowsFollowTheViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	od := &onDemand{cfg: store}
-	rows := od.libraryRows(nil, func(_ context.Context, token string) int64 { return map[string]int64{"owner": 1, "alex": 2}[token] })
+	rows := od.libraryRows(nil, nil, func(_ context.Context, token string) int64 { return map[string]int64{"owner": 1, "alex": 2}[token] })
 	for token, want := range map[string]string{"owner": "Continue Watching", "alex": "Alex's", "unknown": "Continue Watching"} {
 		if got := rows(context.Background(), "movies", token); len(got) != 1 || got[0].Title != want {
 			t.Errorf("%s sees %+v, want %s", token, got, want)
