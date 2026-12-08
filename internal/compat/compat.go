@@ -35,7 +35,7 @@ func ClassOf(product, platform string) Class {
 
 var (
 	badVideo = regexp.MustCompile(`(?i)\b(x\.?265|h\.?265|hevc|av1|10[ .-]?bit|hi10p?|dv|dovi|dolby[ .]?vision)\b`)
-	badAudio = regexp.MustCompile(`(?i)(\bddp|\bdd\+|\be-?ac-?3\b|\bac-?3\b|\bdd[257][ .]?[01]\b|\btruehd\b|\batmos\b|\bdts\b|\bdts-?(hd|x|ma)\b|\bflac\b|\blpcm\b|\bpcm\b)`)
+	badAudio = regexp.MustCompile(`(?i)(\bddp|\bdd\+|\be-?ac-?3\b|\bac-?3\b|\bdd[ .+]?[257][ .]?[01]\b|\btruehd\b|\batmos\b|\bdts\b|\bdts-?(hd|x|ma)\b|\bflac\b|\blpcm\b|\bpcm\b)`)
 	goodTags = regexp.MustCompile(`(?i)\b(yts|yify)\b`)
 	aacTag   = regexp.MustCompile(`(?i)\baac`)
 	mp4Tag   = regexp.MustCompile(`(?i)\.mp4\b|\bmp4\b`)

@@ -29,6 +29,7 @@ func TestNameAllows(t *testing.T) {
 		{"Movie.2026.1080p.WEB-DL.DDP5.1.Atmos.H.264-FLUX", false},
 		{"Movie.2026.2160p.WEB-DL.x265.10bit.HDR-GRP", false},
 		{"Movie.2026.1080p.BluRay.DD5.1.x264-GRP", false},
+		{"Spider.Man.Brand.New.Day.2026.1080p.BluRay.DD.5.1.x264-MegaPeer", false},
 		{"Movie.2026.1080p.BluRay.DTS-HD.MA.5.1.x264-GRP", false},
 		{"Movie.2026.1080p.WEB-DL.AAC2.0.H.264-GRP", true},
 	} {
