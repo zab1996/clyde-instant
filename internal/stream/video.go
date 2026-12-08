@@ -139,12 +139,48 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 	start := time.Now()
 	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
 	if err != nil {
-		msg := strings.TrimSpace(string(out))
-		if i := strings.LastIndexByte(msg, '\n'); i >= 0 {
-			msg = msg[i+1:]
-		}
-		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], msg)
+		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], encoderTrouble(string(out)))
 	}
 	speed := 2 / time.Since(start).Seconds()
 	return fmt.Sprintf("%s works: 4K to 1080p at %.1fx real time (1x or more keeps up with one viewer)", Encoders[name], speed), nil
+}
+
+// encoderTrouble turns ffmpeg's error output into one line: the plain cause
+// when it is a known one (ffmpeg's last line is a generic "maybe incorrect
+// parameters"), else the first line that names the encoder, else the last.
+func encoderTrouble(out string) string {
+	low := strings.ToLower(out)
+	switch {
+	case strings.Contains(low, "libcuda.so") || strings.Contains(low, "libnvidia-encode") ||
+		strings.Contains(low, "no nvidia devices") || strings.Contains(low, "cuda_error_no_device"):
+		return "no NVIDIA graphics card is reachable inside the container. Give it the card (NVIDIA Container Toolkit + runtime: nvidia, see the README) and test again"
+	case strings.Contains(low, "openencodesessionex failed") || strings.Contains(low, "incompatible client key") ||
+		strings.Contains(low, "driver does not support the required nvenc api version"):
+		return "the NVIDIA card was found but refused to start an encoder (driver too old for this ffmpeg, or too many encodes at once): " + firstLine(out, "nvenc")
+	case strings.Contains(low, "/dev/dri") || strings.Contains(low, "failed to initialise vaapi") ||
+		strings.Contains(low, "no va display found"):
+		return "no Intel/AMD graphics device is reachable inside the container. Pass /dev/dri to it (see the README) and test again"
+	}
+	for _, key := range []string{"nvenc", "vaapi", "libx264"} {
+		if line := firstLine(out, key); line != "" {
+			return line
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// firstLine is the first line of out that contains key (any case), without
+// ffmpeg's "[h264_nvenc @ 0x...]" prefix.
+func firstLine(out, key string) string {
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(strings.ToLower(line), key) {
+			continue
+		}
+		if i := strings.Index(line, "] "); strings.HasPrefix(line, "[") && i > 0 {
+			line = line[i+2:]
+		}
+		return strings.TrimSpace(line)
+	}
+	return ""
 }

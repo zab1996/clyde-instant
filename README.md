@@ -305,7 +305,15 @@ re-encoded. It is off in a fresh setup.
 
 #### A graphics card in Docker
 
-NVIDIA (install the NVIDIA Container Toolkit on the machine first):
+NVIDIA: install the NVIDIA Container Toolkit on the machine, then tell Docker
+about it once (this restarts Docker and every container on it):
+
+```sh
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+`docker info` should now list `nvidia` under Runtimes. Then add to the service:
 
 ```yaml
     runtime: nvidia
