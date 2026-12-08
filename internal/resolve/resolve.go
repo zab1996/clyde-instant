@@ -274,7 +274,7 @@ func (r *Resolver) ResolveWith(ctx context.Context, m Movie, versionName string,
 
 // narrow applies a client's Options to the ranking: disallowed and excluded
 // releases are dropped (recorded with the reason), bonuses re-sort it.
-func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options, cands *[]*rank.Candidate) []*rank.Candidate {
+func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options) ([]*rank.Candidate, map[string]float64) {
 	type scored struct {
 		c     *rank.Candidate
 		score float64
@@ -298,10 +298,14 @@ func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options, cands *[]*rank
 	}
 	sort.SliceStable(keep, func(i, j int) bool { return keep[i].score > keep[j].score })
 	out := make([]*rank.Candidate, len(keep))
+	bonus := map[string]float64{}
 	for i, k := range keep {
 		out[i] = k.c
+		if b := k.score - k.c.Score.Total; b != 0 {
+			bonus[k.c.Title] = b
+		}
 	}
-	return out
+	return out, bonus
 }
 
 // Again finds a fresh link for one release (failover when its link stops
@@ -326,11 +330,14 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	if m.IsEpisode() {
 		name = fmt.Sprintf("%s S%02dE%02d", m.Title, m.Season, m.Episode)
 	}
-	rec := &Record{Movie: name, Year: m.Year, Version: versionName, At: start, mu: &sync.Mutex{}}
+	rec := &Record{Movie: name, Year: m.Year, Version: versionName, At: start, mu: &sync.Mutex{},
+		Client: strings.Trim(opts.Key, " ()")}
 	if only != "" {
 		rec.Version += " (failover)"
 	}
+	var allCands []*rank.Candidate
 	defer func() {
+		rec.explainTopPick(allCands)
 		rec.Took = time.Since(start)
 		if err != nil {
 			rec.Err = err.Error()
@@ -378,14 +385,19 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 			Anime: m.Anime, Absolute: m.Absolute}
 	}
 	ranked := rank.Pick(cands, q, v, r.Settings, lang, m.OriginalLanguage)
+	allCands = cands
+	var bonus map[string]float64
 	if opts.Allow != nil || len(opts.Exclude) > 0 {
-		ranked = r.narrow(ranked, opts, &cands)
+		if len(ranked) > 0 {
+			rec.TopPick = ranked[0].Title
+		}
+		ranked, bonus = r.narrow(ranked, opts)
 	}
 	slog.Info("ranked releases", "movie", m.Title, "version", versionName, "scraped", len(results), "kept", len(ranked))
 	kept := map[*rank.Candidate]bool{}
 	for _, c := range ranked {
 		kept[c] = true
-		rec.Ranked = append(rec.Ranked, Ranked{Title: c.Title, SizeGB: c.SizeGB, Score: c.Score})
+		rec.Ranked = append(rec.Ranked, Ranked{Title: c.Title, SizeGB: c.SizeGB, Score: c.Score, Bonus: bonus[c.Title]})
 	}
 	for _, c := range cands {
 		switch {

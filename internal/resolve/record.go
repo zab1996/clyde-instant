@@ -23,6 +23,13 @@ type Record struct {
 	Provider string
 	Err      string
 
+	// Client is the kind of client the pick was narrowed for ("browser"),
+	// "" for the Version's own pick. TopPick is then what the Version alone
+	// would have played, and TopPickWhy why the client did not get it.
+	Client     string
+	TopPick    string
+	TopPickWhy string
+
 	mu *sync.Mutex
 }
 
@@ -30,6 +37,7 @@ type Ranked struct {
 	Title  string
 	SizeGB float64
 	Score  rank.Breakdown
+	Bonus  float64 // added for the client (browser: MP4, AAC names)
 }
 
 type Rejected struct {
@@ -83,4 +91,28 @@ func (r *Resolver) Records() []Record {
 		out = append(out, c)
 	}
 	return out
+}
+
+// explainTopPick says why a narrowed pick is not the Version's own top
+// release: dropped by name (HEVC, Dolby audio...), turned down after a
+// probe, or outranked once the client's bonuses were added.
+func (r *Record) explainTopPick(cands []*rank.Candidate) {
+	if r.TopPick == "" || r.TopPick == r.Chosen {
+		return
+	}
+	for _, c := range cands {
+		if c.Title == r.TopPick && c.Reason != "" {
+			r.TopPickWhy = c.Reason
+			return
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range r.Attempts {
+		if a.Release == r.TopPick && a.Result != "" {
+			r.TopPickWhy = a.Result
+			return
+		}
+	}
+	r.TopPickWhy = "ranked lower once the browser bonus was added: files a browser plays with nothing done to them (MP4, AAC audio) go first"
 }

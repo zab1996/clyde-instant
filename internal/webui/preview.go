@@ -59,6 +59,13 @@ func (p *previewApp) Records() []resolve.Record {
 			Attempts: []resolve.Attempt{{Release: "Dune.Part.Two.2024.1080p.BluRay.x264-SPARKS", Provider: "Real-Debrid"}}},
 		{ID: 2, Movie: "Severance S02E03", Year: 2022, Version: "1080p", At: now.Add(-20 * time.Minute), Took: 4200 * time.Millisecond,
 			Scraped: 31, Chosen: "Severance.S02E03.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb", Provider: "usenet"},
+		{ID: 4, Movie: "Spider-Man: Brand New Day", Year: 2026, Version: "1080p", At: now.Add(-3 * time.Minute), Took: 3600 * time.Millisecond,
+			Scraped: 2074, Chosen: "Spider-Man Brand New Day.2026.1080p-CJH.mp4", Provider: "Real-Debrid", Client: "browser",
+			TopPick: "Spider-Man.Brand.New.Day.2026.1080p.BluRay.DD+7.1.Atmos.x264-playHD",
+			TopPickWhy: "Browser cannot play the audio (DD+)",
+			Ranked: []resolve.Ranked{{Title: "Spider-Man Brand New Day.2026.1080p-CJH.mp4", SizeGB: 3.47, Score: rank.Breakdown{Total: 380}, Bonus: 80},
+				{Title: "Spider-Man Brand New Day (2026) - 1080p - AAC - 12.7GB - HD", SizeGB: 12.7, Score: rank.Breakdown{Total: 416}, Bonus: 25}},
+			Attempts: []resolve.Attempt{{Release: "Spider-Man Brand New Day.2026.1080p-CJH.mp4", Provider: "Real-Debrid"}}},
 		{ID: 3, Movie: "Some Obscure Film", Year: 1974, Version: "1080p", At: now.Add(-2 * time.Hour), Took: 900 * time.Millisecond,
 			Err: "no releases found yet"},
 	}

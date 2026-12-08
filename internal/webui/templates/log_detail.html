@@ -1,11 +1,16 @@
 {{define "content"}}
 <div class="page-head"><h1>{{.R.Movie}} ({{.R.Year}})</h1>
 <p class="page-sub"><a href="/instant/log">← Activity</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p></div>
-{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b></div>{{else}}<div class="flash">No release: {{.R.Err}}</div>{{end}}
+{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b>{{if .R.Client}} <span class="pill accent">picked for a {{.R.Client}}</span>{{end}}</div>{{else}}<div class="flash bad">No release: {{.R.Err}}</div>{{end}}
+{{if eq .R.Client "browser"}}<div class="note">
+  <b>Why a browser got this release.</b> A browser can only play H.264 video with AAC, MP3 or Opus audio, so it gets the best release in your Version's ranking that it can decode. MP4 files go first because they play with nothing done to them; any other file is repackaged into MP4 as it streams (copied, never re-encoded). Plex apps are not affected: they still get the Version's own pick.
+  {{if and .R.TopPick (ne .R.TopPick .R.Chosen)}}<div style="margin-top:8px">Your Version's top pick is <b>{{.R.TopPick}}</b>. Not used here: {{.R.TopPickWhy}}.</div>
+  {{else if .R.TopPick}}<div style="margin-top:8px">This is also your Version's top pick.</div>{{end}}
+</div>{{end}}
 
 <h2>Ranked releases</h2>
 {{if .R.Ranked}}<div class="table-wrap"><table>
-<tr><th>#</th><th>Release</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th></tr>
+<tr><th>#</th><th>Release</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if .R.Client}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
 {{$chosen := .R.Chosen}}
 {{range $i, $r := .R.Ranked}}<tr {{if eq $r.Title $chosen}}class="chosen"{{end}}>
   <td class="muted">{{inc $i}}</td><td>{{$r.Title}}</td><td class="num">{{gb $r.SizeGB}}</td>
@@ -13,11 +18,11 @@
   <td class="num">{{score $r.Score.Resolution}}</td><td class="num">{{score $r.Score.Size}}</td><td class="num">{{score $r.Score.Bitrate}}</td>
   <td class="num">{{score $r.Score.Similarity}}</td><td class="num">{{score $r.Score.YearMatch}}</td>
   <td class="num">{{score $r.Score.Language}}</td><td class="num">{{score $r.Score.PreferredFilter}}</td>
-  <td class="num">{{score (other $r.Score)}}</td>
+  <td class="num">{{score (other $r.Score)}}</td>{{if $.R.Client}}<td class="num">{{if $r.Bonus}}<span class="ok">+{{score $r.Bonus}}</span>{{else}}<span class="muted">–</span>{{end}}</td>{{end}}
 </tr>{{end}}
 </table></div>{{else}}<p class="muted">Nothing passed the filters.</p>{{end}}
 
-<h2>Debrid attempts</h2>
+<h2>Attempts</h2>
 {{if .R.Attempts}}<div class="table-wrap"><table>
 <tr><th>Release</th><th>Account</th><th>Result</th></tr>
 {{range .R.Attempts}}<tr><td>{{.Release}}</td><td>{{.Provider}}</td><td>{{if .Result}}<span class="muted">{{.Result}}</span>{{else}}<span class="ok">served</span>{{end}}</td></tr>{{end}}

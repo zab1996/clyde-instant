@@ -115,6 +115,9 @@ func TestOptionsNarrowTheRanking(t *testing.T) {
 	if err != nil || got.Release != browser {
 		t.Fatalf("got %+v, %v; want the bonus release", got, err)
 	}
+	if rec := r.Records()[0]; rec.Client != "browser" || rec.TopPick != best || !strings.Contains(rec.TopPickWhy, "DTS") {
+		t.Fatalf("record should say the Version's top pick and why: %+v", rec)
+	}
 	r.Forget(m, "1080p (browser)")
 	opts.Exclude[browser] = true
 	got, err = r.ResolveWith(context.Background(), m, "1080p", v, opts)

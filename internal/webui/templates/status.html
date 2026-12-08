@@ -40,7 +40,7 @@ setInterval(async () => {
 {{range .}}<tr>
   <td class="muted">{{ago .At}}</td>
   <td><a href="/instant/log/{{.ID}}">{{.Movie}} ({{.Year}})</a></td>
-  <td>{{.Version}}</td>
+  <td>{{.Version}}{{if .Client}} <span class="pill accent" title="Narrowed to what a {{.Client}} can play">{{.Client}}</span>{{end}}</td>
   <td>{{if .Chosen}}{{.Chosen}}{{else}}<span class="bad">{{.Err}}</span>{{end}}</td>
   <td>{{.Provider}}</td>
   <td class="num">{{dur .Took}}</td>
