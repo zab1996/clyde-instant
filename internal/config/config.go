@@ -79,18 +79,25 @@ type Playback struct {
 // what to download when a title plays. The JSON name stays "opensubtitles"
 // for configs written before other providers existed.
 type Subtitles struct {
-	// OpenSubtitles.com: API key, optional login (raises the daily limit).
-	APIKey   string `json:"api_key"`
-	Username string `json:"username"`
-	Password string `json:"password"`
+	// OpenSubtitles turns OpenSubtitles on. Username and Password are the
+	// login; it is used on opensubtitles.org, which needs no API key.
+	OpenSubtitles bool   `json:"opensubtitles_on"`
+	Username      string `json:"username"`
+	Password      string `json:"password"`
+	// OrgUsername and OrgPassword are an opensubtitles.org login, for when it
+	// differs from the one above; empty uses the one above.
+	OrgUsername string `json:"org_username,omitempty"`
+	OrgPassword string `json:"org_password,omitempty"`
+	// APIKey is an OpenSubtitles.com API key: not needed. Kept for configs that
+	// have one; with it, OpenSubtitles.com's own API is asked as well.
+	APIKey string `json:"api_key,omitempty"`
 	// SubDL and SubSource API keys (free from their account pages).
 	SubDLKey     string `json:"subdl_key,omitempty"`
 	SubSourceKey string `json:"subsource_key,omitempty"`
-	// Gestdown (Addic7ed mirror, TV only) needs no account; off by default
-	// so nothing is asked without being chosen.
-	Gestdown bool `json:"gestdown,omitempty"`
+	// Gestdown (Addic7ed mirror, TV only) needs no account; on by default.
+	Gestdown bool `json:"gestdown"`
 	// TVsubtitles (tvsubtitles.net): TV only, no account.
-	TVsubtitles bool `json:"tvsubtitles,omitempty"`
+	TVsubtitles bool `json:"tvsubtitles"`
 
 	Languages []string `json:"languages"` // ISO 639-1, e.g. en, fr
 	// Auto downloads subtitles when a title starts playing.
@@ -104,22 +111,22 @@ type Subtitles struct {
 	Select string `json:"select,omitempty"`
 }
 
-// OpenSubtitlesAppKey is the key OpenSubtitles.com gave this app, set when a
-// release is built. With one, a login is all a user needs.
-var OpenSubtitlesAppKey = ""
+// OpenSubtitlesKey is an OpenSubtitles.com key saved by an older version, ""
+// without one.
+func (s Subtitles) OpenSubtitlesKey() string { return s.APIKey }
 
-// OpenSubtitlesKey is the key to ask OpenSubtitles.com with: the owner's own,
-// else the app's when there is a login. "" turns the provider off.
-func (s Subtitles) OpenSubtitlesKey() string {
-	if s.APIKey == "" && s.Username != "" && s.Password != "" {
-		return OpenSubtitlesAppKey
+// OrgLogin is the login for opensubtitles.org.
+func (s Subtitles) OrgLogin() (user, pass string) {
+	if s.OrgUsername != "" {
+		return s.OrgUsername, s.OrgPassword
 	}
-	return s.APIKey
+	return s.Username, s.Password
 }
 
 // AnyProvider reports whether some subtitle provider can be asked.
 func (s Subtitles) AnyProvider() bool {
-	return s.OpenSubtitlesKey() != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown || s.TVsubtitles
+	user, _ := s.OrgLogin()
+	return s.OpenSubtitles && user != "" || s.OpenSubtitlesKey() != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown || s.TVsubtitles
 }
 
 // Scraper is one torrent scraper. Name is its instance name, as Clyde
@@ -195,6 +202,8 @@ func Defaults(dataDir string) Config {
 		Storage: Storage{CacheDir: filepath.Join(dataDir, "cache"), CacheMaxGB: 32,
 			SegmentsDir: filepath.Join(dataDir, "transcode")},
 		Keys: map[string]string{},
+		// The subtitle providers that need no account.
+		Subs: Subtitles{OpenSubtitles: true, Gestdown: true, TVsubtitles: true},
 	}
 }
 

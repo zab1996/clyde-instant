@@ -44,7 +44,7 @@ func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
 		}
 	case "subtitles":
 		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
-		msg, err = check.OpenSubtitles(ctx, o)
+		msg, err = testOpenSubtitles(ctx, o)
 	case "scraper":
 		sc := scraperFromForm(r)
 		for _, x := range c.ScraperList() {
@@ -102,6 +102,24 @@ func testScraper(ctx context.Context, sc config.Scraper) (string, error) {
 		return "", errors.New("answered, but found nothing for The Matrix (1999)")
 	}
 	return fmt.Sprintf("%s answered: %d releases for The Matrix (1999)", src.Name(), len(rs)), nil
+}
+
+// testOpenSubtitles signs in to opensubtitles.org and searches a film.
+func testOpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) {
+	user, pass := o.OrgLogin()
+	if user == "" {
+		return "", errors.New("enter your OpenSubtitles username and password")
+	}
+	en, _ := lang.Find("en")
+	p := &subtitles.OpenSubtitlesOrg{Username: user, Password: pass}
+	if err := p.SignIn(ctx); err != nil {
+		return "", err
+	}
+	cs, err := p.Search(ctx, subtitles.Query{IMDbID: "tt0133093", Title: "The Matrix", Year: 1999}, en)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Signed in as %s: %d English subtitles for The Matrix", user, len(cs)), nil
 }
 
 // testSubtitleProvider searches one well-known film (or, for Gestdown, an

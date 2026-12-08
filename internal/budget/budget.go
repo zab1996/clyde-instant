@@ -327,6 +327,8 @@ var builtin = []struct {
 	{"TorBox", Rule{PerSecond: 2, Burst: 20}, []string{"api.torbox.app"}},
 	{"TheIntroDB", Rule{PerSecond: 2, Burst: 4}, []string{"api.theintrodb.org"}},
 	{"OpenSubtitles", Rule{PerSecond: 1, Burst: 2}, []string{"api.opensubtitles.com"}},
+	// opensubtitles.org: 40 requests in 10 seconds.
+	{"OpenSubtitles.org", Rule{PerSecond: 2, Burst: 6}, []string{"api.opensubtitles.org"}},
 	// SubDL: 2,000 requests a day on a free key; SubSource: 60 a minute.
 	{"SubDL", Rule{PerSecond: 1, Burst: 3, Daily: 1900}, []string{"api.subdl.com", "dl.subdl.com"}},
 	{"SubSource", Rule{PerSecond: 0.8, Burst: 3}, []string{"api.subsource.net"}},

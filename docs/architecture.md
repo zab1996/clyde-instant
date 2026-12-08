@@ -36,7 +36,7 @@ owner uses the web UI at `/instant/`.
 | `internal/debrid`, `usenet` | Real-Debrid and TorBox; NZB streaming and its cache |
 | `internal/epmatch`, `anime` | which file is which episode; Kitsu ids |
 | `internal/compat`, `stream` | what a browser can play; repackaging for it |
-| `internal/subtitles`, `lang`, `markers` | subtitles, language names, skip intro/credits |
+| `internal/subtitles`, `lang`, `markers` | subtitles (OpenSubtitles through its XML-RPC login), language names, skip intro/credits |
 | `internal/watch` | resume points and watched state per viewer |
 | `internal/config`, `check` | settings; the Test buttons |
 | `internal/budget` | request limits per service |
@@ -51,6 +51,10 @@ owner uses the web UI at `/instant/`.
 - Write files in the data folder with `fsutil`, so a crash cannot leave half of
   one.
 - A title's release never changes while somebody is watching it.
+- A title plays as a separate view per Version and kind of client
+  (`pms/views.go`): each has its own release, media info and subtitles, so
+  people with different Versions do not change each other's file. The search
+  behind them is shared.
 
 Run `make check` before a commit. Why things are the way they are:
 [decisions.md](decisions.md).

@@ -146,7 +146,6 @@ func (s *Server) init() {
 			"shortURL":  shortURL,
 			"icon":      icon,
 			"join":      strings.Join,
-			"appKey":    func() bool { return config.OpenSubtitlesAppKey != "" },
 			"dict": func(kv ...any) map[string]any {
 				m := map[string]any{}
 				for i := 0; i+1 < len(kv); i += 2 {

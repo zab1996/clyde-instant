@@ -146,53 +146,6 @@ func doJSON(req *http.Request, v any) error {
 	return json.Unmarshal(body, v)
 }
 
-// OpenSubtitles checks the API key and, when a username is given, signs in
-// and reports the daily download allowance.
-func OpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) {
-	key := o.OpenSubtitlesKey()
-	if key == "" {
-		return "", errors.New("no API key entered")
-	}
-	const base = "https://api.opensubtitles.com/api/v1"
-	if o.Username == "" {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/infos/formats", nil)
-		if err != nil {
-			return "", err
-		}
-		req.Header.Set("Api-Key", key)
-		req.Header.Set("User-Agent", "Clyde Instant v0.1")
-		var out map[string]any
-		if err := doJSON(req, &out); err != nil {
-			return "", err
-		}
-		return "API key accepted (add your login for a higher daily limit)", nil
-	}
-	body, _ := json.Marshal(map[string]string{"username": o.Username, "password": o.Password})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/login", bytes.NewReader(body))
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("Api-Key", key)
-	req.Header.Set("User-Agent", "Clyde Instant v0.1")
-	req.Header.Set("Content-Type", "application/json")
-	var out struct {
-		Token string `json:"token"`
-		User  struct {
-			AllowedDownloads int    `json:"allowed_downloads"`
-			Level            string `json:"level"`
-			VIP              bool   `json:"vip"`
-		} `json:"user"`
-		Message string `json:"message"`
-	}
-	if err := doJSON(req, &out); err != nil {
-		return "", err
-	}
-	if out.Token == "" {
-		return "", fmt.Errorf("sign-in refused: %s", out.Message)
-	}
-	return fmt.Sprintf("Signed in as %s (%s, %d downloads a day)", o.Username, out.User.Level, out.User.AllowedDownloads), nil
-}
-
 // Usenet connects to a provider and signs in, the way streaming will.
 func Usenet(ctx context.Context, p config.UsenetProvider) (string, error) {
 	if strings.ContainsAny(p.Username+p.Password, "\r\n") {

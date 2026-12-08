@@ -45,6 +45,8 @@ type Service struct {
 	os       *OpenSubtitles
 	osKey    string
 	tvs      *TVsubtitles
+	org      *OpenSubtitlesOrg
+	orgLogin string
 	// overrides replace the real providers (tests).
 	overrides []Provider
 }
@@ -66,13 +68,21 @@ func (s *Service) providers(c config.Subtitles) []Provider {
 		return s.overrides
 	}
 	var ps []Provider
-	if k := c.OpenSubtitlesKey(); k != "" {
+	if k := c.OpenSubtitlesKey(); k != "" { // a key of the owner's: OpenSubtitles.com too
 		key := k + "\x00" + c.Username + "\x00" + c.Password
 		s.mu.Lock()
 		if s.os == nil || s.osKey != key {
 			s.os, s.osKey = &OpenSubtitles{Key: k, Username: c.Username, Password: c.Password}, key
 		}
 		ps = append(ps, s.os)
+		s.mu.Unlock()
+	}
+	if user, pass := c.OrgLogin(); c.OpenSubtitles && user != "" {
+		s.mu.Lock()
+		if s.org == nil || s.orgLogin != user+"\x00"+pass {
+			s.org, s.orgLogin = &OpenSubtitlesOrg{Username: user, Password: pass}, user+"\x00"+pass
+		}
+		ps = append(ps, s.org)
 		s.mu.Unlock()
 	}
 	if c.SubDLKey != "" {

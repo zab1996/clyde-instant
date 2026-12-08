@@ -40,7 +40,7 @@ func privateHost(h string) bool {
 
 // newScrubber collects the private values of the settings.
 func newScrubber(c config.Config, extra []string) scrubber {
-	vals := append([]string{c.Subs.APIKey, c.Subs.Username, c.Subs.Password, c.Subs.SubDLKey, c.Subs.SubSourceKey}, extra...)
+	vals := append([]string{c.Subs.APIKey, c.Subs.Username, c.Subs.Password, c.Subs.OrgUsername, c.Subs.OrgPassword, c.Subs.SubDLKey, c.Subs.SubSourceKey}, extra...)
 	for _, v := range c.Keys {
 		vals = append(vals, v)
 	}
@@ -152,7 +152,7 @@ func (s *Server) settingsSummary(ctx context.Context) string {
 	}
 	sub := c.Subs
 	p("Subtitles: %s · languages %s · OpenSubtitles %s · SubDL %s · SubSource %s · Gestdown %s · TVsubtitles %s", onOff(sub.Auto), strings.Join(sub.Languages, ","),
-		onOff(sub.APIKey != ""), onOff(sub.SubDLKey != ""), onOff(sub.SubSourceKey != ""), onOff(sub.Gestdown), onOff(sub.TVsubtitles))
+		onOff(sub.OpenSubtitles), onOff(sub.SubDLKey != ""), onOff(sub.SubSourceKey != ""), onOff(sub.Gestdown), onOff(sub.TVsubtitles))
 	versions, active := s.App.Versions()
 	if v, ok := versions[active]; ok {
 		js, _ := json.Marshal(v)

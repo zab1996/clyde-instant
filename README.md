@@ -27,13 +27,17 @@ Not affiliated with Plex, Inc.
   priority order), searched on your Newznab indexers.
 - **Fallback Versions:** when a Version has nothing playable, its fallback is
   used, as in Clyde.
+- **Per person:** each person (you and your Plex Home) can have their own
+  Version and library rows. Two people can watch one title with different
+  Versions; it is searched once.
 - **Your rows:** choose, order and add the rows of the Movies and TV Shows
-  libraries (genre, streaming service, years, TMDB lists), for everyone or per
-  person.
-- **Subtitles:** downloaded on Play from OpenSubtitles.com, SubDL, SubSource,
-  Gestdown and TVsubtitles, matched to the release that plays.
-- **Direct play only:** nothing is ever re-encoded. Browsers get a release
-  they can decode (repackaged into MP4 when needed, never re-encoded).
+  libraries (genre, streaming service, years, TMDB lists).
+- **Subtitles:** downloaded on Play from OpenSubtitles (login only, no API key),
+  SubDL, SubSource, Gestdown and TVsubtitles, matched to the release that plays.
+  They show in Plex apps and in Plex Web.
+- **Direct play only:** the video is never re-encoded. Browsers get a release
+  they can decode (repackaged into MP4 when needed), or with **Convert sound
+  for browsers** on, the normal release with its sound converted to AAC.
 - **Polite to your accounts:** searches only happen when a title is opened or
   played, answers are reused, every service is rate limited, and indexers are
   paused at their daily limit.
@@ -45,7 +49,8 @@ Not affiliated with Plex, Inc.
 - At least one source:
   - a **debrid account** (Real-Debrid and/or TorBox), and/or
   - a **Usenet provider** plus a **Newznab indexer**.
-- Optional: a TVDB key (episode orders), subtitle provider keys.
+- Optional: a TVDB key (episode orders), an OpenSubtitles login, SubDL or
+  SubSource keys. Gestdown and TVsubtitles need nothing and are on from the start.
 
 ## Install with Docker (recommended)
 
@@ -127,7 +132,8 @@ The code is described in [docs/architecture.md](docs/architecture.md); run
    1. **Your Plex server:** its name and the addresses Plex apps use.
    2. **Connect your services:** debrid keys, Usenet providers, indexers.
    3. **Metadata:** TMDB key (required), TVDB key (optional).
-   4. **Versions:** keep the default or import yours from Clyde (below).
+   4. **Versions:** keep the defaults (1080p, falling back to 720p, and 4k) or
+      import yours from Clyde (below).
    5. **Subtitles** (optional), then **Review & start**.
 3. Open any Plex app, pick **Clyde Instant**, and play something.
 
@@ -153,22 +159,36 @@ put it behind a reverse proxy.
 - **Library:** trending and popular titles; ★ pins a movie to Plex's *Recently
   Added*, ⊘ hides a title everywhere, ▶ *Test play* finds a release now and
   shows why it was picked.
-- **Versions:** your Versions as cards; the active one decides what plays.
+- **Versions:** your Versions as cards; the active one is everyone's.
+- **Users:** each person's Version and library rows.
 - **Activity:** every title opened or played: releases found, how they were
   ranked, which account served it, and why a browser got a different release.
 - **Logs:** the live log, with filters and download. **Share logs** uploads it
   with a settings summary to paste.c-net.org for a public link; keys, logins
   and outside addresses are hidden first.
-- **Settings:** sources, scrapers, metadata, library rows, subtitles, storage,
-  request limits, playback.
+- **Settings:** sources, scrapers, metadata, subtitles, storage, request
+  limits, playback.
 
 ### Library rows
 
-**Settings → Library rows** sets the rows Plex shows in each library. Drag a
+**Users → Library rows** sets the rows Plex shows in each library. Drag a
 row by its handle to move it, switch it off, rename it, or add one: a genre, a
 streaming service in your country, a range of years, a mix of those, or a
 public TMDB list. *Everyone* applies to all viewers; pick a person (you or a
-Plex Home member) to give them different rows.
+Plex Home member) to give them different rows, or a Version of their own.
+
+### Subtitles
+
+Under **Settings → Subtitles**, pick your languages and providers. OpenSubtitles
+needs only your login. Its API often refuses an opensubtitles.com login; if
+**Test OpenSubtitles** says so, enter your opensubtitles.org login in the second
+pair of fields (as in Clyde).
+
+### Indexer limits
+
+Indexers that report their daily limit are paused when it is reached. Most
+report nothing, or only what was used: set **Daily limit** on the indexer
+(Settings → Indexers) to stay under it.
 
 ### Direct play only
 

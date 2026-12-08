@@ -27,7 +27,7 @@ type OpenSubtitles struct {
 	pauseUntil time.Time
 }
 
-func (o *OpenSubtitles) Name() string { return "OpenSubtitles" }
+func (o *OpenSubtitles) Name() string { return "OpenSubtitles.com" }
 
 func (o *OpenSubtitles) base() string {
 	if o.Base != "" {
