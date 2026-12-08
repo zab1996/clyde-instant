@@ -342,6 +342,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		return err
 	}
 	defer watched.Flush()
+	wl := newWatchlists(func() *library.Library { return od.lib }, st.MachineID)
 	srv := &pms.Server{
 		MachineID:    st.MachineID,
 		FriendlyName: cfg.Server.Name,
@@ -353,7 +354,8 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		HLS:          hls,
 		Resolve:      od.resolve,
 		PlayStarting: od.subs.playStarting,
-		Watchlist:    newWatchlists(func() *library.Library { return od.lib }, st.MachineID).For,
+		Watchlist:    wl.For,
+		LibraryRows:  od.libraryRows(wl),
 		Images:       od.images,
 		Refresh:      od.refresh,
 		Markers: func(ctx context.Context, m *catalog.Movie) []markers.Marker {

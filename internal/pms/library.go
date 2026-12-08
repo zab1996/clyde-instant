@@ -649,6 +649,13 @@ func (s *Server) sectionHubs(w http.ResponseWriter, r *http.Request) {
 	}
 	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", moviesSectionID),
 		A("librarySectionTitle", "Movies"), A("librarySectionUUID", s.sectionUUID()))
+	if s.LibraryRows != nil {
+		for _, hub := range s.rowHubs(r, "movies") {
+			c.Add(hub)
+		}
+		writeNode(w, r, c)
+		return
+	}
 	if hub := s.continueHubFor(r.Context(), "/library/sections/1/onDeck", "movie.inprogress", moviesSectionID); hub != nil {
 		c.Add(hub)
 	}

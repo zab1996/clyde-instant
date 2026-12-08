@@ -272,7 +272,7 @@ func (l *Library) row(ctx context.Context, name string, fetch func(context.Conte
 		}
 	}
 	movies := l.many(ctx, cr.ids)
-	if name == "trending" || name == "popular" {
+	if name == "trending" || name == "popular" || strings.HasPrefix(name, "row:") {
 		// TMDB's charts include films only in theatres (or not out at all);
 		// there is nothing to stream until a digital/physical release.
 		today := time.Now().Format("2006-01-02")

@@ -135,6 +135,74 @@
 </div>
 {{end}}
 
+{{define "sec_rows"}}
+<div class="note">These are the rows Plex apps show at the top of the <b>Movies</b> and <b>TV Shows</b> libraries, in this order. Turn rows off, rename them, or add your own: a genre, a streaming service, a range of years, a custom mix, or a public TMDB list. Each row is refreshed at most once an hour.</div>
+{{$d := .Rows}}
+{{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Return" .Return}}
+{{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Return" .Return}}
+<form method="post" action="/instant/settings/rows" class="panel">
+<input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="action" value="region">
+<div class="panel-head"><h2>Streaming region</h2></div>
+<div class="panel-body"><div class="fields"><div><label>Country</label><input type="text" name="region" value="{{$d.Region}}" maxlength="2" style="text-transform:uppercase">
+  <div class="help">Two letters (US, GB, CA, DE...): which country's catalogue "Streaming service" rows show.</div></div></div></div>
+<div class="panel-foot"><button class="primary small">Save region</button></div>
+</form>
+<script>
+function rowFields(sel) {
+  const form = sel.closest("form"), k = sel.value;
+  const show = {genre: ["genre", "sort"], provider: ["provider", "sort"], decade: ["years", "sort"], discover: ["genre", "provider", "years", "sort", "votes"], tmdb_list: ["list"]}[k] || [];
+  form.querySelectorAll("[data-f]").forEach(el => el.style.display = show.includes(el.dataset.f) ? "" : "none");
+  const help = sel.options[sel.selectedIndex].dataset.help || "";
+  form.querySelector(".kind-help").textContent = help;
+}
+document.querySelectorAll("select[name=kind]").forEach(rowFields);
+</script>
+{{end}}
+
+{{define "rows_panel"}}
+<div class="panel">
+<div class="panel-head"><h2>{{.Title}}</h2>
+  <div class="right"><form method="post" action="/instant/settings/rows" onsubmit="return confirm('Reset {{.Title}} rows to the defaults?')">
+    <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}">
+    <button class="small" name="action" value="reset">Reset to defaults</button></form></div></div>
+<div class="table-wrap"><table>
+<tr><th style="width:56px">On</th><th>Row</th><th>Kind</th><th></th></tr>
+{{$lib := .Library}}{{$ret := .Return}}
+{{range $i, $r := .Rows}}<tr{{if not $r.Enabled}} style="opacity:.5"{{end}}>
+  <td><form method="post" action="/instant/settings/rows"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}">
+    <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="toggle">
+    <input type="checkbox" {{if $r.Enabled}}checked{{end}} onchange="this.form.submit()" title="Show this row"></form></td>
+  <td><form method="post" action="/instant/settings/rows" class="actions" style="flex-wrap:nowrap">
+    <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}">
+    <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="rename">
+    <input type="text" name="title" value="{{$r.Title}}" style="max-width:260px;height:30px" onchange="this.form.submit()"></form></td>
+  <td>{{$r.KindLabel}}{{with $r.Detail}}<div class="muted">{{.}}</div>{{end}}</td>
+  <td><form method="post" action="/instant/settings/rows" class="actions" style="justify-content:flex-end">
+    <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="id" value="{{$r.ID}}">
+    <button class="small" name="action" value="up" title="Move up" {{if eq $i 0}}disabled{{end}}>↑</button>
+    <button class="small" name="action" value="down" title="Move down">↓</button>
+    <button class="small danger" name="action" value="delete" onclick="return confirm('Remove {{$r.Title}}?')">Remove</button></form></td>
+</tr>{{else}}<tr><td colspan="4" class="muted">No rows: the library shows only its full list.</td></tr>{{end}}
+</table></div>
+<form method="post" action="/instant/settings/rows" style="border-top:1px solid var(--line)">
+<input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}"><input type="hidden" name="action" value="add">
+<div class="panel-body"><h3 class="panel-title" style="margin-bottom:12px">Add a row</h3><div class="fields">
+  <div><label>Kind</label><select name="kind" onchange="rowFields(this)">
+    {{$tv := eq .Library "tv"}}{{range .Kinds}}{{if or (and $tv .TV) (and (not $tv) .Movies)}}<option value="{{.Kind}}" data-help="{{.Help}}" {{if eq .Kind "genre"}}selected{{end}}>{{.Label}}</option>{{end}}{{end}}</select>
+    <div class="help kind-help"></div></div>
+  <div><label>Title</label><input type="text" name="title" placeholder="e.g. Horror Night"></div>
+  <div data-f="genre"><label>Genre</label><select name="genre"><option value="">Any</option>{{range .Genres}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+  <div data-f="provider"><label>Streaming service</label><select name="provider"><option value="">Any</option>{{range .Providers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+  <div data-f="years"><label>Years</label><div style="display:flex;gap:6px"><input type="number" name="year_from" placeholder="1990"><input type="number" name="year_to" placeholder="1999"></div></div>
+  <div data-f="sort"><label>Order</label><select name="sort"><option value="popular">Most popular</option><option value="rating">Best rated</option><option value="newest">Newest first</option></select></div>
+  <div data-f="votes"><label>Minimum votes</label><input type="number" name="min_votes" min="0" placeholder="0"></div>
+  <div data-f="list"><label>TMDB list</label><input type="text" name="list" placeholder="8295 or the list's address"></div>
+</div></div>
+<div class="panel-foot"><button class="primary">Add row</button></div>
+</form>
+</div>
+{{end}}
+
 {{define "sec_scrapers"}}
 <div class="panel">
 <div class="panel-head"><h2>Torrent scrapers</h2>

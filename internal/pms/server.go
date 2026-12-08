@@ -52,7 +52,10 @@ type Server struct {
 	// Watchlist is the viewer's own Plex watchlist (by the token their app
 	// sends), for the "Your Watchlist" rows of Movies and TV Shows.
 	Watchlist func(ctx context.Context, token string) ([]*catalog.Movie, []*catalog.Show)
-	Images    func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
+	// LibraryRows are a library's rows ("movies" or "tv") for the viewer
+	// with this token, in order; nil keeps the built-in rows.
+	LibraryRows func(ctx context.Context, section, token string) []LibraryRow
+	Images      func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
 	// Refresh replaces a remote movie's failing link with a fresh one for
 	// the same file (same release, same size); optional.
 	Refresh func(ctx context.Context, m *catalog.Movie) error
@@ -129,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	get("/hubs/home/recentlyAdded", s.recentlyAddedHub)
 	get("/hubs/home/row/{row}", s.rowItems)
 	get("/hubs/watchlist/movies", s.watchlistMovies)
+	get("/hubs/rows/{section}/{id}", s.libraryRowItems)
 	get("/hubs/watchlist/shows", s.watchlistShows)
 	get("/hubs/search", s.search)
 	get("/library/recentlyAdded", s.recentlyAdded)

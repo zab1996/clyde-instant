@@ -336,6 +336,13 @@ func (s *Server) tvRowHub(ctx context.Context, row, title, identifier string) *N
 func (s *Server) tvSectionHubs(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", tvSectionID),
 		A("librarySectionTitle", "TV Shows"), A("librarySectionUUID", s.tvSectionUUID()))
+	if s.LibraryRows != nil {
+		for _, hub := range s.rowHubs(r, "tv") {
+			c.Add(hub)
+		}
+		writeNode(w, r, c)
+		return
+	}
 	c.Add(s.continueHubFor(r.Context(), "/library/sections/2/onDeck", "tv.inprogress", tvSectionID))
 	if s.Watchlist != nil {
 		if _, shows := s.Watchlist(r.Context(), token(r)); len(shows) > 0 {

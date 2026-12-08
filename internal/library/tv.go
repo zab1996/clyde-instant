@@ -195,6 +195,11 @@ func (l *Library) ShowRow(ctx context.Context, name string) []*catalog.Show {
 	} else if name != "trending" {
 		return nil
 	}
+	return l.showRow(ctx, name, fetch)
+}
+
+// showRow is a cached row of series from fetch.
+func (l *Library) showRow(ctx context.Context, name string, fetch func(context.Context) ([]int, error)) []*catalog.Show {
 	tv := l.tv()
 	tv.mu.Lock()
 	cr, ok := tv.rows[name]

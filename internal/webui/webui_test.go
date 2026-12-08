@@ -401,3 +401,42 @@ func TestLogsJSONMatchesThePage(t *testing.T) {
 		t.Error("the page script must read the JSON's lower-case keys")
 	}
 }
+
+func TestLibraryRowsSettings(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	ret := "/instant/settings?section=rows"
+	rows := func() []config.LibraryRow { return s.Config.Get().RowsFor("tv") }
+	n := len(rows())
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"add"},
+		"kind": {"genre"}, "genre": {"16"}, "title": {"Animation"}, "sort": {"rating"}})
+	got := rows()
+	if len(got) != n+1 || got[n].Genre != 16 || got[n].Title != "Animation" || got[n].Sort != "rating" || !got[n].Enabled {
+		t.Fatalf("after add: %+v", got)
+	}
+	id := got[n].ID
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"up"}, "id": {id}})
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"toggle"}, "id": {id}})
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"rename"}, "id": {id}, "title": {"Cartoons"}})
+	got = rows()
+	if got[n-1].ID != id || got[n-1].Enabled || got[n-1].Title != "Cartoons" {
+		t.Fatalf("after up/toggle/rename: %+v", got[n-1])
+	}
+	// A movies-only kind cannot go in TV.
+	rec := post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"add"}, "kind": {"new_digital"}})
+	if loc, _ := url.QueryUnescape(rec.Header().Get("Location")); !strings.Contains(loc, "Not saved") {
+		t.Errorf("new_digital in TV should be refused: %s", loc)
+	}
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"delete"}, "id": {id}})
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"movies"}, "action": {"add"}, "kind": {"tmdb_list"},
+		"list": {"https://www.themoviedb.org/list/8295-best-of-the-90s"}})
+	if m := s.Config.Get().RowsFor("movies"); m[len(m)-1].List != "8295" {
+		t.Errorf("list id from a pasted address: %+v", m[len(m)-1])
+	}
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"reset"}})
+	if len(rows()) != len(config.DefaultTVRows()) {
+		t.Error("reset should restore the defaults")
+	}
+	if body := get200(t, h, cookie, ret); !strings.Contains(body, "Add a row") || !strings.Contains(body, "Streaming region") {
+		t.Error("rows page incomplete")
+	}
+}
