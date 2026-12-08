@@ -35,7 +35,14 @@ type rss struct {
 	XMLName xml.Name
 	Code    string `xml:"code,attr"`
 	Desc    string `xml:"description,attr"`
-	Items   []struct {
+	// Limits is <newznab:apilimits apiCurrent apiMax apiOldestTime .../>,
+	// which NZBGeek, nZEDb and others send with every answer.
+	Limits *struct {
+		APICurrent    string `xml:"apiCurrent,attr"`
+		APIMax        string `xml:"apiMax,attr"`
+		APIOldestTime string `xml:"apiOldestTime,attr"`
+	} `xml:"channel>apilimits"`
+	Items []struct {
 		Title     string `xml:"title"`
 		Link      string `xml:"link"`
 		PubDate   string `xml:"pubDate"`
@@ -125,6 +132,11 @@ func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) 
 		return nil, fmt.Errorf("indexer %s: HTTP %d", ix.Name, resp.StatusCode)
 	}
 	rs, err := parse(ix.Name, body)
+	if used, limit, reset, ok := apiLimits(body); ok {
+		if s := budget.Default.Service(ServiceName(ix)); s != nil {
+			s.Report(used, limit, reset)
+		}
+	}
 	var ne *Error
 	if errors.As(err, &ne) {
 		if s := budget.Default.Service(ServiceName(ix)); s != nil {
@@ -137,6 +149,27 @@ func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) 
 		}
 	}
 	return rs, err
+}
+
+// apiLimits reads the usage an indexer reports in an answer. Its window is
+// a rolling day: the oldest counted hit drops out 24 h after apiOldestTime.
+func apiLimits(body []byte) (used, limit int, reset time.Time, ok bool) {
+	var doc rss
+	if xml.Unmarshal(body, &doc) != nil || doc.Limits == nil {
+		return 0, 0, time.Time{}, false
+	}
+	used, err1 := strconv.Atoi(strings.TrimSpace(doc.Limits.APICurrent))
+	limit, err2 := strconv.Atoi(strings.TrimSpace(doc.Limits.APIMax))
+	if err1 != nil || err2 != nil || limit <= 0 {
+		return 0, 0, time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC1123Z, time.RFC1123, time.RFC3339, "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, strings.TrimSpace(doc.Limits.APIOldestTime)); err == nil {
+			reset = t.Add(24 * time.Hour)
+			break
+		}
+	}
+	return used, limit, reset, true
 }
 
 // ServiceName is the indexer's name in the request budget.

@@ -71,6 +71,7 @@ type Service struct {
 	day      string
 	count    int
 	refused  int
+	learned  int // daily limit the service reported itself (Newznab apilimits)
 	reg      *Registry
 }
 
@@ -111,8 +112,8 @@ func (s *Service) Take(ctx context.Context) error {
 			s.mu.Unlock()
 			return err
 		}
-		if s.rule.Daily > 0 && s.count >= s.rule.Daily {
-			err := &LimitedError{Service: s.Name, Reason: fmt.Sprintf("daily cap of %d reached", s.rule.Daily), Until: nextMidnight(now)}
+		if daily := s.dailyLocked(); daily > 0 && s.count >= daily {
+			err := &LimitedError{Service: s.Name, Reason: fmt.Sprintf("daily cap of %d reached", daily), Until: nextMidnight(now)}
 			s.refused++
 			s.mu.Unlock()
 			return err
@@ -151,6 +152,41 @@ func (s *Service) Take(ctx context.Context) error {
 			return ctx.Err()
 		case <-t.C:
 		}
+	}
+}
+
+// dailyLocked is the cap in force: the one set in Settings, else the one
+// the service reported.
+func (s *Service) dailyLocked() int {
+	if s.rule.Daily > 0 {
+		return s.rule.Daily
+	}
+	return s.learned
+}
+
+// Report takes the usage a service states about itself (a Newznab
+// indexer's apilimits: hits used and allowed in its window). Our count is
+// raised to match, its limit is used when none is set, and when the limit
+// is reached the service is paused until resetAt (or the next UTC
+// midnight when it does not say).
+func (s *Service) Report(used, limit int, resetAt time.Time) {
+	if limit <= 0 {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	s.rollLocked(now)
+	s.learned = limit
+	if used > s.count {
+		s.count = used
+	}
+	s.mu.Unlock()
+	s.reg.dirty()
+	if used >= limit {
+		if !resetAt.After(now) {
+			resetAt = nextMidnight(now)
+		}
+		s.Pause(resetAt, fmt.Sprintf("indexer reports %d of %d API hits used", used, limit))
 	}
 }
 
@@ -213,7 +249,7 @@ func (s *Service) stat() Stat {
 	defer s.mu.Unlock()
 	now := time.Now()
 	s.rollLocked(now)
-	st := Stat{Name: s.Name, Today: s.count, Daily: s.rule.Daily, Refused: s.refused, PerSecond: s.rule.PerSecond}
+	st := Stat{Name: s.Name, Today: s.count, Daily: s.dailyLocked(), Refused: s.refused, PerSecond: s.rule.PerSecond}
 	if now.Before(s.pause) {
 		st.PausedTill, st.PausedWhy = s.pause, s.pauseWhy
 	}

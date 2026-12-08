@@ -137,7 +137,7 @@
   <div><label>API key</label><input type="password" name="api_key" placeholder="{{if .APIKey}}Leave empty to keep{{end}}" autocomplete="off"></div>
   <div><label>Priority</label><input type="number" name="priority" value="{{.Priority}}"></div>
   <div><label>Daily API limit</label><input type="number" min="0" name="daily_limit" value="{{if .DailyLimit}}{{.DailyLimit}}{{end}}" placeholder="none">
-    <div class="help">Your plan's API hits per day. Clyde Instant stops searching this indexer for the day when it is reached, and always when the indexer says so.</div></div>
+    <div class="help">Leave empty if the indexer reports its own limit (most do). Clyde Instant stops searching it when the limit is reached.</div></div>
   <div class="wide"><div class="check"><input type="checkbox" id="i_enabled" name="enabled" {{if .Enabled}}checked{{end}}><label for="i_enabled" style="margin:0">Enabled</label></div></div>
 </div>
 <div class="actions" style="margin-top:12px;align-items:center">
