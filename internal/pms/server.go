@@ -94,7 +94,9 @@ type Server struct {
 	mu         sync.Mutex
 	playQueues map[int]*playQueue
 	nextPQ     int
-	prepared   recent // episodes whose next one was got ready
+	prepared   recent          // episodes whose next one was got ready
+	preparing  map[string]bool // titles being got ready after their details were opened
+	prepWG     sync.WaitGroup  // those, for tests to wait on
 	subChoices map[choiceKey]int
 	audChoices map[choiceKey]int
 	started    recent // titles PlayStarting ran for

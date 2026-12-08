@@ -1,6 +1,7 @@
 package pms
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -104,12 +105,39 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		return
 	}
-	// Opening a title resolves it, so Play already has real media info.
-	// A failure still shows the title; Play retries.
+	// The details (summary, cast) are answered at once; the release is got
+	// ready meanwhile, so Play, which waits for it, usually finds it done.
 	if s.needsResolve(r, m) {
-		if err := s.Resolve(r.Context(), m); err != nil {
-			slog.Warn("resolve on open failed", "movie", m.Title, "err", err)
-		}
+		s.prepare(r, m)
 	}
 	writeNode(w, r, s.itemContainer(m).Add(s.withMarkers(r, s.movieNode(r.Context(), m, true), m)))
+}
+
+// prepare resolves m in the background for the viewer and kind of client of
+// r, once at a time per title and kind of client.
+func (s *Server) prepare(r *http.Request, m *catalog.Movie) {
+	key := strconv.Itoa(m.ID) + "|" + string(ClientClass(r.Context()))
+	s.mu.Lock()
+	if s.preparing == nil {
+		s.preparing = map[string]bool{}
+	}
+	if s.preparing[key] {
+		s.mu.Unlock()
+		return
+	}
+	s.preparing[key] = true
+	s.mu.Unlock()
+	ctx := context.WithoutCancel(r.Context()) // the details answer does not wait for it
+	s.prepWG.Add(1)
+	go func() {
+		defer s.prepWG.Done()
+		defer func() {
+			s.mu.Lock()
+			delete(s.preparing, key)
+			s.mu.Unlock()
+		}()
+		if err := s.Resolve(ctx, m); err != nil {
+			slog.Warn("getting the release ready failed; Play tries again", "movie", m.Title, "err", err)
+		}
+	}()
 }

@@ -160,6 +160,7 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 			m.IMDbID, m.Title, m.Year, m.Runtime = full.IMDbID, full.Title, full.Year, full.Runtime
 			m.Summary, m.Tagline, m.Released, m.Genres = full.Summary, full.Tagline, full.Released, full.Genres
 			m.OriginalLanguage, m.PosterPath, m.ArtPath, m.Studio = full.OriginalLanguage, full.PosterPath, full.ArtPath, full.Studio
+			m.Cast, m.Directors, m.Writers = full.Cast, full.Directors, full.Writers
 			m.SetStream("", catalog.Placeholder(m.Runtime))
 		}
 	} else {

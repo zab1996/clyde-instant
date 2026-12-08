@@ -79,6 +79,7 @@ type Movie struct {
 		Name string `json:"name"`
 	} `json:"production_companies"`
 	OriginCountry []string `json:"origin_country"`
+	Credits       Credits  `json:"credits"`
 	ReleaseDates  struct {
 		Results []struct {
 			Country string `json:"iso_3166_1"`
@@ -209,7 +210,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, v any) erro
 // Movie fetches a movie's details by TMDB id.
 func (c *Client) Movie(ctx context.Context, id int) (*Movie, error) {
 	var m Movie
-	if err := c.get(ctx, fmt.Sprintf("/movie/%d", id), url.Values{"append_to_response": {"release_dates"}}, &m); err != nil {
+	if err := c.get(ctx, fmt.Sprintf("/movie/%d", id), url.Values{"append_to_response": {"release_dates,credits"}}, &m); err != nil {
 		return nil, err
 	}
 	return &m, nil
@@ -270,4 +271,32 @@ func (c *Client) Popular(ctx context.Context) ([]int, error) {
 // Search finds movies by title.
 func (c *Client) Search(ctx context.Context, query string) ([]int, error) {
 	return c.listIDs(ctx, "/search/movie", url.Values{"query": {query}, "include_adult": {"false"}})
+}
+
+// Credits are a title's cast (in billing order) and crew.
+type Credits struct {
+	Cast []struct {
+		Name        string `json:"name"`
+		Character   string `json:"character"`
+		ProfilePath string `json:"profile_path"`
+	} `json:"cast"`
+	Crew []struct {
+		Name string `json:"name"`
+		Job  string `json:"job"`
+	} `json:"crew"`
+}
+
+// People lists the crew with one of jobs, each once, in TMDB's order.
+func (c Credits) People(jobs ...string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, p := range c.Crew {
+		for _, j := range jobs {
+			if p.Job == j && !seen[p.Name] {
+				seen[p.Name] = true
+				out = append(out, p.Name)
+			}
+		}
+	}
+	return out
 }

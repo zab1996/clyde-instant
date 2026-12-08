@@ -96,7 +96,31 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 	} else if detail && m.TMDBID != 0 {
 		v.Add(N("Guid", "Guid", A("id", fmt.Sprintf("tmdb://%d", m.TMDBID))))
 	}
+	if detail && !m.IsEpisode() {
+		addCredits(v, m.Cast, m.Directors, m.Writers)
+	}
 	return v
+}
+
+// addCredits adds cast and crew the way PMS lists them on a details page:
+// Director and Writer tags, then Role with the character and a photo.
+func addCredits(n *Node, cast []catalog.Person, directors, writers []string) {
+	for i, d := range directors {
+		n.Add(N("Director", "Director", A("id", i+1), A("filter", fmt.Sprintf("director=%d", i+1)), A("tag", d)))
+	}
+	for i, w := range writers {
+		n.Add(N("Writer", "Writer", A("id", i+1), A("filter", fmt.Sprintf("writer=%d", i+1)), A("tag", w)))
+	}
+	for i, p := range cast {
+		r := N("Role", "Role", A("id", i+1), A("filter", fmt.Sprintf("actor=%d", i+1)), A("tag", p.Name))
+		if p.Role != "" {
+			r.Set("role", p.Role)
+		}
+		if p.Photo != "" {
+			r.Set("thumb", "https://image.tmdb.org/t/p/w185"+p.Photo)
+		}
+		n.Add(r)
+	}
 }
 
 // mediaNode lists the media and, in detail, its streams. hideImageSubs

@@ -24,6 +24,10 @@ type Show struct {
 	Networks []struct {
 		Name string `json:"name"`
 	} `json:"networks"`
+	CreatedBy []struct {
+		Name string `json:"name"`
+	} `json:"created_by"`
+	Credits Credits `json:"credits"`
 	Seasons []struct {
 		SeasonNumber int    `json:"season_number"`
 		Name         string `json:"name"`
@@ -98,7 +102,7 @@ type Season struct {
 // Show fetches a series with its season list and IMDb/TVDB ids.
 func (c *Client) Show(ctx context.Context, id int) (*Show, error) {
 	var s Show
-	if err := c.get(ctx, fmt.Sprintf("/tv/%d", id), url.Values{"append_to_response": {"external_ids,content_ratings"}}, &s); err != nil {
+	if err := c.get(ctx, fmt.Sprintf("/tv/%d", id), url.Values{"append_to_response": {"external_ids,content_ratings,credits"}}, &s); err != nil {
 		return nil, err
 	}
 	return &s, nil

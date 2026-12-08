@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/compat"
@@ -28,6 +30,7 @@ func open(s *Server, product, platform string) *httptest.ResponseRecorder {
 	req.Header.Set("X-Plex-Token", "t")
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
+	s.prepWG.Wait() // the release is got ready after the details are answered
 	return rec
 }
 
@@ -83,6 +86,11 @@ func TestViewersWithOtherVersionsGetTheirOwnFile(t *testing.T) {
 		return rec.Body.String()
 	}
 	part := regexp.MustCompile(`/library/parts/[^"]+`)
+	// Opening the details gets each viewer's release ready; once it is, each
+	// is given their own file.
+	get("/library/metadata/10000001", "a")
+	get("/library/metadata/10000001", "b")
+	s.prepWG.Wait()
 	a := part.FindString(get("/library/metadata/10000001", "a"))
 	b := part.FindString(get("/library/metadata/10000001", "b"))
 	if a == b || a == "" || resolves != 2 {
@@ -194,5 +202,49 @@ func TestSoundIsConvertedForBrowsersOnly(t *testing.T) {
 	}
 	if body := decide(s, "Plex+for+Windows", "Windows"); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
 		t.Errorf("an app must not get a conversion:\n%s", body)
+	}
+}
+
+// Opening a title's details answers at once (summary, cast); its release is
+// got ready meanwhile, and a second open does not start another.
+func TestDetailsDoNotWaitForTheRelease(t *testing.T) {
+	s := testServer()
+	cat := remoteMKV()
+	cat.Movie(1).SetStream("", catalog.Placeholder(100))
+	s.Catalog = cat
+	release := make(chan struct{})
+	var mu sync.Mutex
+	resolves := 0
+	s.Resolve = func(context.Context, *catalog.Movie) error {
+		mu.Lock()
+		resolves++
+		mu.Unlock()
+		<-release
+		return nil
+	}
+	done := make(chan *httptest.ResponseRecorder, 2)
+	for range 2 {
+		go func() {
+			req := httptest.NewRequest("GET", "/library/metadata/1", nil)
+			req.Header.Set("X-Plex-Token", "t")
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			done <- rec
+		}()
+	}
+	for range 2 {
+		select {
+		case rec := <-done:
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), `title="`) {
+				t.Fatalf("details: %d", rec.Code)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the details waited for the release")
+		}
+	}
+	close(release)
+	s.prepWG.Wait()
+	if resolves != 1 {
+		t.Errorf("%d releases got ready for two opens, want 1", resolves)
 	}
 }

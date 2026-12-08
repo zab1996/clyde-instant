@@ -40,6 +40,10 @@ type Movie struct {
 	AvailableFrom    string `json:"-"` // YYYY-MM-DD: first digital/physical/TV release
 	PosterPath       string `json:"-"` // TMDB image paths
 	ArtPath          string `json:"-"`
+	// Credits shown on the details page.
+	Cast      []Person `json:"-"`
+	Directors []string `json:"-"`
+	Writers   []string `json:"-"`
 
 	Media *MediaInfo `json:"-"`
 
@@ -53,6 +57,11 @@ type Movie struct {
 	release, provider string
 	sidecars          []Sidecar
 	pick              Pick
+}
+
+// Person is one cast member: the actor, the character, the TMDB photo path.
+type Person struct {
+	Name, Role, Photo string
 }
 
 // Pick says what the current release was chosen with.
@@ -94,7 +103,8 @@ func (m *Movie) View() *Movie {
 	v := &Movie{ID: m.ID, TMDBID: m.TMDBID, Title: m.Title, Year: m.Year, Summary: m.Summary, Tagline: m.Tagline,
 		ContentRating: m.ContentRating, Studio: m.Studio, Released: m.Released, Genres: m.Genres, Poster: m.Poster, Art: m.Art,
 		File: m.File, AddedAt: m.AddedAt, IMDbID: m.IMDbID, Runtime: m.Runtime, OriginalLanguage: m.OriginalLanguage,
-		AvailableFrom: m.AvailableFrom, PosterPath: m.PosterPath, ArtPath: m.ArtPath, Show: m.Show, Season: m.Season, Number: m.Number}
+		AvailableFrom: m.AvailableFrom, PosterPath: m.PosterPath, ArtPath: m.ArtPath, Cast: m.Cast, Directors: m.Directors,
+		Writers: m.Writers, Show: m.Show, Season: m.Season, Number: m.Number}
 	v.Media = Placeholder(m.Runtime)
 	return v
 }

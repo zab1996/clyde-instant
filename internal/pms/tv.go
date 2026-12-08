@@ -230,6 +230,7 @@ func (s *Server) tvMetadata(w http.ResponseWriter, r *http.Request, sh *catalog.
 	// The show page: seasons inline (includeChildren) and the episode its
 	// Play button plays (includeOnDeck), as PMS sends them.
 	d := s.showNode(r.Context(), sh)
+	addCredits(d, sh.Cast, nil, sh.Creators)
 	if q.Get("includeChildren") == "1" {
 		kids := N("Children", "Children", A("size", len(sh.Seasons)))
 		kids.Single = true

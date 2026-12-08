@@ -240,6 +240,9 @@ func FromTMDB(id int, t *tmdb.Movie) *catalog.Movie {
 	if len(t.ProductionCompanies) > 0 {
 		m.Studio = t.ProductionCompanies[0].Name
 	}
+	m.Cast = castOf(t.Credits)
+	m.Directors = t.Credits.People("Director")
+	m.Writers = t.Credits.People("Screenplay", "Writer", "Story")
 	m.SetStream("", catalog.Placeholder(m.Runtime))
 	return m
 }
@@ -396,4 +399,18 @@ func (l *Library) now() time.Time {
 		return time.Now().In(l.Zone())
 	}
 	return time.Now()
+}
+
+// maxCast is how many cast members the details page lists, as Plex does.
+const maxCast = 20
+
+func castOf(c tmdb.Credits) []catalog.Person {
+	var out []catalog.Person
+	for _, p := range c.Cast {
+		if len(out) == maxCast {
+			break
+		}
+		out = append(out, catalog.Person{Name: p.Name, Role: p.Character, Photo: p.ProfilePath})
+	}
+	return out
 }

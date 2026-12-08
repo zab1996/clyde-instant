@@ -88,3 +88,30 @@ func TestPlezyRequests(t *testing.T) {
 		}
 	}
 }
+
+// The details page lists cast and crew as PMS does; library lists leave them out.
+func TestDetailsHaveCast(t *testing.T) {
+	s := testServer()
+	m := s.Catalog.(*catalog.Catalog).Movie(1)
+	m.Cast = []catalog.Person{{Name: "Tim Allen", Role: "Luther Krank", Photo: "/tim.jpg"}, {Name: "Jamie Lee Curtis"}}
+	m.Directors, m.Writers = []string{"Joe Roth"}, []string{"Chris Columbus"}
+	h := s.Handler()
+	get := func(path string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	details := get("/library/metadata/1")
+	for _, want := range []string{`<Role id="1" filter="actor=1" tag="Tim Allen" role="Luther Krank" thumb="https://image.tmdb.org/t/p/w185/tim.jpg"`,
+		`<Role id="2" filter="actor=2" tag="Jamie Lee Curtis"`, `<Director id="1" filter="director=1" tag="Joe Roth"`,
+		`<Writer id="1" filter="writer=1" tag="Chris Columbus"`} {
+		if !strings.Contains(details, want) {
+			t.Errorf("details lack %s:\n%s", want, details)
+		}
+	}
+	if list := get("/library/sections/1/all"); strings.Contains(list, "<Role") {
+		t.Error("a library list carries the cast")
+	}
+}
