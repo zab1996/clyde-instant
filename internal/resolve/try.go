@@ -311,7 +311,9 @@ func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, c
 		errs map[string]error
 	}
 	tc, uc := make(chan result, 1), make(chan result, 1)
-	go func() { o, e := race(ctx, eligible, checks, torrent); tc <- result{o, e} }()
+	dctx, stopDebrid := context.WithCancel(ctx) // stopped when Usenet is ready first
+	defer stopDebrid()
+	go func() { o, e := race(dctx, eligible, checks, torrent); tc <- result{o, e} }()
 	go func() {
 		o, err := r.Usenet.Open(ctx, *nzb)
 		if err != nil {
@@ -336,7 +338,8 @@ func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, c
 			continue
 		}
 		if !fromTorrent && pending == 2 {
-			// Usenet won: drop the debrid torrent if it also comes through.
+			// Usenet won: stop debrid, and drop its torrent if it came through.
+			stopDebrid()
 			go func() {
 				if late := <-tc; late.out != nil {
 					for _, p := range eligible {
@@ -365,6 +368,9 @@ func race(ctx context.Context, providers []debrid.Provider, checks map[string]*c
 	if len(providers) == 0 {
 		return nil, errs
 	}
+	// The others are stopped once one is ready: a slower account would go
+	// through every step only to have its torrent removed again.
+	ctx, stop := context.WithCancel(ctx)
 	ch := make(chan outcome, len(providers))
 	for _, p := range providers {
 		go func(p debrid.Provider) {
@@ -386,6 +392,7 @@ func race(ctx context.Context, providers []debrid.Provider, checks map[string]*c
 			errs[o.p.Name()] = o.err
 		case winner == nil:
 			winner = o.out
+			stop()
 			if pending > 0 {
 				// Clean up after the others without making the viewer wait.
 				go func(n int) {
@@ -401,6 +408,7 @@ func race(ctx context.Context, providers []debrid.Provider, checks map[string]*c
 			remove(o.p, o.out)
 		}
 	}
+	stop()
 	return winner, errs
 }
 
@@ -436,12 +444,13 @@ func tryProvider(ctx context.Context, p debrid.Provider, res scrape.Result) (*Re
 		return nil, errors.New("no video file")
 	}
 	file := info.Files[idx]
-	if err := p.SelectFiles(ctx, added.ID, strconv.Itoa(file.ID)); err != nil {
-		return nil, fmt.Errorf("select: %w", err)
-	}
-	info, err = p.GetTorrentInfo(ctx, added.ID)
-	if err != nil {
-		return nil, fmt.Errorf("info: %w", err)
+	if _, auto := p.(debrid.AutoSelect); !auto {
+		if err := p.SelectFiles(ctx, added.ID, strconv.Itoa(file.ID)); err != nil {
+			return nil, fmt.Errorf("select: %w", err)
+		}
+		if info, err = p.GetTorrentInfo(ctx, added.ID); err != nil { // now with the link
+			return nil, fmt.Errorf("info: %w", err)
+		}
 	}
 	if strings.ToLower(info.Status) != "downloaded" {
 		return nil, fmt.Errorf("not cached (status %s)", info.Status)

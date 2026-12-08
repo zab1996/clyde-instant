@@ -29,9 +29,13 @@ type TorboxClient struct {
 }
 
 var (
-	_ Provider = (*TorboxClient)(nil)
-	_ Reuser   = (*TorboxClient)(nil)
+	_ Provider   = (*TorboxClient)(nil)
+	_ Reuser     = (*TorboxClient)(nil)
+	_ AutoSelect = (*TorboxClient)(nil)
 )
+
+// AutoSelectsFiles implements AutoSelect: TorBox makes every file available.
+func (c *TorboxClient) AutoSelectsFiles() {}
 
 // NewTorboxClient creates a new Torbox API client.
 func NewTorboxClient(apiKey string) *TorboxClient {

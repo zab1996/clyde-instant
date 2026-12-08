@@ -79,3 +79,10 @@ type Warmer interface {
 	// ready when a release is tried.
 	Warm(ctx context.Context)
 }
+
+// AutoSelect is implemented by providers that make every file of a torrent
+// available on their own, so no file has to be picked and the torrent's
+// details need not be read again.
+type AutoSelect interface {
+	AutoSelectsFiles()
+}

@@ -222,3 +222,70 @@ func TestSlowTorrentLinksDoNotHoldUpTheRest(t *testing.T) {
 		t.Errorf("the linked one: %+v, %v", got, err)
 	}
 }
+
+// slowAccount is ready after wait, counting its calls.
+type slowAccount struct {
+	debrid.Provider
+	name string
+	wait time.Duration
+
+	mu    sync.Mutex
+	calls []string
+}
+
+func (a *slowAccount) Name() string { return a.name }
+func (a *slowAccount) log(call string) {
+	a.mu.Lock()
+	a.calls = append(a.calls, call)
+	a.mu.Unlock()
+}
+func (a *slowAccount) made() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return strings.Join(a.calls, ",")
+}
+func (a *slowAccount) AddMagnet(context.Context, string) (*debrid.AddMagnetResult, error) {
+	a.log("add")
+	return &debrid.AddMagnetResult{ID: "1"}, nil
+}
+func (a *slowAccount) GetTorrentInfo(ctx context.Context, _ string) (*debrid.TorrentInfo, error) {
+	a.log("info")
+	select {
+	case <-time.After(a.wait):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return &debrid.TorrentInfo{Status: "downloaded", Links: []string{"l"}, Files: []debrid.File{{ID: 1, Path: "f.mkv", Bytes: 1}}}, nil
+}
+func (a *slowAccount) SelectFiles(context.Context, string, string) error { a.log("select"); return nil }
+func (a *slowAccount) UnrestrictLink(context.Context, string) (*debrid.UnrestrictResult, error) {
+	a.log("link")
+	return &debrid.UnrestrictResult{DownloadURL: "http://cdn/f"}, nil
+}
+func (a *slowAccount) DeleteTorrent(context.Context, string) error { a.log("delete"); return nil }
+
+type autoAccount struct{ *slowAccount }
+
+func (autoAccount) AutoSelectsFiles() {}
+
+// Once one account is ready the other stops at once and removes its torrent;
+// an account that makes every file available is not asked to pick one.
+func TestTheSlowerAccountStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fast := autoAccount{&slowAccount{name: "torbox", wait: time.Second}}
+		slow := &slowAccount{name: "realdebrid", wait: time.Minute}
+		res := scrape.Result{Title: "x", Magnet: "magnet:x", InfoHash: hashA}
+		out, _ := race(context.Background(), []debrid.Provider{fast, slow}, nil, res)
+		if out == nil || out.Provider != "torbox" {
+			t.Fatalf("%+v", out)
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := fast.made(); got != "add,info,link" {
+			t.Errorf("the account that won made %s", got)
+		}
+		if got := slow.made(); got != "add,info,delete" {
+			t.Errorf("the slower account made %s, want add,info,delete", got)
+		}
+	})
+}
