@@ -18,6 +18,10 @@ Not affiliated with Plex, Inc.
 - **Instant play.** On Play it searches your scrapers and indexers, ranks the
   releases with your Version (the same filters and scoring as Clyde), and
   plays the best one that is ready: cached on Real-Debrid/TorBox, or on Usenet.
+- **Only what can play:** films show from the day before their digital release,
+  episodes from their air time (with a TVDB key; otherwise from their air date).
+- **New Episodes:** a TV row per person with the latest episode of each show
+  they watch, weekly episodes and new seasons alike.
 - **Next episode ready:** its release is picked during the last ten minutes of
   the one playing. A slow scraper is not waited for once there is enough to
   choose from, unless your Version prefers it.
@@ -49,7 +53,7 @@ Not affiliated with Plex, Inc.
 - At least one source:
   - a **debrid account** (Real-Debrid and/or TorBox), and/or
   - a **Usenet provider** plus a **Newznab indexer**.
-- Optional: a TVDB key (episode orders), an OpenSubtitles login, SubDL or
+- Optional: a TVDB key (episodes show at their exact air time), an OpenSubtitles login, SubDL or
   SubSource keys. Gestdown and TVsubtitles need nothing and are on from the start.
 
 ## Install with Docker (recommended)
@@ -131,7 +135,7 @@ The code is described in [docs/architecture.md](docs/architecture.md); run
 2. The setup wizard walks through:
    1. **Your Plex server:** its name and the addresses Plex apps use.
    2. **Connect your services:** debrid keys, Usenet providers, indexers.
-   3. **Metadata:** TMDB key (required), TVDB key (optional).
+   3. **Metadata:** TMDB key (required), TVDB key (optional: episode air times).
    4. **Versions:** keep the defaults (1080p, falling back to 720p, and 4k) or
       import yours from Clyde (below).
    5. **Subtitles** (optional), then **Review & start**.
@@ -159,7 +163,7 @@ put it behind a reverse proxy.
 - **Library:** trending and popular titles; ★ pins a movie to Plex's *Recently
   Added*, ⊘ hides a title everywhere, ▶ *Test play* finds a release now and
   shows why it was picked.
-- **Versions:** your Versions as cards; the active one is everyone's.
+- **Versions:** your Versions as cards, each saying who plays with it.
 - **Users:** each person's Version and library rows.
 - **Activity:** every title opened or played: releases found, how they were
   ranked, which account served it, and why a browser got a different release.
@@ -183,6 +187,12 @@ Under **Settings → Subtitles**, pick your languages and providers. OpenSubtitl
 needs only your login. Its API often refuses an opensubtitles.com login; if
 **Test OpenSubtitles** says so, enter your opensubtitles.org login in the second
 pair of fields (as in Clyde).
+
+### Time zone
+
+Where "today" is, for films and episodes: **Settings → Server → Time zone**.
+Empty uses the machine's (`TZ` in Docker). When the machine says UTC, the web
+page fills it in from your computer the first time you open it.
 
 ### Indexer limits
 
@@ -212,7 +222,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | File | What |
 |---|---|
 | `config.json` | settings, keys, providers, scrapers (owner-only permissions) |
-| `versions.json`, `settings.json` | Versions and the active one |
+| `versions.json`, `settings.json` | Versions and everyone's Version |
 | `state.json` | the server's Plex identity and owner |
 | `subtitles/` | downloaded subtitles |
 | `tmdb/` | title details from TMDB, refreshed every few days |
