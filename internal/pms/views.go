@@ -20,6 +20,7 @@ type viewKey struct {
 	item    int
 	version string
 	class   compat.Class
+	fit     string // a release swapped in to fit a player (swap.go); "" none
 }
 
 type view struct {
@@ -46,6 +47,9 @@ func (s *Server) viewerVersion(ctx context.Context) string {
 func (k viewKey) tag() string {
 	h := fnv.New64a()
 	fmt.Fprintf(h, "%s|%s", k.version, k.class)
+	if k.fit != "" {
+		fmt.Fprintf(h, "|%s", k.fit)
+	}
 	return strconv.FormatUint(h.Sum64()>>12, 10) // fits a JavaScript number
 }
 
@@ -54,7 +58,7 @@ func (s *Server) view(ctx context.Context, base *catalog.Movie) *catalog.Movie {
 	if base == nil || !base.Remote() {
 		return base
 	}
-	return s.viewFor(viewKey{base.ID, s.viewerVersion(ctx), ClientClass(ctx)}, base)
+	return s.viewFor(viewKey{base.ID, s.viewerVersion(ctx), ClientClass(ctx), ""}, base)
 }
 
 func (s *Server) viewFor(k viewKey, base *catalog.Movie) *catalog.Movie {
@@ -70,7 +74,7 @@ func (s *Server) viewFor(k viewKey, base *catalog.Movie) *catalog.Movie {
 	switch p := base.Pick(); {
 	case old != nil:
 		m.TakeStream(old.m) // the library looked the title up again
-	case p.Asked == "" || (p.Asked == k.version && k.class == compat.Native):
+	case k.fit == "" && (p.Asked == "" || (p.Asked == k.version && k.class == compat.Native)):
 		m.TakeStream(base) // the web UI's Test play already found its release
 	}
 	if s.views == nil {
@@ -114,5 +118,15 @@ func (s *Server) tagOf(ctx context.Context, m *catalog.Movie) string {
 	if !m.Remote() {
 		return strconv.FormatInt(m.AddedAt, 10)
 	}
-	return viewKey{m.ID, s.viewerVersion(ctx), ClientClass(ctx)}.tag()
+	k := viewKey{m.ID, s.viewerVersion(ctx), ClientClass(ctx), ""}
+	s.vmu.Lock()
+	defer s.vmu.Unlock()
+	if v := s.views[k]; v == nil || v.m != m {
+		for x, v := range s.views { // a swapped-in release has a view of its own
+			if x.item == m.ID && v.m == m {
+				return x.tag()
+			}
+		}
+	}
+	return k.tag()
 }

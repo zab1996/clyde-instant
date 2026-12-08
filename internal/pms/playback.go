@@ -183,6 +183,12 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureResolved(w, r, m) {
 		return
 	}
+	// Not direct playing: another release may fit the player better than
+	// converting this one (swap.go).
+	var p playPlan
+	if q.Get("directPlay") != "1" && !s.conversionRefused(r, m) {
+		m, p = s.forClient(r, m)
+	}
 	s.playStarting(r.Context(), m, true)
 	c := s.itemContainer(m)
 	rs := q.Get("X-Plex-Session-Identifier")
@@ -220,13 +226,9 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	} else if q.Get("protocol") == "hls" {
 		mode = ModeHLS
 	}
-	var p playPlan
-	if mode != ModeDirectPlay {
-		p = s.plan(r, m)
-		if p.why != "" {
-			mode = ModeConvert
-			slog.Info("converting video", "title", m.DisplayTitle(), "to", videoOut(p), "why", p.why)
-		}
+	if mode != ModeDirectPlay && p.why != "" {
+		mode = ModeConvert
+		slog.Info("converting video", "title", m.DisplayTitle(), "to", videoOut(p), "why", p.why)
 	}
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
@@ -335,7 +337,7 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
-	p := s.plan(r, m)
+	m, p := s.forClient(r, m)
 	as := p.audio
 	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
@@ -475,7 +477,7 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
-	p := s.plan(r, m)
+	m, p := s.forClient(r, m)
 	as := p.audio
 	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)

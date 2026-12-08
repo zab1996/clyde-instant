@@ -79,7 +79,7 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 	if k >= len(scs) {
 		// The request may not say it comes from a browser, or the reverse.
 		for _, class := range []compat.Class{compat.Browser, compat.Native} {
-			if v := s.tagged(m.ID, viewKey{m.ID, s.viewerVersion(r.Context()), class}.tag()); v != nil && k < len(v.Sidecars()) {
+			if v := s.tagged(m.ID, viewKey{m.ID, s.viewerVersion(r.Context()), class, ""}.tag()); v != nil && k < len(v.Sidecars()) {
 				scs = v.Sidecars()
 				break
 			}

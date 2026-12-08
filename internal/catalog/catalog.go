@@ -61,6 +61,7 @@ type Pick struct {
 	Asked    string // the Version the viewer has
 	Version  string // the Version it passed (a fallback when that one had nothing)
 	Revision int    // of the owner's Versions at that time
+	OptsKey  string // the resolver key it was narrowed with ("" none)
 }
 
 // SetPick records what the current release was chosen with.

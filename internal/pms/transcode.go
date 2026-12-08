@@ -105,6 +105,10 @@ type playPlan struct {
 	video catalog.Stream // the video as the client gets it
 	audio *catalog.Stream
 	why   string // why the video is converted; "" when it is copied
+	// fit is what the client can take as it is; swap says another release
+	// may avoid the conversion (it is about size, bitrate or codec).
+	fit  compat.Fit
+	swap bool
 }
 
 // plan decides, from what the client asked for, what is copied and what is
@@ -152,9 +156,9 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 		reqW, reqH = parseResolution(q.Get("videoResolution"))
 	}
 	srcK := m.Info().BitrateK
+	p.fit = clientFit(browser, prof, maxK, reqH)
+	p.swap = true
 	switch {
-	case q.Get("directStream") == "0":
-		p.why = "the app asked for a conversion"
 	case browser && (vs.Codec != "h264" || vs.BitDepth > 8):
 		p.why = fmt.Sprintf("the browser cannot play %s %d-bit", vs.Codec, vs.BitDepth)
 	case prof.videoCodecs != nil && !slices.Contains(prof.videoCodecs, normCodec(vs.Codec)):
@@ -163,8 +167,13 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 		p.why = limited(prof.limits, vs)
 	case reqH > 0 && (vs.Height > reqH+8 || vs.Width > reqW+8):
 		p.why = fmt.Sprintf("the app asked for %dx%d", reqW, reqH)
-	case maxK > 0 && srcK > maxK:
+	case compat.OverBitrate(float64(srcK), float64(maxK)):
 		p.why = fmt.Sprintf("the app asked for at most %d kbps", maxK)
+	case q.Get("directStream") == "0" && maxK == 0:
+		// Without a quality limit this is the app's own wish (to burn in
+		// subtitles, say): no other release helps. With one, a file within
+		// it is copied, as Ether does.
+		p.why, p.swap = "the app asked for a conversion", false
 	}
 	if p.why == "" {
 		return p
@@ -195,6 +204,37 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 	p.video = catalog.Stream{Index: vs.Index, Type: 1, Codec: "h264", Profile: "high", Width: w, Height: h,
 		FrameRate: vs.FrameRate, BitDepth: 8, Level: 40, Language: vs.Language}
 	return p
+}
+
+// clientFit is what the client takes as it is, for finding a release that
+// needs no conversion.
+func clientFit(browser bool, prof clientProfile, maxK, reqH int) compat.Fit {
+	f := compat.Fit{MaxBitrateK: maxK, MaxHeight: reqH}
+	if browser {
+		f.Codecs, f.MaxBitDepth = []string{"h264"}, 8
+	} else if prof.videoCodecs != nil {
+		f.Codecs = slices.Clone(prof.videoCodecs)
+	}
+	for _, l := range prof.limits {
+		switch l.name {
+		case "video.bitDepth":
+			if l.codec == "*" || f.Codecs == nil || (len(f.Codecs) == 1 && f.Codecs[0] == l.codec) {
+				f.MaxBitDepth = minPositive(f.MaxBitDepth, l.upper)
+			}
+		case "video.height":
+			if l.codec == "*" {
+				f.MaxHeight = minPositive(f.MaxHeight, l.upper)
+			}
+		}
+	}
+	return f
+}
+
+func minPositive(a, b int) int {
+	if a == 0 {
+		return b
+	}
+	return min(a, b)
 }
 
 // limited names an upper bound of the app's that the video exceeds.

@@ -14,6 +14,9 @@ type Options struct {
 	// Allow judges a release by name and, when the scraper gave one, the
 	// file name: not allowed is dropped (with why), a bonus moves it up.
 	Allow func(title, file string) (ok bool, why string, bonus float64)
+	// Fits says why a ranked release is not for this client ("" when it is),
+	// knowing its parsed resolution and estimated bitrate.
+	Fits func(rel *rank.Release) string
 	// Accept checks a working link before it is chosen (e.g. probes the
 	// file); an error moves on to the next release without ranking again.
 	Accept func(ctx context.Context, res *Resolution) error
@@ -45,6 +48,12 @@ func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options) ([]*rank.Candi
 		if opts.Exclude[c.Title] {
 			c.Reason = "Tried for this device: not playable as it is"
 			continue
+		}
+		if opts.Fits != nil {
+			if why := opts.Fits(c.Release); why != "" {
+				c.Reason = why
+				continue
+			}
 		}
 		bonus := 0.0
 		if opts.Allow != nil {

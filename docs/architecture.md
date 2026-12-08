@@ -16,8 +16,9 @@ owner uses the web UI at `/instant/`.
    removed again; ones already on the account are never touched.
 4. The app reads the file through `pms` (range requests passed on). A client
    that cannot play it gets it from `internal/stream` (ffmpeg): copied into
-   segments, or, with Direct play only off, converted where `pms/transcode.go`
-   decides the client needs it (codec, quality setting).
+   segments, or, with Direct play only off, another release that fits the
+   client (`pms/swap.go`), else converted where `pms/transcode.go` decides
+   the client needs it (codec, quality setting).
 
 ## Packages
 

@@ -87,8 +87,9 @@ type Server struct {
 	// VersionFor is the Version the viewer of a request has; optional.
 	VersionFor func(ctx context.Context) string
 
-	vmu   sync.Mutex
-	views map[viewKey]*view
+	vmu        sync.Mutex
+	views      map[viewKey]*view
+	swapMisses map[viewKey]time.Time // fits that found no release lately
 
 	mu         sync.Mutex
 	playQueues map[int]*playQueue

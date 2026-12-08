@@ -46,8 +46,9 @@ debrid and Usenet.
 - **Subtitles:** downloaded on Play from OpenSubtitles (login only, no API key),
   SubDL, SubSource, Gestdown and TVsubtitles, matched to the release that plays.
   They show in Plex apps and in Plex Web.
-- **Converts like Plex, or never:** apps that cannot play a file, or ask for
-  a lower quality, get it converted to H.264 (processor or graphics card).
+- **Another release, or converted like Plex:** apps that cannot play a file,
+  or ask for a lower quality, get a release that fits played untouched, or
+  when none does, the file converted to H.264 (processor or graphics card).
   With **Direct play only** on, video is never re-encoded: browsers get a
   release they can decode instead.
 - **Polite to your accounts:** searches only happen when a title is opened or
@@ -258,8 +259,13 @@ re-encoded. It is off in a fresh setup.
 - A Plex app that can play the file plays it as it is.
 - An app that cannot play the video (HEVC on an older TV, 10-bit, ...), or
   whose quality setting asks for less than the original (a remote quality
-  limit, or 720p picked in the player), gets it converted to H.264 as it
-  streams: at most 1080p and the bitrate asked for, with HDR turned into SDR.
+  limit, or 720p picked in the player), first gets **another release that
+  fits**, played untouched: the best one in your Version within that bitrate
+  and size, in a codec the app decodes (an idea from Ether). Activity shows
+  it as *swapped in for a player*. Nobody else watching the title is
+  affected.
+- Only when no release fits is the video converted to H.264 as it streams:
+  at most 1080p and the bitrate asked for, with HDR turned into SDR.
 - Sound an app cannot play is converted to AAC.
 - Browsers get the same: the normal release, converted where needed.
 - Converting takes a lot of processor time. **Convert video with** picks the

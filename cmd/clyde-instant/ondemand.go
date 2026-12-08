@@ -287,6 +287,10 @@ const browserTries = 4
 // film's web releases mostly come from the same source, with the same audio.
 const silentTries = 1
 
+// fitTries is how many opened files may turn out not to fit a player
+// before it is converted instead.
+const fitTries = 3
+
 // browserKey keeps a browser's picks apart from the apps' in the resolver.
 const browserKey = " (browser)"
 
@@ -349,6 +353,23 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 				return ""
 			}}
 	}
+	fit, fitted := pms.FitOf(ctx)
+	if fitted {
+		// A player asked for less than the original, or cannot decode it:
+		// the Version's ranking narrowed to releases it takes as they are,
+		// each opened file checked (pms/swap.go).
+		opts = resolve.Options{Key: fit.Key(), MaxAccept: fitTries,
+			Fits: func(rel *rank.Release) string { return fit.Release(rel.Title, rel.Parsed.Resolution, rel.BitrateK) },
+			Accept: func(ctx context.Context, res *resolve.Resolution) error {
+				info := probe(ctx, res)
+				if why := fit.Media(info); why != "" {
+					slog.Info("release does not fit the player; trying the next", "title", m.DisplayTitle(), "release", res.Release, "why", why)
+					return errors.New(why)
+				}
+				probed = info
+				return nil
+			}}
+	}
 	res, used, err := od.resolver.ResolveFallback(ctx, target(m), name, v, od.version, opts)
 	if err != nil && leftOut && ctx.Err() == nil {
 		silent = math.MinInt // nothing else plays: try them after all
@@ -369,9 +390,12 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	}
 	m.SetStream(res.URL, info)
 	m.SetOrigin(res.Release, res.Provider)
-	pick, client := catalog.Pick{Asked: name, Version: used, Revision: revision}, "app"
+	pick, client := catalog.Pick{Asked: name, Version: used, Revision: revision, OptsKey: opts.Key}, "app"
 	if browser {
 		pick.Client, client = string(compat.Browser), "browser"
+	}
+	if fitted {
+		client = "app" + fit.Key()
 	}
 	m.SetPick(pick)
 	od.subs.resolved(m)
@@ -395,7 +419,9 @@ func (od *onDemand) refresh(ctx context.Context, m *catalog.Movie) error {
 	if !ok {
 		pick.Version, v, _ = od.activeVersion()
 	}
-	if pick.Client == string(compat.Browser) {
+	if pick.OptsKey != "" {
+		optsKey = pick.OptsKey
+	} else if pick.Client == string(compat.Browser) {
 		optsKey = browserKey
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)

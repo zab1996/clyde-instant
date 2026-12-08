@@ -1,9 +1,10 @@
 {{define "content"}}
 <div class="page-head"><h1>{{.R.Movie}} ({{.R.Year}})</h1>
 <p class="page-sub"><a href="/instant/log">← Activity</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p></div>
-{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b>{{if .R.Client}} <span class="pill accent">picked for a {{.R.Client}}</span>{{end}}</div>{{else if .R.Next}}<div class="note"><b>Nothing playable with this Version</b>, so its fallback <b>{{.R.Next}}</b> was tried next. {{.R.Err}}</div>{{else}}<div class="flash bad">No release: {{.R.Err}}</div>{{end}}
+{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b>{{if hasPrefix .R.Client "fits"}} <span class="pill accent">swapped in for a player: {{.R.Client}}</span>{{else if .R.Client}} <span class="pill accent">picked for a {{.R.Client}}</span>{{end}}</div>{{else if .R.Next}}<div class="note"><b>Nothing playable with this Version</b>, so its fallback <b>{{.R.Next}}</b> was tried next. {{.R.Err}}</div>{{else}}<div class="flash bad">No release: {{.R.Err}}</div>{{end}}
 {{if .R.FallbackFrom}}<div class="note warn"><b>Played with the fallback Version.</b> <b>{{.R.FallbackFrom}}</b> had nothing playable ({{.R.FallbackWhy}}), so its fallback <b>{{.R.Version}}</b> was used.</div>{{end}}
 {{if .R.Late}}<div class="note">Not waited for: <b>{{join .R.Late ", "}}</b>. Enough releases were found without it; what it finds is used if the title is picked again.</div>{{end}}
+{{if hasPrefix .R.Client "fits"}}<div class="note"><b>Why this release.</b> A player asked for less than your Version's pick (a lower quality, or a picture it cannot decode), so instead of converting that one, the best release that {{.R.Client}} is played untouched. When none fits, the original is converted instead (Direct play only off).</div>{{end}}
 {{if eq .R.Client "browser"}}<div class="note">
   <b>Why a browser got this release.</b> A browser can only play H.264 video with AAC, MP3 or Opus audio (Settings → Playback can allow other sound by converting it), so it gets the best release in your Version's ranking that it can decode. MP4 files go first because they play with nothing done to them; any other file is repackaged into MP4 as it streams (copied, never re-encoded). Plex apps are not affected: they still get the Version's own pick.
   {{if and .R.TopPick (ne .R.TopPick .R.Chosen)}}<div style="margin-top:8px">Your Version's top pick is <b>{{.R.TopPick}}</b>. Not used here: {{.R.TopPickWhy}}.</div>
@@ -15,7 +16,7 @@
   <form method="post" action="/instant/log/{{.R.ID}}/pin" style="display:inline"><input type="hidden" name="release" value=""><button class="small ghost">Unpin</button></form></div>
 {{else if .R.Ranked}}<p class="muted">★ pins a release to this title: it is played first from now on, by every Version that keeps it. If it stops working, the next one plays.</p>{{end}}
 {{if .R.Ranked}}<div class="table-wrap"><table>
-<tr><th></th><th>#</th><th>Release</th><th>Found on</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if .R.Client}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
+<tr><th></th><th>#</th><th>Release</th><th>Found on</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if eq .R.Client "browser"}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
 {{$chosen := .R.Chosen}}
 {{range $i, $r := .R.Ranked}}<tr {{if eq $r.Title $chosen}}class="chosen"{{end}}>
   <td><form method="post" action="/instant/log/{{$.R.ID}}/pin"><input type="hidden" name="release" value="{{if ne $r.Title $.R.Pinned}}{{$r.Title}}{{end}}"><button class="small ghost" title="{{if eq $r.Title $.R.Pinned}}Unpin{{else}}Pin this release to the title{{end}}">{{if eq $r.Title $.R.Pinned}}★{{else}}☆{{end}}</button></form></td>
@@ -24,7 +25,7 @@
   <td class="num">{{score $r.Score.Resolution}}</td><td class="num">{{score $r.Score.Size}}</td><td class="num">{{score $r.Score.Bitrate}}</td>
   <td class="num">{{score $r.Score.Similarity}}</td><td class="num">{{score $r.Score.YearMatch}}</td>
   <td class="num">{{score $r.Score.Language}}</td><td class="num">{{score $r.Score.PreferredFilter}}</td>
-  <td class="num">{{score (other $r.Score)}}</td>{{if $.R.Client}}<td class="num">{{if $r.Bonus}}<span class="ok">+{{score $r.Bonus}}</span>{{else}}<span class="muted">–</span>{{end}}</td>{{end}}
+  <td class="num">{{score (other $r.Score)}}</td>{{if eq $.R.Client "browser"}}<td class="num">{{if $r.Bonus}}<span class="ok">+{{score $r.Bonus}}</span>{{else}}<span class="muted">–</span>{{end}}</td>{{end}}
 </tr>{{end}}
 </table></div>{{else}}<p class="muted">Nothing passed the filters.</p>{{end}}
 

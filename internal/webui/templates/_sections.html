@@ -34,7 +34,7 @@
   <div class="check"><input type="checkbox" id="direct_play_only" name="direct_play_only" {{if .C.Playback.DirectPlayOnly}}checked{{end}}>
     <label for="direct_play_only">Direct play only</label></div>
   <div class="help">On: the video is never re-encoded. Plex apps play the original file as it is. A browser (Plex Web) is given a release whose video and audio it can decode (H.264 with AAC/MP3/Opus): an MP4 plays directly, any other file is repackaged into MP4 as it streams (streams copied, same quality, almost no CPU), which is the only conversion allowed and only for browsers. Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them when subtitles are on.
-    Off: like a normal Plex server. An app that cannot play the video, or whose quality setting asks for less than the original (a remote limit, or 720p picked in the player), gets it converted to H.264 as it streams (up to 1080p; HDR becomes SDR); sound an app cannot play becomes AAC. Converting takes a lot of CPU, or a graphics card below.</div>
+    Off: like a normal Plex server, but releases first. An app that cannot play the video, or whose quality setting asks for less than the original (a remote limit, or 720p picked in the player), gets another release that fits, played untouched; only when none fits is the video converted to H.264 as it streams (up to 1080p; HDR becomes SDR). Sound an app cannot play becomes AAC. Converting takes a lot of CPU, or a graphics card below.</div>
   <div style="margin-top:14px"><label for="video_encoder">Convert video with</label>
     <select id="video_encoder" name="video_encoder">
       <option value="cpu" {{if or (eq .C.Playback.VideoEncoder "") (eq .C.Playback.VideoEncoder "cpu")}}selected{{end}}>Processor (x264)</option>

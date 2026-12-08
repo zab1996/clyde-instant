@@ -358,7 +358,7 @@ func (r *Resolver) rankFound(rec *Record, m Movie, v rank.Version, f found, only
 	}
 	ranked := rank.Pick(cands, q, v, r.Settings, preferredLanguage(v), m.OriginalLanguage)
 	var bonus map[string]float64
-	if opts.Allow != nil || len(opts.Exclude) > 0 {
+	if opts.Allow != nil || opts.Fits != nil || len(opts.Exclude) > 0 {
 		if len(ranked) > 0 {
 			rec.TopPick = ranked[0].Title
 		}
