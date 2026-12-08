@@ -14,7 +14,7 @@ var scraperRules = map[string]budget.Rule{
 	"torrentio": {PerSecond: 1, Burst: 3},
 	"stremio":   {PerSecond: 2, Burst: 4},
 	"zilean":    {PerSecond: 5, Burst: 10},
-	"jackett":   {PerSecond: 1, Burst: 3},
+	"jackett":   {PerSecond: 3, Burst: 8}, // local; .torrent links count too
 }
 
 // buildSources makes the enabled scrapers and puts each under the request

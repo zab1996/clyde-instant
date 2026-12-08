@@ -432,9 +432,10 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		ranked = ranked[:MaxCandidates]
 	}
 
+	r.fetchHashes(ctx, ranked, byTitle)
 	var hashes []string
 	for _, c := range ranked {
-		if t, ok := byTitle[c.Title]; ok {
+		if t, ok := byTitle[c.Title]; ok && t.InfoHash != "" {
 			hashes = append(hashes, t.InfoHash)
 		}
 	}
@@ -637,6 +638,35 @@ func (r *Resolver) torrentSearch(ctx context.Context, m Movie) ([]scrape.Result,
 	return out, nil
 }
 
+// fetchHashes gets the info hash of the top releases that only came with
+// a .torrent link (Jackett), at once and only for those about to be tried.
+func (r *Resolver) fetchHashes(ctx context.Context, ranked []*rank.Candidate, byTitle map[string]scrape.Result) {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for _, c := range ranked {
+		res, ok := byTitle[c.Title]
+		if !ok || res.InfoHash != "" || res.TorrentURL == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(title string, res scrape.Result) {
+			defer wg.Done()
+			hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			h, err := scrape.HashFromTorrentURL(hctx, res.TorrentURL)
+			if err != nil {
+				slog.Info("no hash from .torrent link", "release", title, "err", err)
+				return
+			}
+			res.InfoHash, res.Magnet = h, "magnet:?xt=urn:btih:"+h
+			mu.Lock()
+			byTitle[title] = res
+			mu.Unlock()
+		}(c.Title, res)
+	}
+	wg.Wait()
+}
+
 // dedupeTorrents drops repeats of one torrent file (IMDb and Kitsu lists
 // overlap).
 func dedupeTorrents(rs []scrape.Result) []scrape.Result {
@@ -644,6 +674,9 @@ func dedupeTorrents(rs []scrape.Result) []scrape.Result {
 	var out []scrape.Result
 	for _, r := range rs {
 		k := strings.ToLower(r.InfoHash)
+		if k == "" {
+			k = r.TorrentURL // hash not known yet
+		}
 		if r.FileIdx != nil {
 			k += fmt.Sprintf("/%d", *r.FileIdx)
 		}

@@ -2,6 +2,8 @@ package scrape
 
 import (
 	"context"
+	"crypto/sha1"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,8 +53,11 @@ func TestZileanAndJackett(t *testing.T) {
 		t.Fatalf("zilean %+v %v", z, err)
 	}
 	j, err := (&Jackett{Instance: "Jackett_1", URL: srv.URL, APIKey: "k"}).Search(context.Background(), q)
-	if err != nil || len(j) != 1 || j[0].InfoHash != strings.Repeat("b", 40) || j[0].SizeGB != 20 || j[0].Source != "Jackett_1 - 1337x" {
-		t.Fatalf("jackett %+v %v (link-only result must be skipped)", j, err)
+	if err != nil || len(j) != 2 || j[0].InfoHash != strings.Repeat("b", 40) || j[0].SizeGB != 20 || j[0].Source != "Jackett_1 - 1337x" {
+		t.Fatalf("jackett %+v %v", j, err)
+	}
+	if j[1].InfoHash != "" || j[1].TorrentURL != "http://jackett/dl/1.torrent" {
+		t.Fatalf("a link-only result keeps its .torrent link for later: %+v", j[1])
 	}
 }
 
@@ -60,5 +65,31 @@ func TestFromConfigTorrentioURL(t *testing.T) {
 	src := FromConfig("torrentio", "Torrentio_1", "https://torrentio.strem.fun/sort=qualitysize|realdebrid=KEY/manifest.json", "").(TorrentioSource)
 	if src.BaseURL != "https://torrentio.strem.fun" || src.Opts != "sort=qualitysize|realdebrid=KEY" || src.Name() != "Torrentio_1" {
 		t.Fatalf("got %s / %s / %s", src.BaseURL, src.Opts, src.Name())
+	}
+}
+
+func TestHashFromTorrentURL(t *testing.T) {
+	info := "d6:lengthi1024e4:name8:file.mkv12:piece lengthi16384e6:pieces20:aaaaaaaaaaaaaaaaaaaae"
+	torrent := "d8:announce14:http://tracker4:info" + info + "e"
+	want := fmt.Sprintf("%x", sha1.Sum([]byte(info)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/file.torrent":
+			w.Write([]byte(torrent))
+		case "/magnet":
+			http.Redirect(w, r, "magnet:?xt=urn:btih:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC&dn=x", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	if h, err := HashFromTorrentURL(context.Background(), srv.URL+"/file.torrent"); err != nil || h != want {
+		t.Fatalf(".torrent: %s %v, want %s", h, err, want)
+	}
+	if h, err := HashFromTorrentURL(context.Background(), srv.URL+"/magnet"); err != nil || h != strings.Repeat("c", 40) {
+		t.Fatalf("redirect to magnet: %s %v", h, err)
+	}
+	if _, err := HashFromTorrentURL(context.Background(), srv.URL+"/missing"); err == nil {
+		t.Fatal("a 404 is an error")
 	}
 }

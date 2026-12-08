@@ -315,8 +315,8 @@ func (z *Zilean) Search(ctx context.Context, q Query) ([]Result, error) {
 // --- Jackett -----------------------------------------------------------------
 
 // Jackett searches every indexer of a Jackett instance by text, as Clyde
-// does. Results without a magnet or hash (a .torrent link only) are skipped:
-// debrid needs the hash.
+// does. Results with only a .torrent link keep it (TorrentURL); its hash is
+// fetched only when the release is about to be tried.
 type Jackett struct{ Instance, URL, APIKey string }
 
 func (j *Jackett) Name() string { return j.Instance }
@@ -339,6 +339,7 @@ func (j *Jackett) Search(ctx context.Context, q Query) ([]Result, error) {
 				Tracker   string  `json:"Tracker"`
 				MagnetURI string  `json:"MagnetUri"`
 				InfoHash  string  `json:"InfoHash"`
+				Link      string  `json:"Link"`
 			} `json:"Results"`
 		}
 		if err := getJSON(ctx, strings.TrimRight(j.URL, "/")+"/api/v2.0/indexers/all/results?"+v.Encode(), nil, &body); err != nil {
@@ -352,16 +353,29 @@ func (j *Jackett) Search(ctx context.Context, q Query) ([]Result, error) {
 			if h == "" {
 				h = hashFromMagnet(r.MagnetURI)
 			}
-			if h == "" || seen[h] {
+			if h == "" && strings.HasPrefix(strings.ToLower(r.MagnetURI), "magnet:") {
+				continue // a magnet without a usable hash
+			}
+			key := h
+			if key == "" {
+				key = r.Link // the hash comes later, from the .torrent
+			}
+			if key == "" || seen[key] {
 				continue
 			}
-			seen[h] = true
+			seen[key] = true
 			src := j.Instance
 			if r.Tracker != "" {
 				src += " - " + r.Tracker
 			}
-			out = append(out, Result{Title: r.Title, SizeGB: gb(r.Size), Source: src, Indexer: r.Tracker, Seeders: r.Seeders,
-				InfoHash: h, Magnet: "magnet:?xt=urn:btih:" + h, ScraperType: "Jackett"})
+			res := Result{Title: r.Title, SizeGB: gb(r.Size), Source: src, Indexer: r.Tracker, Seeders: r.Seeders,
+				InfoHash: h, ScraperType: "Jackett"}
+			if h != "" {
+				res.Magnet = "magnet:?xt=urn:btih:" + h
+			} else {
+				res.TorrentURL = r.Link
+			}
+			out = append(out, res)
 		}
 	}
 	if len(out) == 0 && firstErr != nil {

@@ -45,6 +45,9 @@ type Result struct {
 	Filename   string
 	BingeGroup string
 	Languages  []string
+	// TorrentURL is a .torrent link given instead of a hash (Jackett); the
+	// hash is fetched only if the release gets near the top of a ranking.
+	TorrentURL string
 	// ScraperType is the kind of scraper that found it (Torrentio, Comet,
 	// Zilean, Jackett, Nyaa, Newznab).
 	ScraperType string
