@@ -156,6 +156,7 @@ func (s *Server) Handler() http.Handler {
 	get("/library/metadata/{id}/related", s.related)
 	get("/hubs/metadata/{id}/related", s.related)   // the path newer apps (Plezy) ask
 	get("/library/metadata/{id}/extras", s.related) // no trailers or extras: an empty list
+	get("/hubs/continueWatching", s.continueHubs)   // the provider's continuewatching feature
 	get("/hubs/home/continueWatching", s.continueList)
 	get("/hubs/home/onDeck", s.continueList)
 	get("/library/onDeck", s.continueList)

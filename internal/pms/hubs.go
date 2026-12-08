@@ -3,6 +3,7 @@ package pms
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -33,14 +34,53 @@ var homeRows = []struct{ row, title, identifier string }{
 
 func (s *Server) homeHubs(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("allowSync", false), A("identifier", libraryProvider))
-	c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue"))
+	want := hubsWanted(r)
+	if want("home.continue") {
+		c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue"))
+	}
 	for _, hr := range homeRows {
-		c.Add(s.rowHub(r.Context(), hr.row, "/hubs/home/row/"+hr.row, hr.title, hr.identifier))
+		if want(hr.identifier) {
+			c.Add(s.rowHub(r.Context(), hr.row, "/hubs/home/row/"+hr.row, hr.title, hr.identifier))
+		}
 	}
 	for _, tr := range tvRows {
-		c.Add(s.tvRowHub(r.Context(), tr.row, tr.title, "home.tv."+tr.row))
+		if want("home.tv." + tr.row) {
+			c.Add(s.tvRowHub(r.Context(), tr.row, tr.title, "home.tv."+tr.row))
+		}
 	}
 	writeNode(w, r, c)
+}
+
+// hubsWanted reads /hubs?identifier=a,b: apps ask for only some rows
+// (Plezy builds Continue Watching from identifier=home.continue,home.ondeck
+// and lists every item it gets back). No identifier: every row.
+func hubsWanted(r *http.Request) func(string) bool {
+	var ids []string
+	for _, v := range r.URL.Query()["identifier"] {
+		for _, id := range strings.Split(v, ",") {
+			if id = strings.TrimSpace(id); id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return func(id string) bool { return len(ids) == 0 || slices.Contains(ids, id) }
+}
+
+// keepWantedHubs drops the hubs an identifier= filter did not ask for.
+func keepWantedHubs(r *http.Request, c *Node) {
+	want := hubsWanted(r)
+	c.Children = slices.DeleteFunc(c.Children, func(n *Node) bool {
+		if n == nil || n.Tag != "Hub" {
+			return false
+		}
+		for _, a := range n.Attrs {
+			if a.Key == "hubIdentifier" {
+				id, _ := a.Value.(string)
+				return !want(id)
+			}
+		}
+		return false
+	})
 }
 
 func (s *Server) sectionHubs(w http.ResponseWriter, r *http.Request) {

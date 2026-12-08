@@ -268,6 +268,13 @@ func (s *Server) continueHubFor(ctx context.Context, key, identifier string, sec
 	return hub
 }
 
+// continueHubs answers /hubs/continueWatching as PMS does: a hub list with
+// only the Continue Watching row.
+func (s *Server) continueHubs(w http.ResponseWriter, r *http.Request) {
+	c := Container(A("allowSync", false), A("identifier", libraryProvider))
+	writeNode(w, r, c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue")))
+}
+
 // continueList serves /hubs/home/continueWatching, /hubs/home/onDeck and
 // /library/onDeck: the row's items.
 func (s *Server) continueList(w http.ResponseWriter, r *http.Request) {

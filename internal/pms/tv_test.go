@@ -235,3 +235,39 @@ func TestWatchlistRowsPerViewer(t *testing.T) {
 		t.Fatalf("each viewer's own token must be used: %v", asked)
 	}
 }
+
+// Plezy builds Continue Watching from /hubs?identifier=home.continue,home.ondeck
+// and lists every item it gets: the other Home rows must stay out.
+func TestHubsIdentifierFilter(t *testing.T) {
+	s := testServer()
+	w, err := watch.Open(t.TempDir()+"/watch.json", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Watch = w
+	h := s.Handler()
+	get := func(path string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	all := get("/hubs")
+	if !strings.Contains(all, `hubIdentifier="home.movies.recent"`) {
+		t.Fatalf("test needs a Recently Added row:\n%s", all)
+	}
+	for _, path := range []string{"/hubs?identifier=home.continue,home.ondeck&count=20", "/hubs/continueWatching"} {
+		got := get(path)
+		if !strings.Contains(got, `hubIdentifier="home.continue"`) || strings.Contains(got, "home.movies.recent") ||
+			strings.Contains(got, "<Video") {
+			t.Errorf("%s: want only an empty Continue Watching:\n%s", path, got)
+		}
+	}
+	if !strings.Contains(get("/media/providers"), `type="continuewatching"`) {
+		t.Error("providers lack the continuewatching feature")
+	}
+}

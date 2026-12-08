@@ -71,6 +71,7 @@ func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 		N("Feature", "Feature", A("key", "/hubs/search"), A("type", "search")),
 		N("Feature", "Feature", A("key", "/library/search"), A("type", "universalsearch")),
 		N("Feature", "Feature", A("key", "/library/metadata"), A("type", "metadata")),
+		N("Feature", "Feature", A("key", "/hubs/continueWatching"), A("type", "continuewatching")),
 		N("Feature", "Feature", A("flavor", "universal"), A("key", "/playQueues"), A("type", "playqueue")),
 		N("Feature", "Feature", A("scrobbleKey", "/:/scrobble"), A("unscrobbleKey", "/:/unscrobble"),
 			A("key", "/:/timeline"), A("type", "timeline")),
