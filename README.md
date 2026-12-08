@@ -22,8 +22,13 @@ Not affiliated with Plex, Inc.
   add-on (Comet, MediaFusion, AIOStreams, ...).
 - **Usenet:** streamed directly from your providers (balanced by speed or in
   priority order), searched on your Newznab indexers.
-- **Subtitles:** downloaded on Play from OpenSubtitles.com, SubDL, SubSource
-  and Gestdown, matched to the release that plays.
+- **Fallback Versions:** when a Version has nothing playable, its fallback is
+  used, as in Clyde.
+- **Your rows:** choose, order and add the rows of the Movies and TV Shows
+  libraries (genre, streaming service, years, TMDB lists), for everyone or per
+  person.
+- **Subtitles:** downloaded on Play from OpenSubtitles.com, SubDL, SubSource,
+  Gestdown and TVsubtitles, matched to the release that plays.
 - **Direct play only:** nothing is ever re-encoded. Browsers get a release
   they can decode (repackaged into MP4 when needed, never re-encoded).
 - **Polite to your accounts:** searches only happen when a title is opened or
@@ -144,8 +149,16 @@ put it behind a reverse proxy.
 - **Activity:** every title opened or played: releases found, how they were
   ranked, which account served it, and why a browser got a different release.
 - **Logs:** the live log, with filters and download.
-- **Settings:** sources, scrapers, metadata, subtitles, storage, request
-  limits, playback.
+- **Settings:** sources, scrapers, metadata, library rows, subtitles, storage,
+  request limits, playback.
+
+### Library rows
+
+**Settings → Library rows** sets the rows Plex shows in each library. Drag a
+row by its handle to move it, switch it off, rename it, or add one: a genre, a
+streaming service in your country, a range of years, a mix of those, or a
+public TMDB list. *Everyone* applies to all viewers; pick a person (you or a
+Plex Home member) to give them different rows.
 
 ### Direct play only
 
@@ -169,6 +182,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `versions.json`, `settings.json` | Versions and the active one |
 | `state.json` | the server's Plex identity and owner |
 | `subtitles/` | downloaded subtitles |
+| `tmdb/` | title details from TMDB, refreshed every few days |
 | `cache/` | Usenet article cache (size under Settings → Storage) |
 | `budget.json` | today's API use per service |
 
