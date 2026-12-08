@@ -115,7 +115,11 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 		"4K":    {"max_resolution": "2160p", "resolution_wanted": "==", "enable_hdr": true}},
 		active: "1080p", keys: map[string]string{"tmdb": "x", "realdebrid": "x"}}
 	if key := os.Getenv("TMDB_KEY"); key != "" { // real catalogue rows
-		app.lib = library.New(catalog.New(), tmdb.New(key))
+		tc := tmdb.New(key)
+		if d := os.Getenv("TMDB_CACHE"); d != "" {
+			_ = tc.SetCacheDir(d)
+		}
+		app.lib = library.New(catalog.New(), tc)
 		app.lib.Load([]int{603, 27205}, nil)
 	}
 	ring := logbuf.New(500)

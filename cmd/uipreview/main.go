@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/webui"
 )
 
@@ -19,6 +20,8 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:32499", "address")
 	setup := flag.Bool("setup", false, "show the setup wizard (setup not done)")
 	flag.Parse()
+	// The same request limits as the real server, so timings are honest.
+	http.DefaultTransport = budget.Default.Wrap(http.DefaultTransport)
 	dir, err := os.MkdirTemp("", "uipreview-*")
 	if err != nil {
 		log.Fatal(err)

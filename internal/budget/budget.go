@@ -284,8 +284,8 @@ var builtin = []struct {
 	rule  Rule
 	hosts []string
 }{
-	// TMDB allows ~50/s; browsing a big catalogue stays well under it.
-	{"TMDB", Rule{PerSecond: 20, Burst: 20}, []string{"api.themoviedb.org"}},
+	// TMDB allows about 50 requests a second.
+	{"TMDB", Rule{PerSecond: 40, Burst: 40}, []string{"api.themoviedb.org"}},
 	{"TMDB images", Rule{PerSecond: 20, Burst: 40}, []string{"image.tmdb.org"}},
 	{"TVDB", Rule{PerSecond: 5, Burst: 10}, []string{"api4.thetvdb.com"}},
 	{"Torrentio", Rule{PerSecond: 1, Burst: 3}, []string{"torrentio.strem.fun"}},

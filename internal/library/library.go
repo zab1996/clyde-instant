@@ -177,7 +177,10 @@ func (l *Library) byTMDB(ctx context.Context, id int) *catalog.Movie {
 	if m != nil {
 		return m
 	}
-	t, err := l.TMDB.Movie(ctx, id)
+	// Detached: someone leaving the page must not waste the lookup.
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	t, err := l.TMDB.Movie(lctx, id)
 	if err != nil {
 		slog.Warn("tmdb lookup failed", "tmdb", id, "err", err)
 		return nil

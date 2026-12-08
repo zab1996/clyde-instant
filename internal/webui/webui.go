@@ -11,6 +11,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"html/template"
@@ -24,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
@@ -526,8 +528,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	data["AppVersion"] = AppVersion
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if err := t.Execute(w, data); err != nil {
-		slog.Warn("render", "page", name, "err", err)
+	if err := t.Execute(w, data); err != nil && r.Context().Err() == nil && !errors.Is(err, syscall.EPIPE) {
+		slog.Warn("render", "page", name, "err", err) // a closed page is not a problem
 	}
 }
 
@@ -582,17 +584,33 @@ func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request) {
 			data["Results"] = cards(lib.Search(ctx, q))
 		}
 		pinned, hidden := lib.State()
-		data["Pinned"] = cards(lib.Movies(ctx, pinned))
-		data["MyList"] = cards(lib.Row(ctx, "mylist"))
-		data["Hidden"] = cards(lib.Movies(ctx, hidden))
 		data["Sources"] = lib.SourceNames()
 		if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 			data["ShowResults"] = lib.SearchShows(ctx, q)
 		}
-		data["TrendingMovies"] = cards(firstMovies(lib.Row(ctx, "trending"), 20))
-		data["PopularMovies"] = cards(firstMovies(lib.Row(ctx, "popular"), 20))
-		data["TrendingShows"] = firstShows(lib.ShowRow(ctx, "trending"), 20)
-		data["PopularShows"] = firstShows(lib.ShowRow(ctx, "popular"), 20)
+		if data["Query"] == "" {
+			// Every row at once; each is cached afterwards.
+			var mu sync.Mutex
+			var wg sync.WaitGroup
+			put := func(key string, f func() any) {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					v := f()
+					mu.Lock()
+					data[key] = v
+					mu.Unlock()
+				}()
+			}
+			put("Pinned", func() any { return cards(lib.Movies(ctx, pinned)) })
+			put("MyList", func() any { return cards(lib.Row(ctx, "mylist")) })
+			put("Hidden", func() any { return cards(lib.Movies(ctx, hidden)) })
+			put("TrendingMovies", func() any { return cards(firstMovies(lib.Row(ctx, "trending"), 20)) })
+			put("PopularMovies", func() any { return cards(firstMovies(lib.Row(ctx, "popular"), 20)) })
+			put("TrendingShows", func() any { return firstShows(lib.ShowRow(ctx, "trending"), 20) })
+			put("PopularShows", func() any { return firstShows(lib.ShowRow(ctx, "popular"), 20) })
+			wg.Wait()
+		}
 	}
 	s.render(w, r, "library", data)
 }

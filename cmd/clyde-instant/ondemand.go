@@ -106,6 +106,9 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 	}
 
 	od.tmdb = tmdb.New(od.key("tmdb"))
+	if err := od.tmdb.SetCacheDir(od.path("tmdb")); err != nil {
+		slog.Warn("tmdb disk cache off", "err", err)
+	}
 	od.resolver = resolve.New(scrape.NewTorrentio(), od.providers(), rank.Settings{FilterTrash: true, ExactTitlePasses: true})
 	od.resolver.Sources = func() []scrape.Source { return buildSources(od.cfg.Get().ScraperList()) }
 	od.resolver.KitsuID = anime.NewKitsu().ID

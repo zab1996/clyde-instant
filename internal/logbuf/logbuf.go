@@ -5,6 +5,7 @@ package logbuf
 
 import (
 	"bytes"
+	"io"
 	"regexp"
 	"strings"
 	"sync"
@@ -37,8 +38,20 @@ var (
 	levelRe = regexp.MustCompile(`\blevel=(\w+)`)
 	msgRe   = regexp.MustCompile(`\bmsg=("(?:[^"\\]|\\.)*"|\S+)`)
 	// Tokens never belong on a page: X-Plex-Token values and api keys.
-	secretRe = regexp.MustCompile(`(?i)((?:x-plex-token|apikey|api_key|token)=)[^&\s"]+`)
+	secretRe = regexp.MustCompile(`(?i)((?:x-plex-token|apikey|api_key|token)=)[^&\s"\\\\]+`)
 )
+
+// Redact hides tokens and API keys in log output on its way to w.
+func Redact(w io.Writer) io.Writer { return redactWriter{w} }
+
+type redactWriter struct{ w io.Writer }
+
+func (r redactWriter) Write(p []byte) (int, error) {
+	if _, err := r.w.Write(secretRe.ReplaceAll(p, []byte("${1}…"))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
 
 // Write takes slog text output (whole lines, possibly several).
 func (r *Ring) Write(p []byte) (int, error) {

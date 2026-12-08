@@ -38,7 +38,9 @@ func (l *Library) Show(ctx context.Context, tmdbID int) *catalog.Show {
 	if s != nil {
 		return s
 	}
-	t, err := l.TMDB.Show(ctx, tmdbID)
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	t, err := l.TMDB.Show(lctx, tmdbID)
 	if err != nil {
 		slog.Warn("tmdb show lookup failed", "tmdb", tmdbID, "err", err)
 		return nil

@@ -34,3 +34,11 @@ func TestRingKeepsParsesAndRedacts(t *testing.T) {
 		t.Fatalf("token shown: %s", l[0].Text)
 	}
 }
+
+func TestRedactStderr(t *testing.T) {
+	var b strings.Builder
+	slog.New(slog.NewTextHandler(Redact(&b), nil)).Warn("x", "err", `Get "https://api.themoviedb.org/3/tv/1?api_key=SECRET&a=1": canceled`)
+	if strings.Contains(b.String(), "SECRET") {
+		t.Fatalf("key in the log: %s", b.String())
+	}
+}

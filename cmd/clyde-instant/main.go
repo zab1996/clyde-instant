@@ -96,7 +96,7 @@ func main() {
 	if *debug {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logRing), &slog.HandlerOptions{Level: level})))
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(logbuf.Redact(os.Stderr), logRing), &slog.HandlerOptions{Level: level})))
 
 	seed := func() config.Config {
 		c := config.Defaults(*dataDir)

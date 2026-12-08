@@ -4,6 +4,7 @@ package tmdb
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,6 +20,8 @@ const (
 type Client struct {
 	Key  string
 	HTTP *http.Client
+
+	dir string // disk cache of title details ("" off)
 }
 
 func New(key string) *Client {
@@ -97,6 +100,10 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, v any) erro
 	if q == nil {
 		q = url.Values{}
 	}
+	file := c.cacheFile(path, q.Encode()) // before the key: it is not part of the question
+	if b := c.cached(file, path); b != nil && json.Unmarshal(b, v) == nil {
+		return nil
+	}
 	q.Set("api_key", c.Key)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+path+"?"+q.Encode(), nil)
 	if err != nil {
@@ -104,13 +111,26 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, v any) erro
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return err
+		// The transport's error quotes the address, which holds the key.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("tmdb %s: %w", path, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("tmdb %s: HTTP %d", path, resp.StatusCode)
 	}
-	return json.NewDecoder(resp.Body).Decode(v)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return fmt.Errorf("tmdb %s: %w", path, err)
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return fmt.Errorf("tmdb %s: %w", path, err)
+	}
+	c.store(file, body)
+	return nil
 }
 
 // Movie fetches a movie's details by TMDB id.
