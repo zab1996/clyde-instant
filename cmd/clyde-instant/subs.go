@@ -32,11 +32,22 @@ func newSubtitleHooks(od *onDemand) *subtitleHooks {
 		svc: &subtitles.Service{Dir: filepath.Join(od.dataDir, "subtitles"), Settings: func() config.Subtitles { return od.cfg.Get().Subs }}}
 }
 
-func (h *subtitleHooks) query(m *catalog.Movie) subtitles.Query {
+// query is what to search for m. With a nil ctx it skips looking up
+// TheTVDB's episode numbers (enough to find saved subtitles).
+func (h *subtitleHooks) query(ctx context.Context, m *catalog.Movie) subtitles.Query {
 	t := target(m)
 	release, _ := m.Origin()
-	return subtitles.Query{IMDbID: t.IMDbID, TMDBID: m.TMDBID, TVDBID: t.TVDBID, Title: t.Title, Year: t.Year,
+	q := subtitles.Query{IMDbID: t.IMDbID, TMDBID: m.TMDBID, TVDBID: t.TVDBID, Title: t.Title, Year: t.Year,
 		Season: t.Season, Episode: t.Episode, Release: release}
+	if ctx == nil {
+		return q
+	}
+	if s, e, ok := h.od.orders.Alt(ctx, m); ok {
+		// Subtitle sites number by TheTVDB's order; for anime TMDB's often
+		// differs, so it is tried first there, last for other shows.
+		q.AltSeason, q.AltEpisode, q.AltFirst = s, e, m.Show.Anime
+	}
+	return q
 }
 
 // embedded are the subtitle languages the release carries.
@@ -58,15 +69,14 @@ func embedded(m *catalog.Movie, directOnly bool) []string {
 // subtitles already saved are offered at once, and providers are searched
 // in the background so Play only has to download. Nothing is downloaded.
 func (h *subtitleHooks) resolved(m *catalog.Movie) {
-	q := h.query(m)
-	h.apply(m, h.svc.Cached(q))
+	h.apply(m, h.svc.Cached(h.query(nil, m))) // saved files: no order lookup
 	if !h.svc.Enabled() {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		h.svc.Search(ctx, q, embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
+		h.svc.Search(ctx, h.query(ctx, m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
 	}()
 }
 
@@ -90,7 +100,7 @@ func (h *subtitleHooks) playStarting(ctx context.Context, m *catalog.Movie) {
 			}()
 			fctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			scs, err := h.svc.Fetch(fctx, h.query(m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
+			scs, err := h.svc.Fetch(fctx, h.query(fctx, m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
 			if err != nil {
 				slog.Warn("subtitles", "title", m.Title, "err", err)
 			}

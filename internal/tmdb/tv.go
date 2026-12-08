@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 )
 
 // Show is a TV series.
@@ -151,4 +152,43 @@ func (c *Client) PopularTV(ctx context.Context) ([]int, error) {
 // SearchTV finds series by name.
 func (c *Client) SearchTV(ctx context.Context, query string) ([]int, error) {
 	return c.tvIDs(ctx, "/search/tv", url.Values{"query": {query}, "include_adult": {"false"}})
+}
+
+// EpisodeGroupRef is one of a show's alternative episode orders.
+type EpisodeGroupRef struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Type       int    `json:"type"` // 6: "TV", seasons as broadcast (TheTVDB's)
+	GroupCount int    `json:"group_count"`
+}
+
+// EpisodeGroup is an alternative order: its groups (seasons) and episodes.
+type EpisodeGroup struct {
+	Groups []struct {
+		Name     string `json:"name"`
+		Order    int    `json:"order"`
+		Episodes []struct {
+			SeasonNumber  int `json:"season_number"`
+			EpisodeNumber int `json:"episode_number"`
+			Order         int `json:"order"`
+		} `json:"episodes"`
+	} `json:"groups"`
+}
+
+// EpisodeGroups lists a show's alternative episode orders.
+func (c *Client) EpisodeGroups(ctx context.Context, showID int) ([]EpisodeGroupRef, error) {
+	var out struct {
+		Results []EpisodeGroupRef `json:"results"`
+	}
+	err := c.get(ctx, "/tv/"+strconv.Itoa(showID)+"/episode_groups", nil, &out)
+	return out.Results, err
+}
+
+// EpisodeGroupByID reads one alternative order.
+func (c *Client) EpisodeGroupByID(ctx context.Context, id string) (*EpisodeGroup, error) {
+	var out EpisodeGroup
+	if err := c.get(ctx, "/tv/episode_group/"+url.PathEscape(id), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

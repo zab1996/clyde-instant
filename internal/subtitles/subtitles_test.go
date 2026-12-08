@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -206,5 +207,52 @@ func TestSubDLAPI(t *testing.T) {
 	}
 	if out, err := normalize(raw, "en", 0, 0); err != nil || !strings.Contains(string(out), "Hello") {
 		t.Fatalf("normalize: %q %v", out, err)
+	}
+}
+
+// numbered offers subtitles only for one season/episode, like a site that
+// numbers a show by TheTVDB's order.
+type numbered struct {
+	season, episode int
+	asked           [][2]int
+	fetches         *int
+}
+
+func (n *numbered) Name() string { return "Numbered" }
+func (n *numbered) Search(_ context.Context, q Query, _ lang.Language) ([]Candidate, error) {
+	n.asked = append(n.asked, [2]int{q.Season, q.Episode})
+	if q.Season != n.season || q.Episode != n.episode {
+		return nil, nil
+	}
+	return []Candidate{cand("Numbered", "Solo.Leveling.S02E03.1080p.WEB", []byte(srt), nil, n.fetches)}, nil
+}
+
+// Solo Leveling: TMDB S01E15 is S02E03 on TheTVDB and the subtitle sites.
+// Anime tries TheTVDB's numbers first; other shows fall back to them, and
+// the file is still saved under TMDB's numbers.
+func TestSubtitlesUseTheTVDBOrder(t *testing.T) {
+	for _, anime := range []bool{true, false} {
+		fetches := 0
+		p := &numbered{season: 2, episode: 3, fetches: &fetches}
+		s := newService(t, p)
+		q := Query{IMDbID: "tt21209876", Title: "Solo Leveling", Season: 1, Episode: 15,
+			AltSeason: 2, AltEpisode: 3, AltFirst: anime, Release: "Solo.Leveling.S01E15.1080p"}
+		got, err := s.Fetch(context.Background(), q, nil)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("anime=%v: got %+v, %v (asked %v)", anime, got, err, p.asked)
+		}
+		want := [][2]int{{2, 3}}
+		if !anime {
+			want = [][2]int{{1, 15}, {2, 3}}
+		}
+		if fmt.Sprint(p.asked) != fmt.Sprint(want) {
+			t.Errorf("anime=%v: asked %v, want %v", anime, p.asked, want)
+		}
+		if !strings.Contains(got[0].Path, "_s01e15") {
+			t.Errorf("saved at %s, want under TMDB's s01e15", got[0].Path)
+		}
+		if cached := s.Cached(Query{IMDbID: q.IMDbID, Season: 1, Episode: 15}); len(cached) != 1 {
+			t.Errorf("anime=%v: saved subtitle not found again: %+v", anime, cached)
+		}
 	}
 }

@@ -44,6 +44,7 @@ type onDemand struct {
 	dataDir  string
 	cfg      *config.Store
 	tmdb     *tmdb.Client
+	orders   *episodeOrders // TMDB -> TheTVDB episode numbers, for subtitles
 	resolver *resolve.Resolver
 	lib      *library.Library
 	status   func(ctx context.Context) webui.Status
@@ -134,7 +135,9 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 	od.resolver.KitsuID = anime.NewKitsu().ID
 	od.lib = library.New(cat, od.tmdb)
 	od.lib.Zone = func() *time.Location { return od.cfg.Get().Zone() }
-	od.lib.AirTimes = tvdb.New(func() string { return od.key("tvdb") }).Airs
+	tv := tvdb.New(func() string { return od.key("tvdb") })
+	od.lib.AirTimes = tv.Airs
+	od.orders = newEpisodeOrders(od.tmdb, tv)
 	od.lib.Load(od.settings.Pinned, od.settings.Hidden)
 	od.lib.OnChange = func(pinned, hidden []int) {
 		od.mu.Lock()

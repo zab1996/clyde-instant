@@ -22,6 +22,28 @@ type Query struct {
 	Year            int
 	Season, Episode int
 	Release         string // name of the release playing, for matching
+	// AltSeason/AltEpisode is the same episode in TheTVDB's order, when TMDB
+	// numbers it differently (anime split into cours: TMDB S01E15 is
+	// S02E03 on TheTVDB and on the subtitle sites). AltFirst tries it first.
+	AltSeason, AltEpisode int
+	AltFirst              bool
+}
+
+// orders are the numberings to search with, in turn: the alternative one
+// first when AltFirst, else TMDB's first.
+func (q Query) orders() []Query {
+	if !q.IsEpisode() || q.AltEpisode <= 0 || (q.AltSeason == q.Season && q.AltEpisode == q.Episode) {
+		return []Query{q}
+	}
+	alt := q
+	alt.Season, alt.Episode = q.AltSeason, q.AltEpisode
+	alt.AltSeason, alt.AltEpisode, alt.AltFirst = 0, 0, false
+	plain := q
+	plain.AltSeason, plain.AltEpisode, plain.AltFirst = 0, 0, false
+	if q.AltFirst {
+		return []Query{alt, plain}
+	}
+	return []Query{plain, alt}
 }
 
 func (q Query) IsEpisode() bool { return q.Season > 0 || q.Episode > 0 }

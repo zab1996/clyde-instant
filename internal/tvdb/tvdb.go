@@ -228,3 +228,43 @@ var zones = map[string]string{
 	"hkg": "Asia/Hong_Kong", "tha": "Asia/Bangkok", "phl": "Asia/Manila", "idn": "Asia/Jakarta", "sgp": "Asia/Singapore",
 	"aus": "Australia/Sydney", "nzl": "Pacific/Auckland",
 }
+
+// Episode is one episode in TheTVDB's default (aired) order.
+type Episode struct {
+	Season, Number int
+	Aired          string // YYYY-MM-DD, "" when unknown
+}
+
+// Episodes lists a series' episodes in TheTVDB's default order, specials
+// included (season 0). It needs a key; nil without one.
+func (c *Client) Episodes(ctx context.Context, id int) ([]Episode, error) {
+	if id <= 0 || c.Key == nil || c.Key() == "" {
+		return nil, nil
+	}
+	var out []Episode
+	for page := 0; page < 50; page++ {
+		var resp struct {
+			Data struct {
+				Episodes []struct {
+					SeasonNumber int    `json:"seasonNumber"`
+					Number       int    `json:"number"`
+					Aired        string `json:"aired"`
+				} `json:"episodes"`
+			} `json:"data"`
+			Links struct {
+				Next *string `json:"next"`
+			} `json:"links"`
+		}
+		path := "/series/" + strconv.Itoa(id) + "/episodes/default?page=" + strconv.Itoa(page)
+		if err := c.get(ctx, path, &resp); err != nil {
+			return nil, err
+		}
+		for _, e := range resp.Data.Episodes {
+			out = append(out, Episode{Season: e.SeasonNumber, Number: e.Number, Aired: e.Aired})
+		}
+		if resp.Links.Next == nil || *resp.Links.Next == "" || len(resp.Data.Episodes) == 0 {
+			break
+		}
+	}
+	return out, nil
+}

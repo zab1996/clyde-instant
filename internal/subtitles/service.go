@@ -138,8 +138,20 @@ func (s *Service) Search(ctx context.Context, q Query, embedded []string) {
 	}
 	c := s.Settings()
 	for _, l := range s.wanted(c, embedded) {
-		s.search(ctx, c, q, l)
+		s.searchOrders(ctx, c, q, l)
 	}
+}
+
+// searchOrders searches with each numbering of the episode in turn until
+// one finds subtitles; it returns the numbering that did.
+func (s *Service) searchOrders(ctx context.Context, c config.Subtitles, q Query, l lang.Language) (Query, []Candidate) {
+	orders := q.orders()
+	for _, o := range orders {
+		if cands := s.search(ctx, c, o, l); len(cands) > 0 {
+			return o, cands
+		}
+	}
+	return orders[0], nil
 }
 
 func (s *Service) search(ctx context.Context, c config.Subtitles, q Query, l lang.Language) []Candidate {
@@ -228,7 +240,7 @@ func hasLang(have []Sidecar, l lang.Language, release string) bool {
 }
 
 func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l lang.Language) (*Sidecar, error) {
-	cands := s.search(ctx, c, q, l)
+	found, cands := s.searchOrders(ctx, c, q, l)
 	var errs []error
 	tried := 0
 	for _, cand := range cands {
@@ -246,7 +258,7 @@ func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l l
 			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
 			continue
 		}
-		srt, err := normalize(raw, l.Code1, q.Season, q.Episode)
+		srt, err := normalize(raw, l.Code1, found.Season, found.Episode)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
 			continue
@@ -255,7 +267,7 @@ func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l l
 		if err := s.save(q, &sc, srt); err != nil {
 			return nil, err
 		}
-		slog.Info("subtitle downloaded", "title", q.Title, "lang", l.Code1, "provider", cand.Provider, "subtitle", cand.Release, "for", q.Release)
+		slog.Info("subtitle downloaded", "title", q.Title, "episode", episodeLabel(found), "lang", l.Code1, "provider", cand.Provider, "subtitle", cand.Release, "for", q.Release)
 		return &sc, nil
 	}
 	if len(cands) == 0 {
@@ -422,4 +434,12 @@ func rank(cs []Candidate, release, hi string) {
 		cs[i].Score = score(cs[i], release, hi)
 	}
 	sort.SliceStable(cs, func(i, j int) bool { return cs[i].Score > cs[j].Score })
+}
+
+// episodeLabel is "S02E03" for an episode, "" for a film.
+func episodeLabel(q Query) string {
+	if !q.IsEpisode() {
+		return ""
+	}
+	return fmt.Sprintf("S%02dE%02d", q.Season, q.Episode)
 }
