@@ -1,0 +1,13 @@
+services:
+  clyde-instant:
+    image: ghcr.io/zab1996/clyde-instant:latest
+    container_name: clyde-instant
+    # Host networking: Plex apps on your network find it at this machine's
+    # address, and scrapers on this machine (Zilean, Comet, Jackett) are
+    # reachable at 127.0.0.1. See the README for bridge networking.
+    network_mode: host
+    environment:
+      - TZ=America/Toronto
+    volumes:
+      - ./clyde-instant-data:/data
+    restart: unless-stopped

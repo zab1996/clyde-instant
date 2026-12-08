@@ -1,10 +1,194 @@
 # Clyde Instant
 
-An on-demand media server for the official Plex apps. Titles come from TMDB;
-a release is chosen only when Play is pressed, using cli_debrid-style
-Versions, filtering and scoring, then streamed from usenet or a debrid account
-by byte range. Nothing is downloaded ahead of time.
+An on-demand media server for the official Plex apps. It shows up in Plex as
+its own server with the whole TMDB catalogue. Nothing is downloaded ahead of
+time: when someone presses **Play**, Clyde Instant finds a release with your
+Clyde-style **Versions** and streams it straight from your debrid account or
+Usenet.
 
-Status: pre-alpha. See `docs/decisions.md` for the build plan.
+> **Status: pre-alpha.** It plays movies and TV in Plex apps and Plex Web, but
+> expect rough edges. Back up `/data` before updating.
 
 Not affiliated with Plex, Inc.
+
+## What it does
+
+- **Whole catalogue in Plex.** Movies and shows from TMDB, with Plex-style
+  home rows, your Plex watchlist as *My List*, and pins for *Recently Added*.
+- **Instant play.** On Play it searches your scrapers and indexers, ranks the
+  releases with your Version (the same filters and scoring as Clyde), and
+  plays the best one that is ready: cached on Real-Debrid/TorBox, or on Usenet.
+- **Scrapers:** Torrentio, Zilean, Jackett, Nyaa, and any Stremio stream
+  add-on (Comet, MediaFusion, AIOStreams, ...).
+- **Usenet:** streamed directly from your providers (balanced by speed or in
+  priority order), searched on your Newznab indexers.
+- **Subtitles:** downloaded on Play from OpenSubtitles.com, SubDL, SubSource
+  and Gestdown, matched to the release that plays.
+- **Direct play only:** nothing is ever re-encoded. Browsers get a release
+  they can decode (repackaged into MP4 when needed, never re-encoded).
+- **Polite to your accounts:** searches only happen when a title is opened or
+  played, answers are reused, every service is rate limited, and indexers are
+  paused at their daily limit.
+
+## What you need
+
+- A **Plex account** (the server is added to it as a separate server).
+- A free **TMDB API key**: themoviedb.org → Settings → API.
+- At least one source:
+  - a **debrid account** (Real-Debrid and/or TorBox), and/or
+  - a **Usenet provider** plus a **Newznab indexer**.
+- Optional: a TVDB key (episode orders), subtitle provider keys.
+
+## Install with Docker (recommended)
+
+The image is published to the GitHub Container Registry. While the repository
+is private, log in once with a GitHub token that has `read:packages`:
+
+```sh
+echo "$GITHUB_TOKEN" | docker login ghcr.io -u <your-github-user> --password-stdin
+```
+
+Then create a `docker-compose.yml`:
+
+```yaml
+services:
+  clyde-instant:
+    image: ghcr.io/zab1996/clyde-instant:latest
+    container_name: clyde-instant
+    network_mode: host
+    environment:
+      - TZ=America/Toronto
+    volumes:
+      - ./clyde-instant-data:/data
+    restart: unless-stopped
+```
+
+```sh
+docker compose up -d
+```
+
+Open **http://&lt;this-machine&gt;:32450/instant/** and continue with
+[First start](#first-start).
+
+### Why host networking
+
+With `network_mode: host`, Clyde Instant publishes this machine's real LAN
+address to Plex, and scrapers running on the same machine (Zilean, Comet,
+Jackett) are reachable at `127.0.0.1`.
+
+If you prefer bridge networking, publish the port and tell Clyde Instant the
+address Plex apps should use (first start only; later change it under
+Settings → Server):
+
+```yaml
+    ports:
+      - "32450:32450"
+    command: ["-publish", "http://192.168.1.10:32450"]
+```
+
+Use your machine's LAN address, and reach other containers by their address
+rather than `127.0.0.1`.
+
+### Updating
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+Your settings, Versions and sign-ins are kept in `./clyde-instant-data`.
+
+## Run without Docker
+
+Linux x86-64 builds are attached to each release. `ffmpeg` (with `ffprobe`)
+must be installed.
+
+```sh
+chmod +x clyde-instant-linux-amd64
+./clyde-instant-linux-amd64 -data ./data -catalog ./data/catalog.json
+```
+
+To build from source (Go 1.26+, a C compiler):
+
+```sh
+go build -o clyde-instant ./cmd/clyde-instant
+```
+
+## First start
+
+1. Open `http://<this-machine>:32450/instant/` and **Sign in with Plex**. The
+   account you sign in with becomes the owner, and *Clyde Instant* appears as
+   a server in every Plex app signed in to it.
+2. The setup wizard walks through:
+   1. **Your Plex server:** its name and the addresses Plex apps use.
+   2. **Connect your services:** debrid keys, Usenet providers, indexers.
+   3. **Metadata:** TMDB key (required), TVDB key (optional).
+   4. **Versions:** keep the default or import yours from Clyde (below).
+   5. **Subtitles** (optional), then **Review & start**.
+3. Open any Plex app, pick **Clyde Instant**, and play something.
+
+### Bring your Versions from Clyde
+
+In Clyde: **Settings → Version Settings → Export**. In Clyde Instant:
+**Versions → Import from Clyde**, choose the file (Clyde's whole
+`config.json` works too; only its Versions are read), and import. Your
+scraper priorities work too when the scrapers keep Clyde's names
+(`Zilean_1`, `Comet_1`, ...).
+
+### Watching from outside your home
+
+Add your public address or domain under **Settings → Server → Addresses Plex
+apps connect to** (one URL per line), and forward that port on your router or
+put it behind a reverse proxy.
+
+## Using it
+
+- **Home:** what is playing, which release, and each service's API use today.
+- **Library:** trending and popular titles; ★ pins a movie to Plex's *Recently
+  Added*, ⊘ hides a title everywhere, ▶ *Test play* finds a release now and
+  shows why it was picked.
+- **Versions:** your Versions as cards; the active one decides what plays.
+- **Activity:** every title opened or played: releases found, how they were
+  ranked, which account served it, and why a browser got a different release.
+- **Logs:** the live log, with filters and download.
+- **Settings:** sources, scrapers, metadata, subtitles, storage, request
+  limits, playback.
+
+### Direct play only
+
+Off in a fresh setup; turn it on under **Settings → Playback** if you never
+want a conversion. With it on:
+
+- Plex apps play the original file, whatever their quality setting.
+- Browsers (Plex Web) get the best release they can decode: H.264 with
+  AAC/MP3/Opus audio. MP4 files play as they are; other files are repackaged
+  into MP4 as they stream (copied, never re-encoded). The Activity page says
+  why a browser got a different release than the Plex apps.
+- Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them.
+
+## Data folder
+
+Everything lives in `/data` (Docker) or the `-data` folder:
+
+| File | What |
+|---|---|
+| `config.json` | settings, keys, providers, scrapers (owner-only permissions) |
+| `versions.json`, `settings.json` | Versions and the active one |
+| `state.json` | the server's Plex identity and owner |
+| `subtitles/` | downloaded subtitles |
+| `cache/` | Usenet article cache (size under Settings → Storage) |
+| `budget.json` | today's API use per service |
+
+Keep it private: it holds your keys.
+
+## Troubleshooting
+
+- **"This server is not powerful enough to convert video"** in Plex: the app
+  wanted a conversion while Direct play only is on. In Plex apps set quality
+  to *Original*; in a browser, see the Activity page for why no release fit.
+- **Nothing found for a title:** Activity shows what each scraper returned
+  and why releases were rejected by your Version.
+- **Something else:** the **Logs** page, or `docker logs clyde-instant`.
+
+## License
+
+MIT.

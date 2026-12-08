@@ -2,4 +2,21 @@
 <div class="page-head"><h1>Versions</h1>
 <p class="page-sub">Clyde's Versions: how releases are filtered and scored. The <b>active</b> one decides what plays; a browser gets the same ranking narrowed to what it can play.</p></div>
 {{template "versions_table" .}}
+<details class="panel" style="margin-top:22px;padding:0">
+<summary class="panel-head" style="cursor:pointer;list-style:none"><h2>Import from Clyde</h2><span class="muted" style="margin-left:auto;font-size:12px">click to open</span></summary>
+<form method="post" action="/instant/versions/import" enctype="multipart/form-data">
+<div class="panel-body">
+  <p class="panel-desc">In Clyde: Settings → Version Settings → <b>Export</b> (all Versions or one). Clyde's whole <span class="mono">config.json</span> works too; only its Versions are read. They work exactly as in Clyde.</p>
+  <div class="fields">
+    <div class="wide"><label>File</label><input type="file" name="file" accept=".json,application/json"></div>
+    <div class="wide"><label>…or paste it</label><textarea name="json" placeholder='{"versions": {"1080p": {...}}}'></textarea></div>
+    <div class="wide" style="display:grid;gap:6px">
+      <div class="check"><input type="radio" id="im_merge" name="mode" value="merge" checked><label for="im_merge">Add them, replacing Versions with the same name</label></div>
+      <div class="check"><input type="radio" id="im_replace" name="mode" value="replace"><label for="im_replace">Replace all my Versions with these</label></div>
+    </div>
+  </div>
+</div>
+<div class="panel-foot"><button class="primary">Import Versions</button></div>
+</form>
+</details>
 {{end}}

@@ -275,6 +275,7 @@ func (s *Server) Handler() http.Handler {
 	page("POST "+prefix+"/library", s.libraryAction)
 	page("GET "+prefix+"/versions", s.versionsPage)
 	page("POST "+prefix+"/versions", s.versionsAction)
+	page("POST "+prefix+"/versions/import", s.versionsImport)
 	page("GET "+prefix+"/versions/edit", s.versionEditPage)
 	page("POST "+prefix+"/versions/edit", s.versionSave)
 	page("GET "+prefix+"/log", s.logPage)
