@@ -25,6 +25,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/library"
 	"github.com/zab1996/clyde-instant/internal/logbuf"
 	"github.com/zab1996/clyde-instant/internal/markers"
 	"github.com/zab1996/clyde-instant/internal/plextv"
@@ -352,6 +353,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		HLS:          hls,
 		Resolve:      od.resolve,
 		PlayStarting: od.subs.playStarting,
+		Watchlist:    newWatchlists(func() *library.Library { return od.lib }, st.MachineID).For,
 		Images:       od.images,
 		Refresh:      od.refresh,
 		Markers: func(ctx context.Context, m *catalog.Movie) []markers.Marker {

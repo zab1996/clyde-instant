@@ -337,6 +337,17 @@ func (s *Server) tvSectionHubs(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", tvSectionID),
 		A("librarySectionTitle", "TV Shows"), A("librarySectionUUID", s.tvSectionUUID()))
 	c.Add(s.continueHubFor(r.Context(), "/library/sections/2/onDeck", "tv.inprogress", tvSectionID))
+	if s.Watchlist != nil {
+		if _, shows := s.Watchlist(r.Context(), token(r)); len(shows) > 0 {
+			hub := N("Hub", "Hub", A("hubKey", ""), A("key", "/hubs/watchlist/shows"), A("title", "Your Watchlist"),
+				A("type", "show"), A("hubIdentifier", "tv.watchlist"), A("context", "hub.tv.watchlist"),
+				A("size", len(shows)), A("more", false), A("style", "shelf"), A("promoted", true))
+			for _, sh := range shows {
+				hub.Add(s.showNode(r.Context(), sh))
+			}
+			c.Add(hub)
+		}
+	}
 	for _, tr := range tvRows {
 		c.Add(s.tvRowHub(r.Context(), tr.row, tr.title, "tv."+tr.row))
 	}
@@ -379,4 +390,18 @@ func (s *Server) tvImageFor(w http.ResponseWriter, r *http.Request, sh *catalog.
 		holder.PosterPath = se.Poster
 	}
 	s.serveImage(w, r, holder, kind)
+}
+
+// watchlistShows is the "see all" list of the TV Shows watchlist row.
+func (s *Server) watchlistShows(w http.ResponseWriter, r *http.Request) {
+	c := s.tvContainer("Your Watchlist")
+	if s.Watchlist != nil {
+		_, shows := s.Watchlist(r.Context(), token(r))
+		items, paging := page(r, shows)
+		c.Attrs = append(c.Attrs, paging...)
+		for _, sh := range items {
+			c.Add(s.showNode(r.Context(), sh))
+		}
+	}
+	writeNode(w, r, c)
 }

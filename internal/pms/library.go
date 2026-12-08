@@ -652,6 +652,17 @@ func (s *Server) sectionHubs(w http.ResponseWriter, r *http.Request) {
 	if hub := s.continueHubFor(r.Context(), "/library/sections/1/onDeck", "movie.inprogress", moviesSectionID); hub != nil {
 		c.Add(hub)
 	}
+	if s.Watchlist != nil {
+		if movies, _ := s.Watchlist(r.Context(), token(r)); len(movies) > 0 {
+			hub := N("Hub", "Hub", A("hubKey", ""), A("key", "/hubs/watchlist/movies"), A("title", "Your Watchlist"),
+				A("type", "movie"), A("hubIdentifier", "movie.watchlist"), A("context", "hub.movie.watchlist"),
+				A("size", len(movies)), A("more", false), A("style", "shelf"), A("promoted", true))
+			for _, m := range movies {
+				hub.Add(s.movieNode(r.Context(), m, false))
+			}
+			c.Add(hub)
+		}
+	}
 	for _, hr := range homeRows {
 		c.Add(s.rowHub(r.Context(), hr.row, "/hubs/home/row/"+hr.row, hr.title, "movie."+hr.row))
 	}
@@ -694,6 +705,20 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("identifier", libraryProvider)).Add(hub)
 	if sh := s.showSearchHub(r.Context(), q); sh != nil {
 		c.Add(sh)
+	}
+	writeNode(w, r, c)
+}
+
+// watchlistMovies is the "see all" list of the Movies watchlist row.
+func (s *Server) watchlistMovies(w http.ResponseWriter, r *http.Request) {
+	c := s.sectionContainer("Your Watchlist")
+	if s.Watchlist != nil {
+		movies, _ := s.Watchlist(r.Context(), token(r))
+		items, paging := page(r, movies)
+		c.Attrs = append(c.Attrs, paging...)
+		for _, m := range items {
+			c.Add(s.movieNode(r.Context(), m, false))
+		}
 	}
 	writeNode(w, r, c)
 }

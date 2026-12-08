@@ -194,3 +194,44 @@ func TestSectionContinueRows(t *testing.T) {
 		t.Errorf("TV section Continue Watching wrong:\n%s", tv)
 	}
 }
+
+// Each viewer sees their own watchlist: movies in Movies, shows in TV Shows.
+func TestWatchlistRowsPerViewer(t *testing.T) {
+	sh := &catalog.Show{ID: catalog.ShowKey(1396), TMDBID: 1396, Title: "Breaking Bad", Year: 2008, AddedAt: 1}
+	sh.Seasons = []*catalog.Season{{ID: catalog.SeasonKey(1396, 1), Show: sh, Number: 1, Title: "Season 1", Episodes: 7}}
+	s := testServer()
+	s.TV = fakeTV{sh}
+	asked := map[string]int{}
+	s.Watchlist = func(_ context.Context, token string) ([]*catalog.Movie, []*catalog.Show) {
+		asked[token]++
+		if token == "alice" {
+			return []*catalog.Movie{s.Catalog.(*catalog.Catalog).Movie(1)}, []*catalog.Show{sh}
+		}
+		return nil, nil
+	}
+	h := s.Handler()
+	get := func(path, tok string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Plex-Token", tok)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	movies := get("/hubs/sections/1", "alice")
+	if !strings.Contains(movies, `title="Your Watchlist"`) || !strings.Contains(movies, "Night of the Living Dead") {
+		t.Fatalf("Movies hubs lack Alice's watchlist:\n%s", movies)
+	}
+	tv := get("/hubs/sections/2", "alice")
+	if !strings.Contains(tv, `hubIdentifier="tv.watchlist"`) || !strings.Contains(tv, "Breaking Bad") {
+		t.Fatalf("TV hubs lack Alice's watchlist:\n%s", tv)
+	}
+	if strings.Contains(get("/hubs/sections/1", "bob"), "Your Watchlist") {
+		t.Fatal("Bob's empty watchlist should show no row")
+	}
+	if all := get("/hubs/watchlist/shows", "alice"); !strings.Contains(all, "Breaking Bad") {
+		t.Fatalf("see-all list: %s", all)
+	}
+	if asked["alice"] == 0 || asked["bob"] == 0 {
+		t.Fatalf("each viewer's own token must be used: %v", asked)
+	}
+}

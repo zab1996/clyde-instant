@@ -91,7 +91,12 @@ func tmdbFromGuids(item plexItem) int {
 
 // Movies returns the watchlist's movies as TMDB ids, newest first.
 func (p *PlexWatchlist) Movies(ctx context.Context) ([]int, error) {
-	var ids []int
+	movies, _, err := p.Items(ctx)
+	return movies, err
+}
+
+// Items returns the watchlist's movies and shows as TMDB ids, newest first.
+func (p *PlexWatchlist) Items(ctx context.Context) (movies, shows []int, err error) {
 	for start := 0; ; start += 100 {
 		var page struct {
 			MediaContainer struct {
@@ -101,18 +106,22 @@ func (p *PlexWatchlist) Movies(ctx context.Context) ([]int, error) {
 		}
 		q := url.Values{"includeGuids": {"1"}, "X-Plex-Container-Start": {strconv.Itoa(start)}, "X-Plex-Container-Size": {"100"}}
 		if err := p.get(ctx, "/library/sections/watchlist/all", q, &page); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, it := range page.MediaContainer.Metadata {
-			if it.Type != "movie" {
+			if it.Type != "movie" && it.Type != "show" {
 				continue
 			}
 			if id := p.tmdbID(ctx, it); id != 0 {
-				ids = append(ids, id)
+				if it.Type == "movie" {
+					movies = append(movies, id)
+				} else {
+					shows = append(shows, id)
+				}
 			}
 		}
 		if len(page.MediaContainer.Metadata) == 0 || start+100 >= page.MediaContainer.TotalSize {
-			return ids, nil
+			return movies, shows, nil
 		}
 	}
 }
