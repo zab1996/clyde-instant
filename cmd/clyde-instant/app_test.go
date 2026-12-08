@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 
@@ -149,4 +151,36 @@ func TestViewersVersionFollowsChanges(t *testing.T) {
 	if got := od.cfg.Get().UserVersions; len(got) != 1 || got["3"] != "4k" {
 		t.Errorf("after the delete: %v", got)
 	}
+}
+
+// Pictures come from TMDB once, then from disk, also after a restart.
+func TestPicturesAreKeptOnDisk(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("jpeg"))
+	}))
+	defer srv.Close()
+	od := testApp(t)
+	od.tmdb.HTTP = &http.Client{Transport: rewrite{srv.URL}}
+	m := &catalog.Movie{PosterPath: "/p.jpg"}
+	for range 2 {
+		if b, ctype, err := od.images(context.Background(), m, "thumb"); err != nil || string(b) != "jpeg" || ctype != "image/jpeg" {
+			t.Fatalf("%q %q %v", b, ctype, err)
+		}
+	}
+	od.imageCache.Clear() // a restart
+	if _, _, err := od.images(context.Background(), m, "thumb"); err != nil || asked != 1 {
+		t.Errorf("TMDB asked %d times, %v", asked, err)
+	}
+}
+
+type rewrite struct{ to string }
+
+func (r rewrite) RoundTrip(req *http.Request) (*http.Response, error) {
+	u, _ := url.Parse(r.to + req.URL.Path)
+	req = req.Clone(req.Context())
+	req.URL, req.Host = u, u.Host
+	return http.DefaultTransport.RoundTrip(req)
 }

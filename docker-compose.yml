@@ -8,6 +8,10 @@ services:
     network_mode: host
     environment:
       - TZ=America/Toronto
+      # Posters and backgrounds kept on disk (0: none), each until not used
+      # for this many days.
+      - CLYDE_INSTANT_IMAGE_CACHE_MB=256
+      - CLYDE_INSTANT_IMAGE_CACHE_DAYS=30
     volumes:
       - ./clyde-instant-data:/data
     restart: unless-stopped

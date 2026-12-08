@@ -69,6 +69,8 @@ services:
     network_mode: host
     environment:
       - TZ=America/Toronto
+      - CLYDE_INSTANT_IMAGE_CACHE_MB=256   # posters kept on disk (0: none)
+      - CLYDE_INSTANT_IMAGE_CACHE_DAYS=30  # a poster unused this long is removed
     volumes:
       - ./clyde-instant-data:/data
     restart: unless-stopped
@@ -226,6 +228,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `state.json` | the server's Plex identity and owner |
 | `subtitles/` | downloaded subtitles |
 | `tmdb/` | title details from TMDB, refreshed every few days |
+| `images/` | posters and backgrounds: up to `CLYDE_INSTANT_IMAGE_CACHE_MB` (256), each removed after `CLYDE_INSTANT_IMAGE_CACHE_DAYS` (30) unused |
 | `cache/` | Usenet article cache (size under Settings → Storage; each piece is deleted after 6 hours) |
 | `transcode/` | pieces repackaged for a browser that is playing, a few minutes of each film |
 | `budget.json` | today's API use per service |

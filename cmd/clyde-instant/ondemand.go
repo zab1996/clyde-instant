@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"mime"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +22,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/compat"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/debrid"
+	"github.com/zab1996/clyde-instant/internal/diskcache"
 	"github.com/zab1996/clyde-instant/internal/fsutil"
 	"github.com/zab1996/clyde-instant/internal/library"
 	"github.com/zab1996/clyde-instant/internal/lru"
@@ -52,7 +55,8 @@ type onDemand struct {
 	settings settings
 
 	notInBrowser *lru.Cache[string] // releases a browser cannot play, and why
-	imageCache   *lru.Cache[image]  // posters and art, bounded (imageCacheBytes)
+	imageCache   *lru.Cache[image]  // posters and art in use, bounded (imageCacheBytes)
+	imageDisk    *diskcache.Cache   // the same on disk, so a restart keeps them; nil when it cannot be made
 	subs         *subtitleHooks
 }
 
@@ -62,9 +66,26 @@ type settings struct {
 	Hidden        []int  `json:"hidden"`
 }
 
-// imageCacheBytes bounds the poster cache: a big library is browsed, not
-// held in memory (Plex apps cache images themselves).
-const imageCacheBytes = 128 << 20
+// imageCacheBytes bounds the pictures kept in memory. On disk they are kept
+// up to CLYDE_INSTANT_IMAGE_CACHE_MB (default 256: about 2,800 posters, or 920
+// titles with their background), each until it was not used for
+// CLYDE_INSTANT_IMAGE_CACHE_DAYS (default 30).
+const (
+	imageCacheBytes = 32 << 20
+	imageDiskMB     = 256
+	imageDiskDays   = 30
+)
+
+// envInt reads a whole number from the environment, def when unset or wrong.
+func envInt(name string, def int) int {
+	if v := os.Getenv(name); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {
+			return n
+		}
+		slog.Warn("not a whole number; using the default", "setting", name, "default", def)
+	}
+	return def
+}
 
 type image struct {
 	data  []byte
@@ -74,6 +95,15 @@ type image struct {
 func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versionFlag string, cat *catalog.Catalog) (*onDemand, error) {
 	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), notInBrowser: lru.New[string](5000), versions: map[string]rank.Version{}}
 	od.subs = newSubtitleHooks(od)
+	if mb := envInt("CLYDE_INSTANT_IMAGE_CACHE_MB", imageDiskMB); mb > 0 {
+		days := envInt("CLYDE_INSTANT_IMAGE_CACHE_DAYS", imageDiskDays)
+		if d, err := diskcache.Open(od.path("images"), int64(mb)<<20, time.Duration(days)*24*time.Hour); err == nil {
+			od.imageDisk = d
+			go d.ExpireEvery(time.Hour, ctx.Done())
+		} else {
+			slog.Warn("pictures are not kept on disk", "err", err)
+		}
+	}
 	if err := fsutil.ReadJSON(od.path("versions.json"), &od.versions); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -391,10 +421,20 @@ func (od *onDemand) images(ctx context.Context, m *catalog.Movie, kind string) (
 	if img, ok := od.imageCache.Get(key); ok {
 		return img.data, img.ctype, nil
 	}
+	ctype := mime.TypeByExtension(pathpkg.Ext(path))
+	if od.imageDisk != nil && ctype != "" {
+		if data, ok := od.imageDisk.Get(key); ok {
+			od.imageCache.Put(key, image{data, ctype}, int64(len(data)))
+			return data, ctype, nil
+		}
+	}
 	data, ctype, err := od.tmdb.Image(ctx, path, size)
 	if err != nil {
 		return nil, "", err
 	}
 	od.imageCache.Put(key, image{data, ctype}, int64(len(data)))
+	if od.imageDisk != nil && mime.TypeByExtension(pathpkg.Ext(path)) != "" {
+		od.imageDisk.Put(key, data)
+	}
 	return data, ctype, nil
 }
