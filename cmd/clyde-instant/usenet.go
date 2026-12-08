@@ -40,21 +40,22 @@ type usenetSource struct {
 }
 
 type seasonHit struct {
-	rs []newznab.Result
-	at time.Time
+	rs       []newznab.Result
+	complete bool // holds every result: an episode search adds nothing
+	at       time.Time
 }
 
 const seasonTTL = 6 * time.Hour
 
+func seasonKey(ix config.Indexer, m resolve.Movie) string {
+	return fmt.Sprintf("%s|%s|%d|%d", ix.ID, m.IMDbID, m.TVDBID, m.Season)
+}
+
 func (u *usenetSource) seasonSearch(ctx context.Context, ix config.Indexer, m resolve.Movie) ([]newznab.Result, error) {
-	k := fmt.Sprintf("%s|%s|%d|%d", ix.ID, m.IMDbID, m.TVDBID, m.Season)
-	u.smu.Lock()
-	if h, ok := u.seasons[k]; ok && time.Since(h.at) < seasonTTL {
-		u.smu.Unlock()
+	if h, ok := u.knownSeason(ix, m); ok {
 		return h.rs, nil
 	}
-	u.smu.Unlock()
-	rs, err := newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, 0)
+	rs, complete, err := newznab.Season(ctx, ix, m.IMDbID, m.TVDBID, m.Season)
 	if err != nil {
 		return nil, err
 	}
@@ -62,9 +63,17 @@ func (u *usenetSource) seasonSearch(ctx context.Context, ix config.Indexer, m re
 	if len(u.seasons) > 500 {
 		u.seasons = map[string]seasonHit{}
 	}
-	u.seasons[k] = seasonHit{rs, time.Now()}
+	u.seasons[seasonKey(ix, m)] = seasonHit{rs, complete, time.Now()}
 	u.smu.Unlock()
 	return rs, nil
+}
+
+// knownSeason is the season's search when it is still fresh.
+func (u *usenetSource) knownSeason(ix config.Indexer, m resolve.Movie) (seasonHit, bool) {
+	u.smu.Lock()
+	defer u.smu.Unlock()
+	h, ok := u.seasons[seasonKey(ix, m)]
+	return h, ok && time.Since(h.at) < seasonTTL
 }
 
 func newUsenetSource(ctx context.Context, cfg *config.Store) (*usenetSource, error) {
@@ -116,6 +125,9 @@ func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Re
 	if m.IsEpisode() {
 		queries = []query{
 			func(ix config.Indexer) ([]newznab.Result, error) {
+				if h, ok := u.knownSeason(ix, m); ok && h.complete {
+					return nil, nil // the season's answer has every episode's
+				}
 				return newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, m.Episode)
 			},
 			func(ix config.Indexer) ([]newznab.Result, error) {

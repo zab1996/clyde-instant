@@ -19,6 +19,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,7 +77,8 @@ type Service struct {
 	day      string
 	count    int
 	refused  int
-	learned  int // daily limit the service reported itself (Newznab apilimits)
+	learned  int            // daily limit the service reported itself (Newznab apilimits)
+	kinds    map[string]int // today's requests by kind (see kindOf)
 	reg      *Registry
 }
 
@@ -89,6 +91,44 @@ type Stat struct {
 	PerSecond  float64   `json:"per_second"`
 	PausedTill time.Time `json:"paused_till,omitzero"`
 	PausedWhy  string    `json:"paused_why,omitempty"`
+	// Kinds are today's most asked kinds of request, busiest first.
+	Kinds []Kind `json:"kinds,omitempty"`
+}
+
+// Kind is a kind of request and how often it was made today.
+type Kind struct {
+	What  string `json:"what"`
+	Count int    `json:"count"`
+}
+
+var (
+	idsRe   = regexp.MustCompile(`/[0-9]+`)
+	tokenRe = regexp.MustCompile(`/[A-Za-z0-9_-]{20,}`) // keys inside paths
+)
+
+// kindOf names a request without its ids or keys: "GET /3/movie/N",
+// "GET /api ?t=tvsearch".
+func kindOf(r *http.Request) string {
+	p := tokenRe.ReplaceAllString(idsRe.ReplaceAllString(r.URL.Path, "/N"), "/…")
+	if t := r.URL.Query().Get("t"); t != "" {
+		p += " ?t=" + t
+	}
+	return r.Method + " " + p
+}
+
+// count adds a request of kind to today's.
+func (s *Service) countKind(kind string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rollLocked(time.Now())
+	if s.kinds == nil {
+		s.kinds = map[string]int{}
+	}
+	if len(s.kinds) < 200 { // ids that look like names should not grow it forever
+		s.kinds[kind]++
+	} else if _, ok := s.kinds[kind]; ok {
+		s.kinds[kind]++
+	}
 }
 
 func today(t time.Time) string { return t.UTC().Format("2006-01-02") }
@@ -101,7 +141,7 @@ func nextMidnight(t time.Time) time.Time {
 
 func (s *Service) rollLocked(now time.Time) {
 	if d := today(now); d != s.day {
-		s.day, s.count, s.refused = d, 0, 0
+		s.day, s.count, s.refused, s.kinds = d, 0, 0, nil
 	}
 }
 
@@ -279,6 +319,16 @@ func (s *Service) stat() Stat {
 	if now.Before(s.pause) {
 		st.PausedTill, st.PausedWhy = s.pause, s.pauseWhy
 	}
+	for k, n := range s.kinds {
+		st.Kinds = append(st.Kinds, Kind{k, n})
+	}
+	sort.Slice(st.Kinds, func(i, j int) bool {
+		if st.Kinds[i].Count != st.Kinds[j].Count {
+			return st.Kinds[i].Count > st.Kinds[j].Count
+		}
+		return st.Kinds[i].What < st.Kinds[j].What
+	})
+	st.Kinds = st.Kinds[:min(len(st.Kinds), 6)]
 	return st
 }
 
@@ -545,6 +595,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
+	s.countKind(kindOf(req))
 	resp, err := t.Base.RoundTrip(req)
 	if err != nil {
 		return nil, err

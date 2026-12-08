@@ -42,6 +42,11 @@ type rss struct {
 		APIMax        string `xml:"apiMax,attr"`
 		APIOldestTime string `xml:"apiOldestTime,attr"`
 	} `xml:"channel>apilimits"`
+	// Response is <newznab:response offset total/>: how many the search found,
+	// which says whether the answer holds them all.
+	Response *struct {
+		Total string `xml:"total,attr"`
+	} `xml:"channel>response"`
 	Items []struct {
 		Title     string `xml:"title"`
 		Link      string `xml:"link"`
@@ -100,6 +105,26 @@ func Episode(ctx context.Context, ix config.Indexer, imdbID string, tvdbID, seas
 	return search(ctx, ix, u)
 }
 
+// Season searches one indexer for a whole season; complete reports that the
+// answer holds every result the indexer has, so a search for one episode of
+// it would find nothing more.
+func Season(ctx context.Context, ix config.Indexer, imdbID string, tvdbID, season int) (rs []Result, complete bool, err error) {
+	q := url.Values{"t": {"tvsearch"}, "season": {strconv.Itoa(season)}, "extended": {"1"}, "limit": {"100"}}
+	if imdbID != "" {
+		q.Set("imdbid", strings.TrimPrefix(strings.ToLower(imdbID), "tt"))
+	}
+	if tvdbID > 0 {
+		q.Set("tvdbid", strconv.Itoa(tvdbID))
+	}
+	u, err := apiURL(ix, q)
+	if err != nil {
+		return nil, false, err
+	}
+	var total int
+	rs, total, err = searchTotal(ctx, ix, u)
+	return rs, err == nil && total >= 0 && total <= len(rs), err
+}
+
 // Search is a free-text search (t=search), for releases id searches miss.
 func Search(ctx context.Context, ix config.Indexer, query string) ([]Result, error) {
 	u, err := apiURL(ix, url.Values{"t": {"search"}, "q": {query}, "extended": {"1"}, "limit": {"100"}})
@@ -110,28 +135,35 @@ func Search(ctx context.Context, ix config.Indexer, query string) ([]Result, err
 }
 
 func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) {
+	rs, _, err := searchTotal(ctx, ix, u)
+	return rs, err
+}
+
+// searchTotal also returns how many results the indexer says it has; -1 when
+// it does not say.
+func searchTotal(ctx context.Context, ix config.Indexer, u string) ([]Result, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
 	req.Header.Set("User-Agent", "Clyde Instant")
 	resp, err := client.Do(req)
 	if err != nil {
 		if le := limited(err); le != nil {
-			return nil, le
+			return nil, -1, le
 		}
 		// The error text holds the URL, and so the key.
-		return nil, fmt.Errorf("indexer %s: request failed", ix.Name)
+		return nil, -1, fmt.Errorf("indexer %s: request failed", ix.Name)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, fmt.Errorf("indexer %s: HTTP %d", ix.Name, resp.StatusCode)
+		return nil, -1, fmt.Errorf("indexer %s: HTTP %d", ix.Name, resp.StatusCode)
 	}
-	rs, err := parse(ix.Name, body)
+	rs, total, err := parse(ix.Name, body)
 	if used, limit, reset, ok := apiLimits(body); ok {
 		if s := budget.Default.Service(ServiceName(ix)); s != nil {
 			s.Report(used, limit, reset)
@@ -148,7 +180,7 @@ func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) 
 			}
 		}
 	}
-	return rs, err
+	return rs, total, err
 }
 
 // apiLimits reads the usage an indexer reports in an answer. Its window is
@@ -209,13 +241,19 @@ func limited(err error) error {
 	return nil
 }
 
-func parse(indexer string, body []byte) ([]Result, error) {
+func parse(indexer string, body []byte) ([]Result, int, error) {
 	var doc rss
 	if err := xml.Unmarshal(body, &doc); err != nil {
-		return nil, fmt.Errorf("indexer %s: not a Newznab answer", indexer)
+		return nil, -1, fmt.Errorf("indexer %s: not a Newznab answer", indexer)
 	}
 	if doc.XMLName.Local == "error" {
-		return nil, &Error{Indexer: indexer, Code: doc.Code, Desc: doc.Desc}
+		return nil, -1, &Error{Indexer: indexer, Code: doc.Code, Desc: doc.Desc}
+	}
+	total := -1
+	if doc.Response != nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(doc.Response.Total)); err == nil {
+			total = n
+		}
 	}
 	var out []Result
 	for _, it := range doc.Items {
@@ -240,7 +278,7 @@ func parse(indexer string, body []byte) ([]Result, error) {
 			out = append(out, r)
 		}
 	}
-	return out, nil
+	return out, total, nil
 }
 
 // NZB downloads and parses a result's NZB.

@@ -77,6 +77,16 @@ func (m *Movie) Pick() Pick {
 	return m.pick
 }
 
+// StableAdded is a fixed "added" time for a title from TMDB: noon UTC on the
+// day it came out, else a fixed day. Plex apps keep pictures by an address
+// holding it, so it must not change when the server restarts.
+func StableAdded(released string) int64 {
+	if t, err := time.Parse("2006-01-02", released); err == nil {
+		return t.Add(12 * time.Hour).Unix()
+	}
+	return time.Date(2000, 1, 1, 12, 0, 0, 0, time.UTC).Unix()
+}
+
 // View is a copy of the title's details without a release: what one kind of
 // viewer plays is kept apart from the others'.
 func (m *Movie) View() *Movie {

@@ -197,3 +197,17 @@ func TestDebridStartsAreNotHeldUp(t *testing.T) {
 		}
 	}
 }
+
+func TestKindsNameRequestsWithoutIDsOrKeys(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://api.themoviedb.org/3/movie/603?api_key=SECRET":                        "GET /N/movie/N",
+		"https://api.themoviedb.org/3/tv/1396/season/2":                                "GET /N/tv/N/season/N",
+		"https://indexer.example/api?t=tvsearch&apikey=SECRET&season=1":                "GET /api ?t=tvsearch",
+		"https://comet.example/eyJhIjoiYmFzZTY0LWNvbmZpZy13aXRoLWtleSJ9/stream/x.json": "GET /…/stream/x.json",
+	} {
+		req := httptest.NewRequest("GET", raw, nil)
+		if got := kindOf(req); got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
+	}
+}

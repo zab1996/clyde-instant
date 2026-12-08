@@ -10,9 +10,11 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/zab1996/clyde-instant/internal/lru"
 	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
@@ -25,13 +27,23 @@ const (
 type Client struct {
 	HTTP *http.Client
 
-	key   atomic.Value // string; changes from the settings page
-	dir   string       // disk cache of title details ("" off)
-	names nameCache
+	key    atomic.Value // string; changes from the settings page
+	dir    string       // disk cache of title details ("" off)
+	names  nameCache
+	recent *lru.Cache[answer] // searches and lists, kept recentTTL
+}
+
+// recentTTL is how long a search or list answer is reused: Plex apps search
+// as the viewer types, and ask again for every row they open.
+const recentTTL = time.Hour
+
+type answer struct {
+	body []byte
+	at   time.Time
 }
 
 func New(key string) *Client {
-	c := &Client{HTTP: &http.Client{Timeout: 15 * time.Second}}
+	c := &Client{HTTP: &http.Client{Timeout: 15 * time.Second}, recent: lru.New[answer](8 << 20)}
 	c.SetKey(key)
 	return c
 }
@@ -142,6 +154,13 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, v any) erro
 	if b := c.cached(file, path); b != nil && json.Unmarshal(b, v) == nil {
 		return nil
 	}
+	memo := ""
+	if strings.HasPrefix(path, "/search/") || strings.HasPrefix(path, "/list/") {
+		memo = path + "?" + q.Encode()
+		if a, ok := c.recent.Get(memo); ok && time.Since(a.at) < recentTTL && json.Unmarshal(a.body, v) == nil {
+			return nil
+		}
+	}
 	key, _ := c.key.Load().(string)
 	q.Set("api_key", key)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+path+"?"+q.Encode(), nil)
@@ -164,6 +183,9 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, v any) erro
 		return fmt.Errorf("tmdb %s: %w", path, err)
 	}
 	c.store(file, body)
+	if memo != "" {
+		c.recent.Put(memo, answer{body, time.Now()}, int64(len(body)))
+	}
 	return nil
 }
 

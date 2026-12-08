@@ -47,7 +47,10 @@ func (l *Library) aired(ctx context.Context, s *catalog.Show, day string, now ti
 	if day == "" {
 		return false, time.Time{}
 	}
-	if l.AirTimes != nil {
+	// Only an air time within a day of now decides anything: older days have
+	// aired whatever the time, later ones have not.
+	if near := now.In(l.now().Location()); l.AirTimes != nil &&
+		day >= near.AddDate(0, 0, -1).Format("2006-01-02") && day <= near.AddDate(0, 0, 1).Format("2006-01-02") {
 		if at, ok := l.AirTimes(ctx, s.TVDBID).At(day); ok {
 			return !now.Before(at), at
 		}
@@ -92,12 +95,9 @@ func (l *Library) Show(ctx context.Context, tmdbID int) *catalog.Show {
 	s := &catalog.Show{ID: catalog.ShowKey(t.ID), TMDBID: t.ID, IMDbID: t.ExternalIDs.IMDbID, TVDBID: t.ExternalIDs.TVDBID,
 		Title: t.Name, Year: t.Year(), Summary: t.Overview, Released: t.FirstAirDate, Genres: t.GenreNames(),
 		OriginalLanguage: t.OriginalLanguage, PosterPath: t.PosterPath, ArtPath: t.BackdropPath,
-		Runtime: t.Runtime(), AddedAt: time.Now().Unix()}
+		Runtime: t.Runtime(), AddedAt: catalog.StableAdded(t.FirstAirDate)}
 	if e := t.LastEpisodeToAir; e != nil {
 		s.LastAired, s.LastAiredSeason, s.LastAiredEpisode = e.AirDate, e.SeasonNumber, e.EpisodeNumber
-	}
-	if known.show != nil {
-		s.AddedAt = known.show.AddedAt // part of the artwork's address
 	}
 	if len(t.Networks) > 0 {
 		s.Studio = t.Networks[0].Name

@@ -383,7 +383,7 @@ scHelp();
 {{if .S.Budget}}<div class="table-wrap"><table>
 <tr><th>Service</th><th class="num">Today</th><th>Limit</th><th>State</th></tr>
 {{range .S.Budget}}<tr>
-  <td>{{.Name}}</td>
+  <td>{{.Name}}{{if .Kinds}}<details><summary class="muted" style="font-size:12px;cursor:pointer">what</summary><div class="mono" style="font-size:11.5px">{{range .Kinds}}<div>{{.Count}} · {{.What}}</div>{{end}}</div></details>{{end}}</td>
   <td class="num">{{.Today}}</td>
   <td>{{if .Daily}}{{.Daily}} a day<div class="bar-meter{{if ge .Today .Daily}} full{{end}}"><span style="width:{{pct .Today .Daily}}%"></span></div>{{else}}<span class="muted">{{rate .PerSecond}}</span>{{end}}</td>
   <td>{{if not .PausedTill.IsZero}}<span class="pill bad">Paused until {{.PausedTill.Local.Format "15:04"}}</span><div class="muted">{{.PausedWhy}}</div>
