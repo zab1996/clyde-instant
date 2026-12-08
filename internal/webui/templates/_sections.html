@@ -12,6 +12,11 @@
   <div><label for="listen">Listen address</label>
     <input type="text" id="listen" name="listen" value="{{.C.Server.Listen}}">
     <div class="help">host:port. 0.0.0.0 means every network interface. A new address takes over within a second; open the web UI there.</div></div>
+  <div><label for="time_zone">Time zone</label>
+    <input type="text" id="time_zone" name="time_zone" value="{{.C.Server.TimeZone}}" placeholder="This machine's: {{machineZone}}">
+    <div class="actions" style="margin-top:8px"><button type="button" class="small" id="tz_here">Use this computer's</button></div>
+    <div class="help">Where "today" is: films show from the day before they are out, and episodes without a known air time from the start of their day. Empty uses this machine's.</div>
+    <script>document.getElementById("tz_here").onclick = () => { document.getElementById("time_zone").value = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; };</script></div>
   <div class="wide"><label for="publish">Addresses Plex apps connect to</label>
     <textarea id="publish" name="publish">{{range .C.Server.Publish}}{{.}}
 {{end}}</textarea>

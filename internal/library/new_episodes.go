@@ -15,7 +15,7 @@ const NewEpisodeWindow = 30 * 24 * time.Hour
 // NewEpisodeWindow and was not watched, newest first: what came out of the
 // shows a viewer follows, weekly episodes and new seasons alike.
 func (l *Library) NewEpisodes(ctx context.Context, shows []int, watched func(key int) bool) []*catalog.Movie {
-	since := time.Now().Add(-NewEpisodeWindow).Format("2006-01-02")
+	since := l.now().Add(-NewEpisodeWindow).Format("2006-01-02")
 	found := inParallel(shows, func(id int) *catalog.Movie {
 		sh := l.Show(ctx, id)
 		if sh == nil || sh.LastAired == "" || sh.LastAired < since || sh.LastAiredSeason < 1 {

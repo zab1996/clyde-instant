@@ -37,6 +37,26 @@ type cachedShow struct {
 type cachedEpisodes struct {
 	list []*catalog.Movie
 	at   time.Time
+	next time.Time // when the next episode of the season airs; zero: none known
+}
+
+// aired reports whether an episode (or a season's first) dated day has aired,
+// and when it airs: its show's air time when TheTVDB knows it, else the start
+// of the day in the owner's time zone.
+func (l *Library) aired(ctx context.Context, s *catalog.Show, day string, now time.Time) (bool, time.Time) {
+	if day == "" {
+		return false, time.Time{}
+	}
+	if l.AirTimes != nil {
+		if at, ok := l.AirTimes(ctx, s.TVDBID).At(day); ok {
+			return !now.Before(at), at
+		}
+	}
+	at, err := time.ParseInLocation("2006-01-02", day, l.now().Location())
+	if err != nil {
+		return false, time.Time{}
+	}
+	return !now.Before(at), at
 }
 
 func (l *Library) tv() *tvState {
@@ -87,9 +107,12 @@ func (l *Library) Show(ctx context.Context, tmdbID int) *catalog.Show {
 			s.Anime = true
 		}
 	}
-	today := time.Now().Format("2006-01-02")
+	now := time.Now()
 	for _, se := range t.Seasons {
-		if se.SeasonNumber < 1 || se.EpisodeCount == 0 || se.AirDate == "" || se.AirDate > today {
+		if se.SeasonNumber < 1 || se.EpisodeCount == 0 {
+			continue
+		}
+		if ok, _ := l.aired(lctx, s, se.AirDate, now); !ok {
 			continue
 		}
 		title := se.Name
@@ -120,7 +143,7 @@ func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*
 	for {
 		tv.mu.Lock()
 		known = tv.episodes[key]
-		if known.list != nil && time.Since(known.at) < tvTTL {
+		if known.list != nil && time.Since(known.at) < tvTTL && (known.next.IsZero() || time.Now().Before(known.next)) {
 			tv.mu.Unlock()
 			return known.list
 		}
@@ -138,9 +161,10 @@ func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*
 			return nil
 		}
 	}
-	eps, at := l.fetchEpisodes(ctx, s, season), time.Now()
+	eps, next := l.fetchEpisodes(ctx, s, season)
+	at := time.Now()
 	if eps == nil {
-		eps, at = known.list, at.Add(retryAfter-tvTTL)
+		eps, at, next = known.list, at.Add(retryAfter-tvTTL), time.Time{}
 	} else {
 		playing := map[int]*catalog.Movie{}
 		for _, m := range known.list {
@@ -156,7 +180,7 @@ func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*
 	}
 	tv.mu.Lock()
 	if eps != nil {
-		tv.episodes[key] = cachedEpisodes{eps, at}
+		tv.episodes[key] = cachedEpisodes{eps, at, next}
 	}
 	close(tv.fetching[key])
 	delete(tv.fetching, key)
@@ -164,19 +188,25 @@ func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*
 	return eps
 }
 
-func (l *Library) fetchEpisodes(ctx context.Context, s *catalog.Show, season int) []*catalog.Movie {
+// fetchEpisodes looks a season's aired episodes up, and when the next one airs.
+func (l *Library) fetchEpisodes(ctx context.Context, s *catalog.Show, season int) ([]*catalog.Movie, time.Time) {
 	// Detached: someone leaving the page must not waste the lookup.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	t, err := l.TMDB.Season(ctx, s.TMDBID, season)
 	if err != nil {
 		slog.Warn("tmdb season lookup failed", "show", s.Title, "season", season, "err", err)
-		return nil
+		return nil, time.Time{}
 	}
-	today := time.Now().Format("2006-01-02")
+	now := time.Now()
 	var out []*catalog.Movie
+	var next time.Time
 	for _, e := range t.Episodes {
-		if e.AirDate == "" || e.AirDate > today {
+		ok, at := l.aired(ctx, s, e.AirDate, now)
+		if !ok {
+			if !at.IsZero() && (next.IsZero() || at.Before(next)) {
+				next = at
+			}
 			continue
 		}
 		runtime := e.Runtime
@@ -194,7 +224,7 @@ func (l *Library) fetchEpisodes(ctx context.Context, s *catalog.Show, season int
 		m.SetStream("", catalog.Placeholder(runtime))
 		out = append(out, m)
 	}
-	return out
+	return out, next
 }
 
 // Episode returns one episode by its key.

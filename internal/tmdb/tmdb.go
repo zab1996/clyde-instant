@@ -81,8 +81,9 @@ type Movie struct {
 // AvailableFrom is the day the film can be obtained, by Clyde's rules
 // (metadata.get_release_date): its earliest digital, physical or TV release in
 // any country. A lone such date within 3 days of the cinema release is a
-// mistake in the data and is ignored. Without one, the film counts 180 days
-// after its first cinema release, or two years after its premiere. Empty when
+// mistake in the data and is ignored. Without one, the film counts 120 days
+// after its first cinema release (Clyde waits 180: here it only decides which
+// rows show it), or two years after its premiere. Empty when
 // TMDB has no dates.
 func (m *Movie) AvailableFrom() string {
 	var digital, theatrical, premiere []time.Time
@@ -113,12 +114,12 @@ func (m *Movie) AvailableFrom() string {
 	case len(digital) > 0:
 		return day(slices.MinFunc(digital, time.Time.Compare))
 	case len(theatrical) > 0:
-		return day(slices.MinFunc(theatrical, time.Time.Compare).AddDate(0, 0, 180))
+		return day(slices.MinFunc(theatrical, time.Time.Compare).AddDate(0, 0, 120))
 	case len(premiere) > 0:
 		return day(slices.MinFunc(premiere, time.Time.Compare).AddDate(2, 0, 0))
 	}
 	if t, err := time.Parse("2006-01-02", m.ReleaseDate); err == nil {
-		return day(t.AddDate(0, 0, 180))
+		return day(t.AddDate(0, 0, 120))
 	}
 	return ""
 }

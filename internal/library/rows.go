@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
@@ -43,8 +42,8 @@ func (l *Library) fetchFor(tv bool, r config.LibraryRow, region string) func(con
 		}
 	case "new_digital":
 		if !tv {
-			d.Sort, d.DigitalSince = "", time.Now().AddDate(0, -3, 0).Format("2006-01-02")
-			d.OnlyReleasedUntil = time.Now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
+			d.Sort, d.DigitalSince = "", l.now().AddDate(0, -3, 0).Format("2006-01-02")
+			d.OnlyReleasedUntil = l.now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
 			d.MinVotes = 20
 			return func(ctx context.Context) ([]int, error) { return l.TMDB.DiscoverIDs(ctx, d) }
 		}

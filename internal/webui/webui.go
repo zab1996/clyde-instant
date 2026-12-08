@@ -138,14 +138,15 @@ func (s *Server) init() {
 				}
 				return "https://image.tmdb.org/t/p/w185" + path
 			},
-			"tmdbURL":   func(id int) string { return fmt.Sprintf("https://www.themoviedb.org/movie/%d", id) },
-			"inc":       func(i int) int { return i + 1 },
-			"other":     otherScore,
-			"bytes":     humanBytes,
-			"hasPrefix": strings.HasPrefix,
-			"shortURL":  shortURL,
-			"icon":      icon,
-			"join":      strings.Join,
+			"tmdbURL":     func(id int) string { return fmt.Sprintf("https://www.themoviedb.org/movie/%d", id) },
+			"inc":         func(i int) int { return i + 1 },
+			"other":       otherScore,
+			"bytes":       humanBytes,
+			"hasPrefix":   strings.HasPrefix,
+			"shortURL":    shortURL,
+			"icon":        icon,
+			"join":        strings.Join,
+			"machineZone": func() string { return time.Local.String() },
 			"dict": func(kv ...any) map[string]any {
 				m := map[string]any{}
 				for i := 0; i+1 < len(kv); i += 2 {
@@ -240,6 +241,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	data["SignedIn"] = s.signedIn(r)
 	data["Flash"] = r.URL.Query().Get("msg")
 	data["AppVersion"] = AppVersion
+	data["NeedZone"] = s.Config != nil && s.Config.Get().Server.TimeZone == "" && needsZone() && data["SignedIn"] == true
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := t.Execute(w, data); err != nil && r.Context().Err() == nil && !errors.Is(err, syscall.EPIPE) {

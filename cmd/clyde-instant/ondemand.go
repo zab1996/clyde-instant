@@ -28,6 +28,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/resolve"
 	"github.com/zab1996/clyde-instant/internal/scrape"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
+	"github.com/zab1996/clyde-instant/internal/tvdb"
 	"github.com/zab1996/clyde-instant/internal/webui"
 )
 
@@ -97,6 +98,8 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 	od.resolver.Sources = func() []scrape.Source { return buildSources(od.cfg.Get().ScraperList()) }
 	od.resolver.KitsuID = anime.NewKitsu().ID
 	od.lib = library.New(cat, od.tmdb)
+	od.lib.Zone = func() *time.Location { return od.cfg.Get().Zone() }
+	od.lib.AirTimes = tvdb.New(func() string { return od.key("tvdb") }).Airs
 	od.lib.Load(od.settings.Pinned, od.settings.Hidden)
 	od.lib.OnChange = func(pinned, hidden []int) {
 		od.mu.Lock()

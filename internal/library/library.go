@@ -14,6 +14,7 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
+	"github.com/zab1996/clyde-instant/internal/tvdb"
 )
 
 // RemoteBase offsets ratingKeys of TMDB-created movies so they never collide
@@ -40,6 +41,13 @@ type ListSource interface {
 type Library struct {
 	Base *catalog.Catalog
 	TMDB *tmdb.Client
+
+	// AirTimes says when a series airs (TheTVDB), so an episode shows from
+	// its air time rather than its day; optional.
+	AirTimes func(ctx context.Context, tvdbID int) tvdb.Airs
+
+	// Zone is where "today" is (the owner's time zone); time.Local when nil.
+	Zone func() *time.Location
 
 	// OnChange is called after pins or hides change, to persist them.
 	OnChange func(pinned, hidden []int)
@@ -294,7 +302,7 @@ func (l *Library) row(ctx context.Context, name string, fetch func(context.Conte
 		// TMDB's charts include films only in theatres (or not out at all);
 		// there is nothing to stream until a digital/physical release, though
 		// releases often appear the day before.
-		until := time.Now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
+		until := l.now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
 		kept := movies[:0]
 		for _, m := range movies {
 			if m.AvailableFrom != "" && m.AvailableFrom <= until {
@@ -379,4 +387,12 @@ func (l *Library) Search(ctx context.Context, q string) []*catalog.Movie {
 		return l.Base.Search(ctx, q)
 	}
 	return l.many(ctx, ids)
+}
+
+// now is the time in the owner's time zone.
+func (l *Library) now() time.Time {
+	if l.Zone != nil {
+		return time.Now().In(l.Zone())
+	}
+	return time.Now()
 }

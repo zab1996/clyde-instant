@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+	_ "time/tzdata" // every zone, also where the system has none
 
 	"github.com/zab1996/clyde-instant/internal/fsutil"
 )
@@ -53,6 +55,19 @@ type Server struct {
 	// PlexProduct is the product name registered with plex.tv. Plex apps
 	// only list servers whose product is "Plex Media Server".
 	PlexProduct string `json:"plex_product"`
+	// TimeZone is where "today" is (an IANA name such as America/Toronto);
+	// empty: this machine's.
+	TimeZone string `json:"time_zone,omitempty"`
+}
+
+// Zone is the time zone in use.
+func (c Config) Zone() *time.Location {
+	if c.Server.TimeZone != "" {
+		if z, err := time.LoadLocation(c.Server.TimeZone); err == nil {
+			return z
+		}
+	}
+	return time.Local
 }
 
 type Storage struct {
@@ -214,6 +229,11 @@ func (c Config) Validate() error {
 	}
 	if _, port, err := net.SplitHostPort(c.Server.Listen); err != nil || port == "" {
 		return fmt.Errorf("listen address %q is not host:port", c.Server.Listen)
+	}
+	if z := c.Server.TimeZone; z != "" {
+		if _, err := time.LoadLocation(z); err != nil {
+			return fmt.Errorf("time zone %q is not known (use a name such as America/Toronto)", z)
+		}
 	}
 	for _, u := range c.Server.Publish {
 		p, err := url.Parse(u)

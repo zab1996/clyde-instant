@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/config"
@@ -187,9 +188,19 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 			c.Server.Name = strings.TrimSpace(r.FormValue("name"))
 			c.Server.Listen = strings.TrimSpace(r.FormValue("listen"))
 			c.Server.Publish = lines(r.FormValue("publish"))
+			c.Server.TimeZone = strings.TrimSpace(r.FormValue("time_zone"))
 			return nil
 		})
 		msg = "Server settings saved"
+	case "timezone": // from the browser, when none is set and the machine says UTC
+		tz := strings.TrimSpace(r.FormValue("time_zone"))
+		err = s.Config.Update(func(c *config.Config) error {
+			if c.Server.TimeZone == "" && needsZone() {
+				c.Server.TimeZone = tz
+			}
+			return nil
+		})
+		msg = "Time zone saved"
 	case "storage":
 		err = s.saveStorage(r)
 		msg = "Storage saved"
@@ -329,4 +340,11 @@ func buildable(list []config.Scraper) []config.Scraper {
 		}
 	}
 	return out
+}
+
+// needsZone: no time zone is set and this machine reports UTC, which usually
+// means a container started without TZ.
+func needsZone() bool {
+	_, off := time.Now().Zone()
+	return off == 0 && (time.Local == time.UTC || time.Local.String() == "UTC" || time.Local.String() == "Local")
 }

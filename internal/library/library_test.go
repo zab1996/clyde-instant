@@ -12,6 +12,7 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
+	"github.com/zab1996/clyde-instant/internal/tvdb"
 )
 
 // fakeTMDB answers TMDB's paths from a function.
@@ -161,5 +162,39 @@ func TestNewEpisodes(t *testing.T) {
 	}
 	if want := "Weekly S01E03, New season S02E01"; strings.Join(names, ", ") != want {
 		t.Errorf("got %v, want %s", names, want)
+	}
+}
+
+// An episode shows from its air time when TheTVDB knows it, else from the start
+// of its day; the season is looked up again when the next one airs.
+func TestEpisodesShowFromTheirAirTime(t *testing.T) {
+	in := func(d time.Duration) time.Time { return time.Now().Add(d) }
+	soon := in(time.Hour)
+	l := testLibrary(func(path string) (string, error) {
+		if path == "/tv/7" {
+			return `{"id":7,"name":"Show","external_ids":{"tvdb_id":70},"seasons":[{"season_number":1,"episode_count":2,"air_date":"2020-01-01"}]}`, nil
+		}
+		return fmt.Sprintf(`{"episodes":[{"episode_number":1,"air_date":"2020-01-01"},{"episode_number":2,"air_date":"%s"}]}`, soon.Format("2006-01-02")), nil
+	})
+	airsAt := soon // later today, or just after midnight
+	l.AirTimes = func(_ context.Context, id int) tvdb.Airs {
+		if id != 70 {
+			t.Errorf("asked for series %d", id)
+		}
+		return tvdb.Airs{Clock: airsAt.Format("15:04"), Zone: time.Local}
+	}
+	ctx := context.Background()
+	sh := l.Show(ctx, 7)
+	if n := len(l.Episodes(ctx, sh, 1)); n != 1 {
+		t.Fatalf("%d episodes before the second airs, want 1", n)
+	}
+	k := catalog.SeasonKey(7, 1)
+	if next := l.tv().episodes[k].next; next.IsZero() || next.After(in(2*time.Hour)) {
+		t.Errorf("next look-up at %v, want when it airs", next)
+	}
+	airsAt = in(-time.Minute) // the schedule moved: it has aired
+	l.tv().episodes[k] = cachedEpisodes{l.tv().episodes[k].list, time.Now(), in(-time.Second)}
+	if n := len(l.Episodes(ctx, sh, 1)); n != 2 && soon.Format("2006-01-02") == time.Now().Format("2006-01-02") {
+		t.Errorf("%d episodes once it aired, want 2", n)
 	}
 }

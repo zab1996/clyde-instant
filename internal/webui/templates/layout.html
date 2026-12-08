@@ -36,5 +36,10 @@
 {{if and .Flash (ne .Page "settings")}}<div class="flash{{if hasPrefix .Flash "Not saved"}} bad{{end}}">{{.Flash}}</div>{{end}}
 {{template "content" .}}
 </main>
+{{if .NeedZone}}<script>
+// The machine says UTC: take this computer's time zone (once).
+(() => { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (tz && tz !== "UTC") fetch("/instant/settings/timezone", {method: "POST", headers: {Accept: "application/json"}, body: new URLSearchParams({time_zone: tz})}); })();
+</script>{{end}}
 </body>
 </html>

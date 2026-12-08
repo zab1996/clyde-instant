@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestStore(t *testing.T) {
@@ -68,5 +69,21 @@ func TestFoldersAreAbsolute(t *testing.T) {
 	}
 	if got := s.Get().Storage.CacheDir; !filepath.IsAbs(got) {
 		t.Errorf("relative folder kept: %s", got)
+	}
+}
+
+func TestTimeZone(t *testing.T) {
+	c := Defaults(t.TempDir())
+	c.Server.TimeZone = "America/Toronto"
+	if err := c.Validate(); err != nil || c.Zone().String() != "America/Toronto" {
+		t.Errorf("%v %v", err, c.Zone())
+	}
+	c.Server.TimeZone = "Mars/Olympus"
+	if c.Validate() == nil {
+		t.Error("an unknown zone was accepted")
+	}
+	c.Server.TimeZone = ""
+	if c.Zone() != time.Local {
+		t.Error("empty must be this machine's")
 	}
 }
