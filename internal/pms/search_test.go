@@ -61,3 +61,30 @@ func TestLibrarySearch(t *testing.T) {
 		}
 	}
 }
+
+// What Plezy asks besides search: progress by POST, extras and related titles at
+// the newer paths, and TMDB pictures to resize.
+func TestPlezyRequests(t *testing.T) {
+	h := testServer().Handler()
+	do := func(method, path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{
+		{"POST", "/:/timeline?ratingKey=1&key=%2Flibrary%2Fmetadata%2F1&state=playing&time=60000&duration=120021", 200},
+		{"GET", "/hubs/metadata/1/related?count=10", 200},
+		{"GET", "/library/metadata/1/extras", 200},
+		{"GET", "/photo/:/transcode?width=480&height=720&url=https%3A%2F%2Fimage.tmdb.org%2Ft%2Fp%2Fw500%2Fx.jpg", 302},
+		{"GET", "/photo/:/transcode?url=https%3A%2F%2Fevil.example%2Fx.jpg", 404},
+	} {
+		if rec := do(c.method, c.path); rec.Code != c.want {
+			t.Errorf("%s %s: HTTP %d, want %d", c.method, c.path, rec.Code, c.want)
+		}
+	}
+}

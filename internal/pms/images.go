@@ -61,7 +61,9 @@ var plexAvatar = regexp.MustCompile(`^https://plex\.tv/users/[0-9a-zA-Z]+/avatar
 // pictures are on plex.tv, and only those are sent elsewhere.
 func (s *Server) photoTranscode(w http.ResponseWriter, r *http.Request) {
 	u := r.URL.Query().Get("url")
-	if plexAvatar.MatchString(u) {
+	if plexAvatar.MatchString(u) || strings.HasPrefix(u, "https://image.tmdb.org/t/p/") {
+		// Pictures already on a public image server (Plex avatars; TMDB, which apps like
+		// Plezy hand back here to be resized): the app loads them from there.
 		w.Header().Set("Cache-Control", "max-age=86400")
 		http.Redirect(w, r, u, http.StatusFound)
 		return

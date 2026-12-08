@@ -43,6 +43,14 @@ func TestPlayQueueOffersDownloadedSubtitle(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Bonjour") {
 		t.Fatalf("sidecar: %d %q", rec.Code, rec.Body.String())
 	}
+	// Plezy names the format: /library/streams/180.srt
+	req = httptest.NewRequest("GET", "/library/streams/180.srt?encoding=utf-8", nil)
+	req.Header.Set("X-Plex-Token", "t")
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Bonjour") {
+		t.Fatalf("sidecar with extension: %d %q", rec.Code, rec.Body.String())
+	}
 	req = httptest.NewRequest("GET", "/library/streams/181", nil)
 	req.Header.Set("X-Plex-Token", "t")
 	rec = httptest.NewRecorder()

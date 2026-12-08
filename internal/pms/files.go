@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/zab1996/clyde-instant/internal/compat"
 )
@@ -64,7 +65,9 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 
 // sidecarFile serves an external subtitle by its stream id.
 func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
+	// Some apps (Plezy) ask with the format as an extension: /library/streams/123.srt
+	raw, _, _ := strings.Cut(r.PathValue("id"), ".")
+	id, err := strconv.Atoi(raw)
 	if err != nil || id%100 < sidecarBase {
 		http.NotFound(w, r)
 		return

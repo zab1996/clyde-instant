@@ -148,6 +148,8 @@ func (s *Server) Handler() http.Handler {
 	get("/library/metadata/{id}/{kind}/{ts}", s.metadataImage)
 	get("/library/metadata/{id}/children", s.children)
 	get("/library/metadata/{id}/related", s.related)
+	get("/hubs/metadata/{id}/related", s.related)   // the path newer apps (Plezy) ask
+	get("/library/metadata/{id}/extras", s.related) // no trailers or extras: an empty list
 	get("/hubs/home/continueWatching", s.continueList)
 	get("/hubs/home/onDeck", s.continueList)
 	get("/library/onDeck", s.continueList)
@@ -179,6 +181,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /playQueues", s.createPlayQueue)
 	get("/playQueues/{id}", s.getPlayQueue)
 	get("/:/timeline", s.timeline)
+	mux.HandleFunc("POST /:/timeline", s.timeline) // Plezy reports progress with POST
 
 	get("/video/:/transcode/universal/decision", s.decision)
 	get("/video/:/transcode/universal/start.mpd", s.startMPD)
