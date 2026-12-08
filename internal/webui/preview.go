@@ -8,6 +8,7 @@ package webui
 
 import (
 	"context"
+	"os"
 	"net/http"
 	"time"
 
@@ -17,12 +18,14 @@ import (
 	"github.com/zab1996/clyde-instant/internal/library"
 	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/resolve"
+	"github.com/zab1996/clyde-instant/internal/tmdb"
 )
 
 type previewApp struct {
 	versions map[string]rank.Version
 	active   string
 	keys     map[string]string
+	lib      *library.Library
 }
 
 func (p *previewApp) Status(context.Context) Status {
@@ -73,7 +76,7 @@ func (p *previewApp) Versions() (map[string]rank.Version, string) { return p.ver
 func (p *previewApp) SaveVersion(n string, v rank.Version) error  { p.versions[n] = v; return nil }
 func (p *previewApp) DeleteVersion(n string) error                { delete(p.versions, n); return nil }
 func (p *previewApp) SetActiveVersion(n string) error             { p.active = n; return nil }
-func (p *previewApp) Library() *library.Library                   { return nil }
+func (p *previewApp) Library() *library.Library                   { return p.lib }
 func (p *previewApp) Resolve(context.Context, *catalog.Movie) error {
 	return nil
 }
@@ -102,6 +105,10 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 		"1080p": {"max_resolution": "1080p", "resolution_wanted": "<=", "filter_out": []any{map[string]any{"pattern": "CAM", "source": "both"}}},
 		"4K":    {"max_resolution": "2160p", "resolution_wanted": "==", "enable_hdr": true}},
 		active: "1080p", keys: map[string]string{"tmdb": "x", "realdebrid": "x"}}
+	if key := os.Getenv("TMDB_KEY"); key != "" { // real catalogue rows
+		app.lib = library.New(catalog.New(), tmdb.New(key))
+		app.lib.Load([]int{603, 27205}, nil)
+	}
 	s := &Server{App: app, Config: store, MachineID: "4f0c2b7e9d1a", Claimed: func() bool { return true },
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	h := s.Handler()

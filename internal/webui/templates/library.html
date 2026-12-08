@@ -1,46 +1,81 @@
 {{define "content"}}
 <div class="page-head"><h1>Library</h1>
-<p class="page-sub">The whole TMDB catalogue is already in the Plex apps (search finds any movie). Pin titles to put them in <b>Recently Added</b>, hide ones you never want to see.</p></div>
-{{if not .HasLibrary}}<div class="flash">Add a TMDB key in <a href="/instant/settings">Settings</a> to browse TMDB.</div>{{else}}
-<form class="search" method="get" action="/instant/library">
-  <input type="search" name="q" value="{{.Query}}" placeholder="Search TMDB…" autofocus>
+<p class="page-sub">Every movie and show on TMDB is already in your Plex apps; search there finds anything. This page is for shaping what Plex shows on its home screen.</p></div>
+{{if not .HasLibrary}}<div class="flash">Add a TMDB key in <a href="/instant/settings?section=metadata">Settings → Metadata</a> to browse.</div>{{else}}
+<div class="lib-help">
+  <span><b class="star">★</b> <b>Pin</b> puts a movie in Plex's <i>Recently Added</i> row</span>
+  <span><b>⊘</b> <b>Hide</b> keeps it out of every row and search</span>
+  <span><b>▶</b> <b>Test play</b> finds a release now and shows why it was picked</span>
+</div>
+<form class="search" method="get" action="/instant/library" style="margin-bottom:6px">
+  <input type="search" name="q" value="{{.Query}}" placeholder="Search movies and shows…" {{if not .Query}}autofocus{{end}}>
   <button class="primary">Search</button>
+  {{if .Query}}<a class="btn" href="/instant/library">Clear</a>{{end}}
 </form>
-{{if .Query}}<h2>Movies for “{{.Query}}”</h2>{{template "posters" .Results}}
-<h2>Shows for “{{.Query}}”</h2>{{template "showposters" .ShowResults}}{{end}}
-<h2>Pinned</h2>{{template "posters" .Pinned}}
-<h2>My List <span class="muted" style="font-weight:400">· {{range $i, $s := .Sources}}{{if $i}}, {{end}}{{$s}}{{else}}no sources{{end}}</span></h2>{{template "posters" .MyList}}
-{{if .Hidden}}<h2>Hidden</h2>{{template "posters" .Hidden}}{{end}}
-<h2>Trending shows</h2>{{template "showposters" .TrendingShows}}
-<h2>Popular shows</h2>{{template "showposters" .PopularShows}}
+{{if .Query}}
+  {{template "movierow" dict "Title" (printf "Movies for “%s”" .Query) "Cards" .Results "Empty" "No movie matches."}}
+  {{template "showrow" dict "Title" (printf "Shows for “%s”" .Query) "Shows" .ShowResults "Empty" "No show matches."}}
+{{else}}
+  {{template "movierow" dict "Title" "Pinned" "Cards" .Pinned "Empty" "Nothing pinned yet: pin a movie with ★ to put it in Plex's Recently Added."}}
+  {{template "movierow" dict "Title" "My List" "Note" (join .Sources ", ") "Cards" .MyList "Empty" "Your Plex watchlist shows up here."}}
+  {{template "movierow" dict "Title" "Trending movies" "Cards" .TrendingMovies "Empty" "Nothing from TMDB right now."}}
+  {{template "movierow" dict "Title" "Popular movies" "Cards" .PopularMovies "Empty" "Nothing from TMDB right now."}}
+  {{template "showrow" dict "Title" "Trending shows" "Shows" .TrendingShows "Empty" "Nothing from TMDB right now."}}
+  {{template "showrow" dict "Title" "Popular shows" "Shows" .PopularShows "Empty" "Nothing from TMDB right now."}}
+  {{if .Hidden}}{{template "movierow" dict "Title" "Hidden" "Cards" .Hidden "Empty" ""}}{{end}}
+{{end}}
+<script>
+// Pin and hide in place: no reload, the poster updates.
+document.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("[data-act]");
+  if (!b) return;
+  ev.preventDefault();
+  const card = b.closest(".lib-card");
+  const on = card.classList.contains(b.dataset.act === "pin" ? "pinned" : "hidden");
+  const body = new URLSearchParams({tmdb: card.dataset.tmdb, action: (on ? "un" : "") + b.dataset.act});
+  b.disabled = true;
+  try {
+    const r = await fetch("/instant/library", {method: "POST", body, headers: {Accept: "application/json"}});
+    const j = await r.json();
+    document.querySelectorAll('.lib-card[data-tmdb="' + card.dataset.tmdb + '"]').forEach(c => {
+      c.classList.toggle("pinned", j.pinned); c.classList.toggle("hidden", j.hidden);
+    });
+  } finally { b.disabled = false; }
+});
+</script>
 {{end}}
 {{end}}
 
-{{define "posters"}}
-{{if .}}<div class="posters">{{range .}}
-<div class="poster">
-  {{with poster .Movie}}<img src="{{.}}" alt="" loading="lazy">{{else}}<div class="noimg"></div>{{end}}
-  <div class="meta">
-    <div class="t">{{.Movie.Title}}</div>
-    <div class="y">{{if .Movie.Year}}{{.Movie.Year}}{{end}}{{if .Movie.Runtime}} · {{.Movie.Runtime}} min{{end}}</div>
-    <div class="actions">
-      <form method="post" action="/instant/library"><input type="hidden" name="tmdb" value="{{.Movie.TMDBID}}">
-        {{if .Pinned}}<button class="small" name="action" value="unpin">Unpin</button>{{else}}<button class="small" name="action" value="pin">Pin</button>{{end}}
-        {{if .Hidden}}<button class="small" name="action" value="unhide">Unhide</button>{{else}}<button class="small" name="action" value="hide">Hide</button>{{end}}
-        <button class="small" name="action" value="resolve" title="Pick a release now and show why">Resolve</button>
-      </form>
+{{define "movierow"}}
+<section class="lib-row">
+  <h2>{{.Title}}{{if .Cards}} <span class="muted">{{len .Cards}}</span>{{end}}{{with .Note}} <span class="muted">· {{.}}</span>{{end}}</h2>
+  {{if .Cards}}<div class="row-scroll">{{range .Cards}}
+  <div class="lib-card{{if .Pinned}} pinned{{end}}{{if .Hidden}} hidden{{end}}" data-tmdb="{{.Movie.TMDBID}}">
+    <div class="art">
+      {{with poster .Movie}}<img src="{{.}}" alt="" loading="lazy">{{else}}<div class="noimg">{{.Movie.Title}}</div>{{end}}
+      <div class="quick">
+        <button type="button" class="qbtn pin" data-act="pin" title="Pin to Recently Added">★</button>
+        <button type="button" class="qbtn hide" data-act="hide" title="Hide">⊘</button>
+      </div>
+      <form method="post" action="/instant/library" class="test"><input type="hidden" name="tmdb" value="{{.Movie.TMDBID}}">
+        <button class="small" name="action" value="resolve" title="Find a release now and show why it was picked">▶ Test play</button></form>
+      <span class="badge-pinned">Pinned</span><span class="badge-hidden">Hidden</span>
     </div>
-  </div>
-</div>{{end}}</div>{{else}}<p class="muted">Nothing here.</p>{{end}}
+    <div class="t" title="{{.Movie.Title}}">{{.Movie.Title}}</div>
+    <div class="y">{{if .Movie.Year}}{{.Movie.Year}}{{end}}{{if .Movie.Runtime}} · {{.Movie.Runtime}} min{{end}}</div>
+  </div>{{end}}</div>{{else if .Empty}}<p class="muted">{{.Empty}}</p>{{end}}
+</section>
 {{end}}
 
-{{define "showposters"}}
-{{if .}}<div class="posters">{{range .}}
-<a class="poster" href="/instant/show/{{.TMDBID}}" style="color:inherit">
-  {{with tmdbImg .PosterPath}}<img src="{{.}}" alt="" loading="lazy">{{else}}<div class="noimg"></div>{{end}}
-  <div class="meta">
-    <div class="t">{{.Title}}</div>
+{{define "showrow"}}
+<section class="lib-row">
+  <h2>{{.Title}}{{if .Shows}} <span class="muted">{{len .Shows}}</span>{{end}}</h2>
+  {{if .Shows}}<div class="row-scroll">{{range .Shows}}
+  <a class="lib-card show" href="/instant/show/{{.TMDBID}}">
+    <div class="art">{{with tmdbImg .PosterPath}}<img src="{{.}}" alt="" loading="lazy">{{else}}<div class="noimg">{{.Title}}</div>{{end}}
+      <span class="open">Seasons →</span></div>
+    <div class="t" title="{{.Title}}">{{.Title}}</div>
     <div class="y">{{if .Year}}{{.Year}} · {{end}}{{len .Seasons}} season{{if ne (len .Seasons) 1}}s{{end}}</div>
-  </div>
-</a>{{end}}</div>{{else}}<p class="muted">Nothing here.</p>{{end}}
+  </a>{{end}}</div>{{else if .Empty}}<p class="muted">{{.Empty}}</p>{{end}}
+</section>
 {{end}}

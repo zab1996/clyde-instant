@@ -1,18 +1,23 @@
 {{define "content"}}
-<div class="page-head"><h1>Edit Version</h1>
-<p class="page-sub"><a href="/instant/versions">← Versions</a></p></div>
+<div class="page-head"><h1>{{.Name}}{{if .Active}} <span class="pill accent" style="vertical-align:middle">active</span>{{end}}</h1>
+<p class="page-sub"><a href="/instant/versions">← Versions</a> · Clyde's Version settings: empty fields use the default shown in them.</p></div>
+<div class="chips" style="display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 18px">{{range .Chips}}<span class="chip {{.Kind}}">{{.Text}}</span>{{end}}</div>
 <form method="post" action="/instant/versions/edit">
 <input type="hidden" name="name" value="{{.Name}}">
-<fieldset><legend>Name</legend><div class="fields"><div><input type="text" name="new_name" value="{{.Name}}"></div></div></fieldset>
-{{range .Groups}}<fieldset><legend>{{.Name}}</legend><div class="fields">
+<div class="panel"><div class="panel-head"><h2>Name</h2></div>
+<div class="panel-body"><div class="fields"><div><input type="text" name="new_name" value="{{.Name}}">
+  <div class="help">Renaming keeps it active if it is.</div></div></div></div></div>
+{{range .Groups}}<div class="panel"><div class="panel-head"><h2>{{.Name}}</h2></div>
+<div class="panel-body">{{if .Help}}<p class="panel-desc">{{.Help}}</p>{{end}}<div class="fields">
 {{range .Fields}}
-  {{if eq .Kind 2}}<div class="check"><input type="checkbox" id="{{.Key}}" name="{{.Key}}" {{if .Checked}}checked{{end}}><label for="{{.Key}}" style="margin:0">{{.Label}}</label></div>
+  {{if eq .Kind 2}}<div style="align-self:end;padding-bottom:8px"><div class="check"><input type="checkbox" id="{{.Key}}" name="{{.Key}}" {{if .Checked}}checked{{end}}><label for="{{.Key}}">{{.Label}}</label></div>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
   {{else if eq .Kind 1}}<div><label for="{{.Key}}">{{.Label}}</label><select id="{{.Key}}" name="{{.Key}}">{{$v := .Value}}{{range .Options}}<option {{if eq . $v}}selected{{end}}>{{.}}</option>{{end}}</select>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
-  {{else if eq .Kind 3}}<div><label for="{{.Key}}">{{.Label}}</label><input type="number" step="any" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
-  {{else if or (eq .Kind 4) (eq .Kind 5)}}<div class="wide"><label for="{{.Key}}">{{.Label}}</label><textarea id="{{.Key}}" name="{{.Key}}" spellcheck="false">{{.Value}}</textarea>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
-  {{else}}<div><label for="{{.Key}}">{{.Label}}</label><input type="text" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>{{end}}
+  {{else if eq .Kind 3}}<div><label for="{{.Key}}">{{.Label}}</label><input type="number" step="any" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}" placeholder="{{if .Default}}{{.Default}} (default){{end}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
+  {{else if or (eq .Kind 4) (eq .Kind 5)}}<div class="wide"><label for="{{.Key}}">{{.Label}}</label><textarea id="{{.Key}}" name="{{.Key}}" spellcheck="false" placeholder="{{if eq .Kind 5}}REMUX | 50{{else if eq .Key "filter_out"}}CAM{{else}}e.g. 2160p{{end}}">{{.Value}}</textarea>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
+  {{else}}<div><label for="{{.Key}}">{{.Label}}</label><input type="text" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}" placeholder="{{if .Default}}{{.Default}}{{else}}any{{end}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>{{end}}
 {{end}}
-</div></fieldset>{{end}}
-<button class="primary">Save</button>
+</div></div></div>{{end}}
+<div class="save-bar"><button class="primary">Save {{.Name}}</button><a class="btn" href="/instant/versions">Cancel</a>
+  <span class="muted" style="margin-left:auto;font-size:12px">Saved Versions apply to the next title opened.</span></div>
 </form>
 {{end}}

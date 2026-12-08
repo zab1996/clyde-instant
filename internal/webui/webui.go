@@ -161,6 +161,15 @@ func (s *Server) init() {
 			"hasPrefix": strings.HasPrefix,
 			"shortURL":  shortURL,
 			"icon":      icon,
+			"join":      strings.Join,
+			"dict": func(kv ...any) map[string]any {
+				m := map[string]any{}
+				for i := 0; i+1 < len(kv); i += 2 {
+					k, _ := kv[i].(string)
+					m[k] = kv[i+1]
+				}
+				return m
+			},
 			"add":       func(a, b int) int { return a + b },
 			"clock":     clock,
 			"pct": func(pos, total any) int64 {
@@ -575,10 +584,19 @@ func (s *Server) libraryPage(w http.ResponseWriter, r *http.Request) {
 		if q := strings.TrimSpace(r.URL.Query().Get("q")); q != "" {
 			data["ShowResults"] = lib.SearchShows(ctx, q)
 		}
-		data["TrendingShows"] = firstShows(lib.ShowRow(ctx, "trending"), 12)
-		data["PopularShows"] = firstShows(lib.ShowRow(ctx, "popular"), 12)
+		data["TrendingMovies"] = cards(firstMovies(lib.Row(ctx, "trending"), 20))
+		data["PopularMovies"] = cards(firstMovies(lib.Row(ctx, "popular"), 20))
+		data["TrendingShows"] = firstShows(lib.ShowRow(ctx, "trending"), 20)
+		data["PopularShows"] = firstShows(lib.ShowRow(ctx, "popular"), 20)
 	}
 	s.render(w, r, "library", data)
+}
+
+func firstMovies(m []*catalog.Movie, n int) []*catalog.Movie {
+	if len(m) > n {
+		return m[:n]
+	}
+	return m
 }
 
 func firstShows(s []*catalog.Show, n int) []*catalog.Show {
@@ -627,6 +645,21 @@ func (s *Server) libraryAction(w http.ResponseWriter, r *http.Request) {
 		back(w, r, ret, "Nothing to change")
 		return
 	}
+	// The library page toggles pins and hides in place and wants JSON back.
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		switch r.FormValue("action") {
+		case "pin", "unpin":
+			lib.Pin(id, r.FormValue("action") == "pin")
+		case "hide", "unhide":
+			lib.Hide(id, r.FormValue("action") == "hide")
+		default:
+			http.Error(w, "unknown action", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"pinned":%t,"hidden":%t}`, lib.IsPinned(id), lib.IsHidden(id))
+		return
+	}
 	switch r.FormValue("action") {
 	case "pin":
 		lib.Pin(id, true)
@@ -672,6 +705,52 @@ func (s *Server) libraryAction(w http.ResponseWriter, r *http.Request) {
 type versionRow struct {
 	Name, Summary string
 	Active        bool
+	Chips         []chip
+}
+
+// chip is one rule of a Version shown on its card; Kind colours it
+// ("k" key rule, "in"/"out" filters).
+type chip struct{ Text, Kind string }
+
+func versionChips(v rank.Version) []chip {
+	res := v.String("max_resolution", "2160p")
+	rule := map[string]string{"<=": "up to ", "==": "", ">=": "at least "}[v.String("resolution_wanted", "<=")]
+	out := []chip{{rule + res, "k"}}
+	if v.Bool("enable_hdr", false) {
+		out = append(out, chip{"HDR", "k"})
+	} else {
+		out = append(out, chip{"no HDR", ""})
+	}
+	minS, maxS := v.Float("min_size_gb", 0.01), v.FloatOrInf("max_size_gb")
+	if math.IsInf(maxS, 1) {
+		if minS > 0.01 {
+			out = append(out, chip{fmt.Sprintf("≥ %g GB", minS), ""})
+		}
+	} else {
+		out = append(out, chip{fmt.Sprintf("%g–%g GB", minS, maxS), ""})
+	}
+	if maxB := v.FloatOrInf("max_bitrate_mbps"); !math.IsInf(maxB, 1) {
+		out = append(out, chip{fmt.Sprintf("≤ %g Mbps", maxB), ""})
+	}
+	if l := v.String("language_code", ""); l != "" {
+		out = append(out, chip{"audio " + l, ""})
+	}
+	if n := len(v.FilterPatterns("filter_in")); n > 0 {
+		out = append(out, chip{fmt.Sprintf("must match %d", n), "in"})
+	}
+	if n := len(v.FilterPatterns("filter_out")); n > 0 {
+		out = append(out, chip{fmt.Sprintf("%d filtered out", n), "out"})
+	}
+	if n := len(v.WeightedPatterns("preferred_filter_in")); n > 0 {
+		out = append(out, chip{fmt.Sprintf("%d preferred", n), "in"})
+	}
+	if n := len(v.WeightedPatterns("preferred_filter_out")); n > 0 {
+		out = append(out, chip{fmt.Sprintf("%d penalised", n), "out"})
+	}
+	if v.Bool("enable_scraper_priorities", false) {
+		out = append(out, chip{"scraper priorities", ""})
+	}
+	return out
 }
 
 func (s *Server) versionRows() []versionRow {
@@ -683,7 +762,7 @@ func (s *Server) versionRows() []versionRow {
 	sort.Strings(names)
 	var rows []versionRow
 	for _, n := range names {
-		rows = append(rows, versionRow{n, summary(versions[n]), n == active})
+		rows = append(rows, versionRow{n, summary(versions[n]), n == active, versionChips(versions[n])})
 	}
 	return rows
 }
@@ -807,14 +886,15 @@ func (s *Server) versionEditPage(w http.ResponseWriter, r *http.Request) {
 		byGroup[f.Group] = append(byGroup[f.Group], ff)
 	}
 	type group struct {
-		Name   string
-		Fields []formField
+		Name, Help string
+		Fields     []formField
 	}
 	var gs []group
 	for _, g := range groups {
-		gs = append(gs, group{g, byGroup[g]})
+		gs = append(gs, group{g, groupHelp[g], byGroup[g]})
 	}
-	s.render(w, r, "version_edit", map[string]any{"Name": name, "Groups": gs})
+	_, active := s.App.Versions()
+	s.render(w, r, "version_edit", map[string]any{"Name": name, "Groups": gs, "Active": name == active, "Chips": versionChips(v)})
 }
 
 func (s *Server) versionSave(w http.ResponseWriter, r *http.Request) {

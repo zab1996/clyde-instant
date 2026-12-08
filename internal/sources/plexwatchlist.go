@@ -36,9 +36,28 @@ type plexItem struct {
 	RatingKey string `json:"ratingKey"`
 	Type      string `json:"type"`
 	Title     string `json:"title"`
-	Guid      []struct {
+	Guid      guids  `json:"Guid"`
+}
+
+// guids is Plex's "Guid" list (tmdb://, imdb://, tvdb://). The answer also
+// has a "guid" string (plex://...), and Go matches JSON names without regard
+// to case, so both land here: the string is ignored, the list kept.
+type guids []struct {
+	ID string `json:"id"`
+}
+
+func (g *guids) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		return nil // the plex:// guid string
+	}
+	var list []struct {
 		ID string `json:"id"`
-	} `json:"Guid"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		return err
+	}
+	*g = list
+	return nil
 }
 
 func (p *PlexWatchlist) get(ctx context.Context, path string, q url.Values, v any) error {

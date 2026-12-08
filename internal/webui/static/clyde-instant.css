@@ -243,3 +243,57 @@ main.wide { max-width: none; padding: 0; }
 .lang-chip.first { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-hi); }
 .lang-chip button { padding: 0 6px; border: 0; background: none; font-size: 14px; line-height: 1; color: inherit; }
 .lang-chip button:hover { background: rgba(255,255,255,.08); }
+
+/* --- library rows ---------------------------------------------------------- */
+.lib-help { display: flex; flex-wrap: wrap; gap: 8px 22px; color: var(--muted); font-size: 12.5px; margin: -8px 0 16px; }
+.lib-help b { color: var(--text); }
+.lib-help .star { color: var(--amber); }
+.lib-row { margin-top: 26px; }
+.lib-row h2 { margin: 0 0 10px; }
+.row-scroll { display: grid; grid-auto-flow: column; grid-auto-columns: 150px; gap: 12px; overflow-x: auto; padding-bottom: 10px; scroll-snap-type: x proximity; }
+.row-scroll::-webkit-scrollbar { height: 8px; } .row-scroll::-webkit-scrollbar-thumb { background: #333; border-radius: 4px; }
+.lib-card { scroll-snap-align: start; color: var(--text); min-width: 0; }
+.lib-card:hover { text-decoration: none; }
+.lib-card .art { position: relative; aspect-ratio: 2 / 3; border-radius: 7px; overflow: hidden; background: #1a1a1a; border: 1px solid var(--line); transition: border-color .15s; }
+.lib-card:hover .art { border-color: var(--accent-line); }
+.lib-card .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lib-card .noimg { display: grid; place-items: center; height: 100%; padding: 10px; text-align: center; color: var(--muted); font-size: 12px; }
+.lib-card .t { font-size: 12.5px; font-weight: 600; margin-top: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-card .y { font-size: 11.5px; color: var(--muted); }
+.lib-card .quick { position: absolute; top: 6px; right: 6px; display: flex; flex-direction: column; gap: 5px; opacity: 0; transition: opacity .15s; }
+.lib-card:hover .quick, .lib-card.pinned .quick, .lib-card.hidden .quick { opacity: 1; }
+.qbtn { width: 30px; height: 30px; padding: 0; justify-content: center; border-radius: 50%; background: rgba(0,0,0,.72); border: 1px solid rgba(255,255,255,.18); color: #ddd; font-size: 15px; }
+.qbtn:hover { background: rgba(0,0,0,.9); border-color: var(--accent-line); }
+.lib-card.pinned .qbtn.pin { color: var(--amber); border-color: var(--amber); }
+.lib-card.hidden .qbtn.hide { color: var(--bad); border-color: var(--bad); }
+.lib-card:not(.pinned):not(:hover) .qbtn.pin, .lib-card:not(.hidden):not(:hover) .qbtn.hide { visibility: hidden; }
+.lib-card .test { position: absolute; left: 6px; right: 6px; bottom: 6px; opacity: 0; transition: opacity .15s; }
+.lib-card .test button { width: 100%; justify-content: center; background: rgba(0,0,0,.78); border-color: rgba(255,255,255,.2); }
+.lib-card:hover .test { opacity: 1; }
+.lib-card .badge-pinned, .lib-card .badge-hidden { display: none; position: absolute; top: 6px; left: 6px; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+.lib-card.pinned .badge-pinned { display: block; background: var(--amber); color: #111; }
+.lib-card.hidden .badge-hidden { display: block; background: var(--bad-bg); color: #fff; }
+.lib-card.hidden img { filter: grayscale(1) brightness(.5); }
+.lib-card .open { position: absolute; left: 6px; right: 6px; bottom: 6px; text-align: center; font-size: 11.5px; padding: 5px; border-radius: 5px; background: rgba(0,0,0,.78); opacity: 0; transition: opacity .15s; }
+.lib-card:hover .open { opacity: 1; }
+
+/* --- tabs (show seasons) ------------------------------------------------------ */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0; }
+.tabs a { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: #1a1a1a; color: var(--muted); font-size: 12.5px; }
+.tabs a:hover { text-decoration: none; color: var(--text); border-color: #444; }
+.tabs a.current { border-color: var(--accent); color: var(--text-hi); background: var(--accent-soft); }
+
+/* --- versions ------------------------------------------------------------------ */
+.ver-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+.ver-card { background: var(--card-2); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; }
+.ver-card.active { border-color: var(--accent-line); box-shadow: 0 0 0 1px var(--accent-line) inset; }
+.ver-card .vh { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+.ver-card .vh h3 { position: relative; padding-left: 12px; font-size: 15px; color: var(--text-hi); }
+.ver-card .vh h3::before { content: ""; position: absolute; left: 0; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--accent); }
+.ver-card .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; flex: 1; align-content: flex-start; }
+.chip { font: 11.5px var(--mono); padding: 3px 8px; border-radius: 5px; background: #1a1a1a; border: 1px solid var(--line); color: #c8c8c8; }
+.chip.k { color: var(--accent-hi); border-color: var(--accent-line); background: var(--accent-soft); }
+.chip.out { color: #f0a0a0; } .chip.in { color: #a6e3b8; }
+.ver-card .vf { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--line); }
+.ver-card .vf form { display: inline-flex; gap: 6px; }
+.save-bar { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 12px 16px; margin-top: 4px; background: rgba(22,22,22,.96); border: 1px solid var(--line); border-radius: 8px; backdrop-filter: blur(6px); }

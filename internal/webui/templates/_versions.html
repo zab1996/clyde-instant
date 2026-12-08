@@ -1,16 +1,16 @@
 {{define "versions_table"}}
-<div class="table-wrap"><table>
-<tr><th>Name</th><th>Rules</th><th></th></tr>
-{{range .Rows}}<tr>
-  <td><b>{{.Name}}</b> {{if .Active}}<span class="pill accent">active</span>{{end}}</td>
-  <td class="muted">{{.Summary}}</td>
-  <td><div class="actions" style="justify-content:flex-end">
+<div class="ver-grid">
+{{range .Rows}}<div class="ver-card{{if .Active}} active{{end}}">
+  <div class="vh"><h3>{{.Name}}</h3>{{if .Active}}<span class="pill accent">active</span>{{end}}</div>
+  <div class="chips">{{range .Chips}}<span class="chip {{.Kind}}">{{.Text}}</span>{{end}}</div>
+  <div class="vf">
     <a class="btn small" href="/instant/versions/edit?name={{.Name}}">Edit</a>
     <form method="post" action="/instant/versions"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="return" value="{{$.Return}}">
       {{if not .Active}}<button class="small primary" name="action" value="activate">Make active</button>{{end}}
       <button class="small" name="action" value="duplicate">Duplicate</button>
       {{if not .Active}}<button class="small danger" name="action" value="delete" onclick="return confirm('Delete {{.Name}}?')">Delete</button>{{end}}
-    </form></div></td>
-</tr>{{end}}
-</table></div>
+    </form>
+  </div>
+</div>{{end}}
+</div>
 {{end}}

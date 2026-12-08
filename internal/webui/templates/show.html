@@ -1,11 +1,10 @@
 {{define "content"}}
-<p><a href="/instant/library">← Library</a></p>
-<h1>{{.Show.Title}}{{if .Show.Year}} <span class="muted" style="font-weight:400">({{.Show.Year}})</span>{{end}}</h1>
-<p class="sub">{{if .Show.Studio}}{{.Show.Studio}} · {{end}}{{len .Show.Seasons}} seasons{{if .Show.IMDbID}} · <span class="mono">{{.Show.IMDbID}}</span>{{end}}</p>
+<div class="page-head"><h1>{{.Show.Title}}{{if .Show.Year}} <span class="muted" style="font-weight:400">({{.Show.Year}})</span>{{end}}</h1>
+<p class="page-sub"><a href="/instant/library">← Library</a> · {{if .Show.Studio}}{{.Show.Studio}} · {{end}}{{len .Show.Seasons}} seasons{{if .Show.IMDbID}} · <span class="mono">{{.Show.IMDbID}}</span>{{end}}</p></div>
 {{if .Show.Summary}}<p style="max-width:760px">{{.Show.Summary}}</p>{{end}}
-<ol class="steps" style="margin-top:16px">
-{{range .Show.Seasons}}<li class="{{if eq .Number $.Season}}current{{end}}"><a href="?season={{.Number}}">{{.Title}}</a></li>{{end}}
-</ol>
+<nav class="tabs">
+{{range .Show.Seasons}}<a class="{{if eq .Number $.Season}}current{{end}}" href="?season={{.Number}}">{{.Title}}</a>{{end}}
+</nav>
 {{if .Episodes}}<div class="table-wrap"><table>
 <tr><th class="num">#</th><th>Episode</th><th>Aired</th><th></th></tr>
 {{range .Episodes}}<tr>
@@ -14,7 +13,7 @@
   <td class="muted">{{.Released}}</td>
   <td><form method="post" action="/instant/library">
     <input type="hidden" name="tmdb" value="{{.ID}}"><input type="hidden" name="return" value="/instant/show/{{$.Show.TMDBID}}?season={{$.Season}}">
-    <button class="small" name="action" value="resolve_episode" title="Pick a release now and show why">Resolve</button>
+    <button class="small" name="action" value="resolve_episode" title="Find a release now and show why it was picked">▶ Test play</button>
   </form></td>
 </tr>{{end}}
 </table></div>{{else}}<p class="muted">No aired episodes in this season.</p>{{end}}
