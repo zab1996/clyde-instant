@@ -92,6 +92,19 @@
   </div></td>
 </tr>{{end}}
 </table></div>{{else if not .EditUsenet}}<div class="panel-body"><p class="muted">No Usenet provider yet.</p></div>{{end}}
+{{if and .C.Usenet (not .EditUsenet)}}
+<form method="post" action="/instant/settings/usenet_mode" style="border-top:1px solid var(--line)">
+<input type="hidden" name="return" value="{{.Return}}">
+<div class="panel-body"><div class="fields">
+  <div><label>Using several providers</label><select name="usenet_mode">
+    <option value="" {{if eq .C.UsenetMode ""}}selected{{end}}>Balanced (faster providers get more)</option>
+    <option value="priority" {{if eq .C.UsenetMode "priority"}}selected{{end}}>Priority order</option></select></div>
+  <div class="wide help" style="margin-top:0">Balanced measures each provider's speed while streaming and sends it a matching share of articles, so two providers together beat the faster one alone.
+    Priority order fills the lowest priority number first and only overflows to the next. Backfill providers are only ever asked for missing articles.</div>
+</div></div>
+<div class="panel-foot"><button class="primary small">Save</button></div>
+</form>
+{{end}}
 {{with .EditUsenet}}
 <form method="post" action="/instant/settings/usenet" style="border-top:1px solid var(--line)">
 <input type="hidden" name="return" value="{{$.Return}}"><input type="hidden" name="id" value="{{.ID}}">
@@ -104,7 +117,7 @@
   <div><label>Connections</label><input type="number" name="connections" min="1" value="{{.Connections}}">
     <div class="help">At most what your plan allows.</div></div>
   <div><label>Priority</label><input type="number" name="priority" value="{{.Priority}}">
-    <div class="help">Lower is tried first. Equal priorities share the load.</div></div>
+    <div class="help">Used in Priority order mode: lower is filled first.</div></div>
   <div class="wide" style="display:grid;gap:8px">
     <div class="check"><input type="checkbox" id="u_tls" name="tls" {{if .TLS}}checked{{end}}><label for="u_tls">TLS (usually port 563)</label></div>
     <div class="check"><input type="checkbox" id="u_backfill" name="backfill" {{if .Backfill}}checked{{end}}><label for="u_backfill">Backfill (block account)</label></div>

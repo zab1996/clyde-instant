@@ -23,6 +23,11 @@ type Config struct {
 	Playback Playback          `json:"playback"`
 	Keys     map[string]string `json:"keys"` // tmdb, torbox, realdebrid
 	Usenet   []UsenetProvider  `json:"usenet_providers"`
+	// UsenetMode is how articles are spread over the main providers:
+	// "" balanced (speed-aware: faster providers get more requests) or
+	// "priority" (the lowest priority number with a free connection first,
+	// overflow to the next).
+	UsenetMode string `json:"usenet_mode,omitempty"`
 	Subs     Subtitles         `json:"opensubtitles"`
 	Indexers []Indexer         `json:"indexers"`
 	// SetupDone is set when the setup wizard finishes. Until then the web

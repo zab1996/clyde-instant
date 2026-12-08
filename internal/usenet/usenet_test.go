@@ -210,3 +210,32 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 	t.Fatal("timed out")
 }
+
+func TestReadaheadFollowsReadRate(t *testing.T) {
+	part := int64(750_000)
+	f := &SegFile{part: part, now: nil}
+	clock := time.Unix(0, 0)
+	f.now = func() time.Time { return clock }
+	if got := f.Readahead(); got != minReadahead {
+		t.Fatalf("before any read: %d, want %d", got, minReadahead)
+	}
+	feed := func(bytesPerSec int, seconds int) {
+		for range seconds * 4 {
+			f.observe(bytesPerSec / 4)
+			clock = clock.Add(250 * time.Millisecond)
+		}
+	}
+	feed(100_000, 10) // a trickle: the floor holds
+	if got := f.Readahead(); got != minReadahead {
+		t.Fatalf("slow reads: %d, want %d", got, minReadahead)
+	}
+	f.rate = 0
+	feed(1_000_000, 20) // ~8 Mbit/s web release: 30 s ahead is 40 articles
+	if got := f.Readahead(); got < 36 || got > 44 {
+		t.Fatalf("1 MB/s: %d articles, want about 40", got)
+	}
+	feed(10_000_000, 30) // 4K remux: capped by memory
+	if got, max := f.Readahead(), int(maxAheadBytes/part); got != max {
+		t.Fatalf("10 MB/s: %d articles, want the cap %d", got, max)
+	}
+}

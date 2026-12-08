@@ -71,7 +71,7 @@ func newUsenetSource(ctx context.Context, cfg *config.Store) (*usenetSource, err
 		return nil, err
 	}
 	u := &usenetSource{cfg: cfg, pool: usenet.NewPool(articleCacheBytes), srv: srv}
-	if err := u.pool.Configure(ctx, cfg.Get().Usenet); err != nil {
+	if err := u.pool.Configure(ctx, cfg.Get().Usenet, cfg.Get().UsenetMode); err != nil {
 		return nil, err
 	}
 	st := cfg.Get().Storage
@@ -84,8 +84,8 @@ func newUsenetSource(ctx context.Context, cfg *config.Store) (*usenetSource, err
 				slogWarn("usenet disk cache", err)
 			}
 		}
-		if fmt.Sprint(old.Usenet) != fmt.Sprint(cur.Usenet) {
-			if err := u.pool.Configure(ctx, cur.Usenet); err != nil {
+		if fmt.Sprint(old.Usenet) != fmt.Sprint(cur.Usenet) || old.UsenetMode != cur.UsenetMode {
+			if err := u.pool.Configure(ctx, cur.Usenet, cur.UsenetMode); err != nil {
 				slogWarn("usenet providers", err)
 			}
 		}

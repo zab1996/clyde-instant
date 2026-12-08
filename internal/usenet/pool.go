@@ -35,9 +35,9 @@ type Article struct {
 	Name     string // file name from =ybegin (real even when the subject is obfuscated)
 }
 
-// Pool fetches articles. Main providers are tried in priority order (equal
-// priorities share the load); backfill providers only when every main
-// provider answered "no such article".
+// Pool fetches articles. Main providers share the load by measured speed
+// (balanced) or are filled in priority order; backfill providers are asked
+// only when every main provider answered "no such article".
 type Pool struct {
 	mu     sync.RWMutex
 	client *nntppool.Client
@@ -59,8 +59,9 @@ func (p *Pool) ConfigureCache(dir string, maxGB int) error {
 func (p *Pool) CacheUsed() (used, max int64) { return p.disk.Used() }
 
 // Configure replaces the providers. In-flight fetches on the old client
-// finish or fail; new fetches use the new one.
-func (p *Pool) Configure(ctx context.Context, providers []config.UsenetProvider) error {
+// finish or fail; new fetches use the new one. mode "priority" fills
+// providers in priority order; anything else balances by measured speed.
+func (p *Pool) Configure(ctx context.Context, providers []config.UsenetProvider, mode string) error {
 	var list []config.UsenetProvider
 	for _, pr := range providers {
 		if pr.Enabled {
@@ -85,8 +86,12 @@ func (p *Pool) Configure(ctx context.Context, providers []config.UsenetProvider)
 			}
 			cfgs = append(cfgs, c)
 		}
+		opts := []nntppool.ClientOption{nntppool.WithDispatchStrategy(nntppool.DispatchRoundRobin), nntppool.WithSpeedAwareDispatch(true)}
+		if mode == "priority" {
+			opts = []nntppool.ClientOption{nntppool.WithDispatchStrategy(nntppool.DispatchFIFO)}
+		}
 		var err error
-		if next, err = nntppool.NewClient(context.WithoutCancel(ctx), cfgs); err != nil {
+		if next, err = nntppool.NewClient(context.WithoutCancel(ctx), cfgs, opts...); err != nil {
 			return fmt.Errorf("usenet pool: %w", err)
 		}
 	}
@@ -97,7 +102,7 @@ func (p *Pool) Configure(ctx context.Context, providers []config.UsenetProvider)
 	if old != nil {
 		go old.Close()
 	}
-	slog.Info("usenet providers configured", "providers", len(list))
+	slog.Info("usenet providers configured", "providers", len(list), "mode", map[bool]string{true: "priority", false: "balanced"}[mode == "priority"])
 	return nil
 }
 

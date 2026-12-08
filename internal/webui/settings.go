@@ -297,6 +297,15 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		msg, err = s.saveUsenet(r)
 	case "indexers":
 		msg, err = s.saveIndexer(r)
+	case "usenet_mode":
+		err = s.Config.Update(func(c *config.Config) error {
+			c.UsenetMode = ""
+			if r.FormValue("usenet_mode") == "priority" {
+				c.UsenetMode = "priority"
+			}
+			return nil
+		})
+		msg = "Usenet mode saved"
 	case "subtitles":
 		err = s.Config.Update(func(c *config.Config) error {
 			c.Subs = keepSubSecrets(subsFromForm(r), c.Subs, r)

@@ -6,11 +6,20 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 )
 
-// readahead is how many articles past a read are fetched in the background
-// (about 6 MB with typical 750 KB articles).
-const readahead = 8
+// Readahead follows the player: it keeps about aheadSeconds of what the
+// player reads per second in flight, never fewer than minReadahead articles
+// (about 6 MB with typical 750 KB articles) and never more than
+// maxAheadBytes per file, so a 4K remux reads far ahead and a 1080p web
+// release does not hold memory it does not need.
+const (
+	minReadahead  = 8
+	aheadSeconds  = 30
+	maxAheadBytes = 64 << 20
+	rateWindow    = 2 * time.Second
+)
 
 // fetcher is what a segment file reads articles through (the Pool, or a
 // fake in tests).
@@ -33,6 +42,12 @@ type SegFile struct {
 	begin map[int]int64 // known start offsets by segment index
 	lens  map[int]int64
 	ahead map[int]bool // readahead already started
+
+	// read rate, for the readahead depth
+	winStart time.Time
+	winBytes int64
+	rate     float64 // bytes per second, smoothed
+	now      func() time.Time
 }
 
 // OpenSegFile reads the first article to learn the file's layout.
@@ -125,6 +140,7 @@ func (f *SegFile) ReadAtContext(ctx context.Context, p []byte, off int64) (int, 
 		off += int64(c)
 		last = i
 	}
+	f.observe(n)
 	if last >= 0 {
 		f.prefetch(last + 1)
 	}
@@ -134,9 +150,43 @@ func (f *SegFile) ReadAtContext(ctx context.Context, p []byte, off int64) (int, 
 	return n, nil
 }
 
+// observe counts bytes handed to the player and updates the read rate once
+// per window (smoothed, so one burst does not swing it).
+func (f *SegFile) observe(n int) {
+	now := time.Now()
+	if f.now != nil {
+		now = f.now()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.winStart.IsZero() {
+		f.winStart = now
+	}
+	f.winBytes += int64(n)
+	if el := now.Sub(f.winStart); el >= rateWindow {
+		inst := float64(f.winBytes) / el.Seconds()
+		if f.rate == 0 {
+			f.rate = inst
+		} else {
+			f.rate = 0.7*f.rate + 0.3*inst
+		}
+		f.winStart, f.winBytes = now, 0
+	}
+}
+
+// Readahead is how many articles are fetched past a read right now.
+func (f *SegFile) Readahead() int {
+	f.mu.Lock()
+	rate := f.rate
+	f.mu.Unlock()
+	n := int(rate * aheadSeconds / float64(f.part))
+	return max(minReadahead, min(n, int(maxAheadBytes/f.part)))
+}
+
 // prefetch fetches the next articles in the background, once each.
 func (f *SegFile) prefetch(from int) {
-	for i := from; i < from+readahead && i < len(f.segs); i++ {
+	depth := f.Readahead()
+	for i := from; i < from+depth && i < len(f.segs); i++ {
 		f.mu.Lock()
 		started := f.ahead[i]
 		f.ahead[i] = true
