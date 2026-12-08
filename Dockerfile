@@ -7,8 +7,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
+# The key OpenSubtitles.com gave this app (optional): users then need only a login.
+ARG OPENSUBTITLES_APP_KEY=
 RUN CGO_ENABLED=1 go build -trimpath \
-      -ldflags "-s -w -X github.com/zab1996/clyde-instant/internal/webui.AppVersion=${VERSION}" \
+      -ldflags "-s -w -X github.com/zab1996/clyde-instant/internal/webui.AppVersion=${VERSION} -X github.com/zab1996/clyde-instant/internal/config.OpenSubtitlesAppKey=${OPENSUBTITLES_APP_KEY}" \
       -o /out/clyde-instant ./cmd/clyde-instant
 
 FROM debian:bookworm-slim

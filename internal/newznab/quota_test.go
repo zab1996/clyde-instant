@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/config"
@@ -82,5 +83,21 @@ func TestAPILimitsAreLearned(t *testing.T) {
 	}
 	if st.Daily != 100 || st.Today < 100 {
 		t.Fatalf("stat %+v, want limit 100 learned and 100 used", st)
+	}
+}
+
+// DrunkenSlug says what was used, not how much there is.
+func TestUsageWithoutALimit(t *testing.T) {
+	used, limit, _, ok := apiLimits([]byte(`<rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel><newznab:apilimits apiCurrent="35" grabCurrent="2"/></channel></rss>`))
+	if !ok || used != 35 || limit != 0 {
+		t.Fatalf("read %d of %d, %v", used, limit, ok)
+	}
+	s := budget.NewRegistry().Register("x", budget.Rule{Daily: 36})
+	s.Report(used, limit, time.Time{})
+	if err := s.Take(context.Background()); err != nil {
+		t.Errorf("one hit is left: %v", err)
+	}
+	if err := s.Take(context.Background()); err == nil {
+		t.Error("the limit set in Settings must count what was used elsewhere")
 	}
 }

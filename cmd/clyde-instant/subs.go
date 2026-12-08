@@ -23,11 +23,11 @@ type subtitleHooks struct {
 	svc *subtitles.Service
 
 	mu       sync.Mutex
-	inflight map[int]chan struct{} // by catalogue id
+	inflight map[*catalog.Movie]chan struct{}
 }
 
 func newSubtitleHooks(od *onDemand) *subtitleHooks {
-	return &subtitleHooks{od: od, inflight: map[int]chan struct{}{},
+	return &subtitleHooks{od: od, inflight: map[*catalog.Movie]chan struct{}{},
 		svc: &subtitles.Service{Dir: filepath.Join(od.dataDir, "subtitles"), Settings: func() config.Subtitles { return od.cfg.Get().Subs }}}
 }
 
@@ -76,14 +76,14 @@ func (h *subtitleHooks) playStarting(ctx context.Context, m *catalog.Movie) {
 		return
 	}
 	h.mu.Lock()
-	done, running := h.inflight[m.ID]
+	done, running := h.inflight[m]
 	if !running {
 		done = make(chan struct{})
-		h.inflight[m.ID] = done
+		h.inflight[m] = done
 		go func() {
 			defer func() {
 				h.mu.Lock()
-				delete(h.inflight, m.ID)
+				delete(h.inflight, m)
 				h.mu.Unlock()
 				close(done)
 			}()

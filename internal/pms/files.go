@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+
+	"github.com/zab1996/clyde-instant/internal/compat"
 )
 
 // The bytes a client plays: the media part and downloaded subtitles.
@@ -14,6 +16,9 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 	m := s.movieByPath(w, r)
 	if m == nil {
 		return
+	}
+	if v := s.tagged(m.ID, r.PathValue("ts")); v != nil {
+		m = v // the file this player was given, whatever its viewer has now
 	}
 	// Clients read the part directly only when they direct play it.
 	key := clientKey(r)
@@ -27,17 +32,17 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 		err := proxyRange(w, r, m.StreamURL())
 		if err != nil && s.Refresh != nil && r.Context().Err() == nil {
 			// Same-release failover: a fresh link for the same file.
-			slog.Warn("stream failed; getting a fresh link for the same release", "movie", m.Title, "err", err)
+			slog.Warn("stream failed; getting a fresh link for the same release", "title", m.DisplayTitle(), "err", err)
 			if rerr := s.Refresh(r.Context(), m); rerr == nil {
 				s.sessions.touch(r, m, nil)
 				err = proxyRange(w, r, m.StreamURL())
 			} else {
-				slog.Warn("failover failed", "movie", m.Title, "err", rerr)
+				slog.Warn("failover failed", "title", m.DisplayTitle(), "err", rerr)
 			}
 		}
 		if err != nil {
 			if r.Context().Err() == nil {
-				slog.Warn("upstream read failed", "movie", m.Title, "err", err)
+				slog.Warn("upstream read failed", "title", m.DisplayTitle(), "err", err)
 			}
 			http.Error(w, err.Error(), http.StatusBadGateway)
 		}
@@ -71,6 +76,15 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 	}
 	scs := m.Sidecars()
 	k := id%100 - sidecarBase
+	if k >= len(scs) {
+		// The request may not say it comes from a browser, or the reverse.
+		for _, class := range []compat.Class{compat.Browser, compat.Native} {
+			if v := s.tagged(m.ID, viewKey{m.ID, s.viewerVersion(r.Context()), class}.tag()); v != nil && k < len(v.Sidecars()) {
+				scs = v.Sidecars()
+				break
+			}
+		}
+	}
 	if k >= len(scs) {
 		http.NotFound(w, r)
 		return

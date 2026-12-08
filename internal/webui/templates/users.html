@@ -1,0 +1,24 @@
+{{define "content"}}
+{{$u := .U}}{{$d := .Rows}}
+<div class="page-head"><h1>Users</h1>
+<p class="page-sub">What each person gets in Plex: the Version their films and shows are picked with, and the rows of their libraries. People are you and the members of your Plex Home.</p></div>
+<nav class="tabs" aria-label="Person">
+  <a class="{{if not $d.User}}current{{end}}" href="/instant/users">Everyone</a>
+  {{range $d.Tabs}}<a class="{{if eq .ID $d.User}}current{{end}}" href="/instant/users?user={{.ID}}">{{.Name}}{{if .Version}} <span class="pill accent">{{.Version}}</span>{{end}}{{if .Own}} <span class="pill">own rows</span>{{end}}</a>{{end}}
+</nav>
+<form method="post" action="/instant/users/version" class="panel">
+<input type="hidden" name="user" value="{{$d.User}}">
+<div class="panel-head"><h2>Version</h2></div>
+<div class="panel-body"><div class="fields"><div>
+  <label for="user_version">{{if $d.User}}{{$d.UserName}} plays with{{else}}Everyone plays with{{end}}</label>
+  <select id="user_version" name="version">
+    {{if $d.User}}<option value="" {{if not $u.Own}}selected{{end}}>Same as everyone ({{$u.Active}})</option>{{end}}
+    {{range $u.Versions}}<option value="{{.}}" {{if $d.User}}{{if eq . $u.Own}}selected{{end}}{{else if eq . $u.Active}}selected{{end}}>{{.}}</option>{{end}}
+  </select>
+  <div class="help">{{if $d.User}}Applies to the next title {{$d.UserName}} opens. Two people can watch the same title with different Versions; it is searched only once.{{else}}The active Version: for everyone without one of their own.{{end}} Make and edit them under <a href="/instant/versions">Versions</a>.</div>
+</div></div></div>
+<div class="panel-foot"><button class="primary">Save Version</button></div>
+</form>
+<h2 style="margin-top:26px">Library rows</h2>
+{{template "rows_section" .}}
+{{end}}

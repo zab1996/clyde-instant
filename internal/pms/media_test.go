@@ -67,7 +67,7 @@ func TestOutdatedReleaseIsPickedAgain(t *testing.T) {
 	if resolves != 1 {
 		t.Fatalf("%d resolves after the Versions changed, want 1", resolves)
 	}
-	s.sessions.touch(httptest.NewRequest("GET", "/x?X-Plex-Client-Identifier=tv", nil), cat.Movie(1), nil)
+	s.sessions.touch(httptest.NewRequest("GET", "/x?X-Plex-Client-Identifier=tv", nil), s.view(context.Background(), cat.Movie(1)), nil)
 	open(s, "Plex+for+Windows", "Windows")
 	if resolves != 1 {
 		t.Error("the file changed under a viewer")

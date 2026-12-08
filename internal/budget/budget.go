@@ -173,21 +173,21 @@ func (s *Service) dailyLocked() int {
 // indexer's apilimits: hits used and allowed in its window). Our count is
 // raised to match, its limit is used when none is set, and when the limit
 // is reached the service is paused until resetAt (or the next UTC
-// midnight when it does not say).
+// midnight when it does not say). limit 0: it only says what was used, so a
+// limit set in Settings counts everything that uses the account.
 func (s *Service) Report(used, limit int, resetAt time.Time) {
-	if limit <= 0 {
-		return
-	}
 	now := time.Now()
 	s.mu.Lock()
 	s.rollLocked(now)
-	s.learned = limit
+	if limit > 0 {
+		s.learned = limit
+	}
 	if used > s.count {
 		s.count = used
 	}
 	s.mu.Unlock()
 	s.reg.dirty()
-	if used >= limit {
+	if limit > 0 && used >= limit {
 		if !resetAt.After(now) {
 			resetAt = nextMidnight(now)
 		}

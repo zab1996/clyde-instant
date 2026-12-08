@@ -410,7 +410,7 @@ func TestLogsJSONMatchesThePage(t *testing.T) {
 
 func TestLibraryRowsSettings(t *testing.T) {
 	s, _, h, cookie := newTest(t)
-	ret := "/instant/settings?section=rows"
+	ret := "/instant/users"
 	rows := func() []config.LibraryRow { return s.Config.Get().RowsFor("tv") }
 	n := len(rows())
 	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"add"},

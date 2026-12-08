@@ -20,6 +20,9 @@ func viewer(ctx context.Context) int64 {
 	return id
 }
 
+// ViewerID is the plex.tv account a request (context) is for, 0 when unknown.
+func ViewerID(ctx context.Context) int64 { return viewer(ctx) }
+
 // continueLimit caps the Continue Watching row.
 const continueLimit = 20
 

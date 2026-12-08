@@ -23,10 +23,13 @@ type clips struct {
 	files  map[string]string // release -> file
 	order  []string
 	opened []string
+
+	searches int
 }
 
 func (*clips) Ready() bool { return true }
 func (c *clips) Search(context.Context, resolve.Movie) ([]scrape.Result, error) {
+	c.searches++
 	var out []scrape.Result
 	for _, title := range c.order {
 		out = append(out, scrape.Result{Title: title, SizeGB: 4, Source: "Geek", NZBURL: title})
@@ -57,11 +60,16 @@ func openInBrowser(t *testing.T, od *onDemand) string {
 	t.Helper()
 	m := &catalog.Movie{ID: 1, TMDBID: 1, IMDbID: "tt1", Title: "Whalefall", Year: 2026, Runtime: 100}
 	m.SetStream("", catalog.Placeholder(100))
-	s := &pms.Server{Catalog: catalog.New(m), Resolve: od.resolve, DirectPlayOnly: func() bool { return true },
+	release := ""
+	resolve := func(ctx context.Context, v *catalog.Movie) error {
+		err := od.resolve(ctx, v)
+		release, _ = v.Origin()
+		return err
+	}
+	s := &pms.Server{Catalog: catalog.New(m), Resolve: resolve, DirectPlayOnly: func() bool { return true },
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	req := httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Token=t&X-Plex-Product=Plex+Web&X-Plex-Platform=Firefox", nil)
 	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
-	release, _ := m.Origin()
 	return release
 }
 
@@ -142,4 +150,43 @@ func TestBrowserStopsTryingReleasesOfUnknownAudio(t *testing.T) {
 			t.Errorf("plays %q after trying %s", got, strings.Join(c.opened, ", "))
 		}
 	})
+}
+
+// Two people with different Versions: one search, two picks, each their own.
+func TestViewersShareTheSearchNotThePick(t *testing.T) {
+	file := clip(t, "aac")
+	c := &clips{files: map[string]string{}, order: []string{"Whalefall.2026.1080p.BluRay.x264-AAA", "Whalefall.2026.2160p.WEB-DL.x264-BBB"}}
+	for _, o := range c.order {
+		c.files[o] = file
+	}
+	od := testApp(t)
+	od.resolver.Usenet = c
+	must(t, od.SaveVersion("HD", rank.Version{"max_resolution": "1080p", "resolution_wanted": "=="}))
+	must(t, od.SaveVersion("UHD", rank.Version{"max_resolution": "2160p", "resolution_wanted": "=="}))
+	must(t, od.SetActiveVersion("HD"))
+	must(t, od.cfg.Update(func(c *config.Config) error { c.UserVersions = map[string]string{"2": "UHD"}; return nil }))
+
+	m := &catalog.Movie{ID: 1, TMDBID: 1, IMDbID: "tt1", Title: "Whalefall", Year: 2026, Runtime: 100}
+	m.SetStream("", catalog.Placeholder(100))
+	got := map[int64]string{}
+	s := &pms.Server{Catalog: catalog.New(m), VersionFor: od.versionName,
+		Resolve: func(ctx context.Context, v *catalog.Movie) error {
+			err := od.resolve(ctx, v)
+			got[pms.ViewerID(ctx)], _ = v.Origin()
+			return err
+		},
+		Viewer:    func(_ context.Context, token string) int64 { return map[string]int64{"a": 1, "b": 2, "c": 3}[token] },
+		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
+	for _, token := range []string{"a", "b", "c", "a", "b"} {
+		s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Token="+token, nil))
+	}
+	if got[1] != c.order[0] || got[2] != c.order[1] {
+		t.Errorf("picks: %v", got)
+	}
+	if _, asked := got[3]; asked {
+		t.Error("someone with the same Version should get the pick that is there")
+	}
+	if c.searches != 1 || len(c.opened) != 2 {
+		t.Errorf("%d searches, opened %v; want one search and one file each", c.searches, c.opened)
+	}
 }

@@ -48,7 +48,7 @@ func main() {
 	name := flag.String("name", "Clyde Instant", "first run only: server name shown in Plex apps")
 	claim := flag.String("claim", os.Getenv("CLYDE_INSTANT_CLAIM"), "plex.tv/claim token (optional: the web UI claims the server when you sign in)")
 	product := flag.String("plex-product", plextv.DefaultProduct, "first run only: product name registered with plex.tv (Plex apps only list \"Plex Media Server\")")
-	versionName := flag.String("version", "1080p", "cli_debrid Version used to pick releases until one is chosen in the web UI")
+	versionName := flag.String("version", "1080p", "Version used to pick releases until one is chosen in the web UI")
 	debug := flag.Bool("debug", false, "log every request")
 	flag.Parse()
 
@@ -205,6 +205,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		DirectPlayOnly:      func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
 		ConvertBrowserAudio: func() bool { return cfgStore.Get().Playback.ConvertBrowserAudio },
 		AudioLanguage:       od.audioLanguage,
+		VersionFor:          od.versionName,
 	}
 
 	republish := make(chan struct{}, 1)

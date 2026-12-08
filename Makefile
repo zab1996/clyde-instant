@@ -1,5 +1,6 @@
 VERSION ?= dev
-LDFLAGS := -s -w -X github.com/zab1996/clyde-instant/internal/webui.AppVersion=$(VERSION)
+LDFLAGS := -s -w -X github.com/zab1996/clyde-instant/internal/webui.AppVersion=$(VERSION) \
+	-X github.com/zab1996/clyde-instant/internal/config.OpenSubtitlesAppKey=$(OPENSUBTITLES_APP_KEY)
 
 .PHONY: build test check preview image
 
@@ -23,4 +24,4 @@ preview:
 	go run -tags uipreview ./cmd/uipreview
 
 image:
-	docker build --build-arg VERSION=$(VERSION) -t ghcr.io/zab1996/clyde-instant:$(VERSION) .
+	docker build --build-arg VERSION=$(VERSION) --build-arg OPENSUBTITLES_APP_KEY=$(OPENSUBTITLES_APP_KEY) -t ghcr.io/zab1996/clyde-instant:$(VERSION) .

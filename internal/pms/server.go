@@ -74,8 +74,15 @@ type Server struct {
 	// ConvertBrowserAudio, when it reports true, lets browsers have sound
 	// they cannot decode converted to AAC, also with DirectPlayOnly.
 	ConvertBrowserAudio func() bool
-	// AudioLanguage is the language viewers want (the Version's); optional.
-	AudioLanguage func() string
+	// AudioLanguage is the language the viewer wants (their Version's);
+	// optional.
+	AudioLanguage func(ctx context.Context) string
+
+	// VersionFor is the Version the viewer of a request has; optional.
+	VersionFor func(ctx context.Context) string
+
+	vmu   sync.Mutex
+	views map[viewKey]*view
 
 	mu         sync.Mutex
 	playQueues map[int]*playQueue

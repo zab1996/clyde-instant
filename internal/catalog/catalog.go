@@ -58,7 +58,8 @@ type Movie struct {
 // Pick says what the current release was chosen with.
 type Pick struct {
 	Client   string // "browser" when narrowed to what a browser plays, "" any app
-	Version  string // the Version it passed (a fallback when the active one had nothing)
+	Asked    string // the Version the viewer has
+	Version  string // the Version it passed (a fallback when that one had nothing)
 	Revision int    // of the owner's Versions at that time
 }
 
@@ -74,6 +75,27 @@ func (m *Movie) Pick() Pick {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.pick
+}
+
+// View is a copy of the title's details without a release: what one kind of
+// viewer plays is kept apart from the others'.
+func (m *Movie) View() *Movie {
+	v := &Movie{ID: m.ID, TMDBID: m.TMDBID, Title: m.Title, Year: m.Year, Summary: m.Summary, Tagline: m.Tagline,
+		ContentRating: m.ContentRating, Studio: m.Studio, Released: m.Released, Genres: m.Genres, Poster: m.Poster, Art: m.Art,
+		File: m.File, AddedAt: m.AddedAt, IMDbID: m.IMDbID, Runtime: m.Runtime, OriginalLanguage: m.OriginalLanguage,
+		AvailableFrom: m.AvailableFrom, PosterPath: m.PosterPath, ArtPath: m.ArtPath, Show: m.Show, Season: m.Season, Number: m.Number}
+	v.Media = Placeholder(m.Runtime)
+	return v
+}
+
+// TakeStream takes over from's release, media info and subtitles.
+func (m *Movie) TakeStream(from *Movie) {
+	from.mu.RLock()
+	media, url, release, provider, sidecars, pick := from.Media, from.streamURL, from.release, from.provider, from.sidecars, from.pick
+	from.mu.RUnlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Media, m.streamURL, m.release, m.provider, m.sidecars, m.pick = media, url, release, provider, sidecars, pick
 }
 
 // DisplayTitle names the item on its own: an episode with its show and

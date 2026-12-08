@@ -1,0 +1,422 @@
+{
+  "1080p": {
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 5,
+    "enable_hdr": false,
+    "enable_spanish_episode_parsing": false,
+    "fallback_version": "720 and below",
+    "filter_in": [],
+    "filter_out": [
+      {
+        "pattern": "й",
+        "source": "both"
+      },
+      {
+        "pattern": "я",
+        "source": "both"
+      },
+      {
+        "pattern": "д",
+        "source": "both"
+      },
+      {
+        "pattern": "г",
+        "source": "both"
+      },
+      {
+        "pattern": "ё",
+        "source": "both"
+      },
+      {
+        "pattern": "ж",
+        "source": "both"
+      },
+      {
+        "pattern": "ф",
+        "source": "both"
+      },
+      {
+        "pattern": "Ц",
+        "source": "both"
+      },
+      {
+        "pattern": "Telesync",
+        "source": "both"
+      },
+      {
+        "pattern": "HD-TS",
+        "source": "both"
+      },
+      {
+        "pattern": "\\.TS\\.",
+        "source": "both"
+      },
+      {
+        "pattern": "\\.CAM\\.",
+        "source": "both"
+      },
+      {
+        "pattern": "HDCAM",
+        "source": "both"
+      },
+      {
+        "pattern": "Telecine",
+        "source": "both"
+      },
+      {
+        "pattern": "(?i)\\bHDTS\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "HDTC",
+        "source": "both"
+      },
+      {
+        "pattern": "READNFO",
+        "source": "both"
+      },
+      {
+        "pattern": "bilibili",
+        "source": "both"
+      },
+      {
+        "pattern": "HINDI",
+        "source": "both"
+      },
+      {
+        "pattern": "DoVi",
+        "source": "both"
+      },
+      {
+        "pattern": "dem3nt3",
+        "source": "both"
+      },
+      {
+        "pattern": "\\bAV1\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264))|WEBRip|BDRip|HDRip|DVDRip|HDTV\\.(?:x264|XviD)|BluRay\\.x264|p\\.BluRay\\.DTS",
+        "source": "realdebrid"
+      },
+      {
+        "pattern": "(?i).*\\bTS\\b$",
+        "source": "both"
+      },
+      {
+        "pattern": "\\b(?:3D[ ._-]*(?:H?SBS|H?OU|TAB|FULL|HALF|BluRay|BDRip|WEB|MVC|\\d{3,4}p)|H-?SBS|Half[ ._-]?(?:SBS|OU)|Full[ ._-]?(?:SBS|OU)|AI3D|MVC)\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "\\bDCP[ ._-]?Rip\\b",
+        "source": "both"
+      }
+    ],
+    "foreign_language_penalty": 100,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": 18,
+    "max_resolution": "1080p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 1,
+    "min_size_gb": 0.4,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+      [
+        "(?i)audio.?description",
+        500
+      ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "==",
+    "resolution_weight": 1,
+    "similarity_threshold": 0.75,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "year_match_weight": 3,
+    "enable_scraper_priorities": false
+  },
+  "4k": {
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 1,
+    "enable_hdr": false,
+    "enable_spanish_episode_parsing": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [
+      {
+        "pattern": "й",
+        "source": "both"
+      },
+      {
+        "pattern": "я",
+        "source": "both"
+      },
+      {
+        "pattern": "д",
+        "source": "both"
+      },
+      {
+        "pattern": "г",
+        "source": "both"
+      },
+      {
+        "pattern": "ё",
+        "source": "both"
+      },
+      {
+        "pattern": "ж",
+        "source": "both"
+      },
+      {
+        "pattern": "ф",
+        "source": "both"
+      },
+      {
+        "pattern": "Ц",
+        "source": "both"
+      },
+      {
+        "pattern": "Telesync",
+        "source": "both"
+      },
+      {
+        "pattern": "(?i)\\bHDTS\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "HD-TS",
+        "source": "both"
+      },
+      {
+        "pattern": "\\.TS\\.",
+        "source": "both"
+      },
+      {
+        "pattern": "\\.CAM\\.",
+        "source": "both"
+      },
+      {
+        "pattern": "HDCAM",
+        "source": "both"
+      },
+      {
+        "pattern": "Telecine",
+        "source": "both"
+      },
+      {
+        "pattern": "(?i).*\\bTS\\b$",
+        "source": "both"
+      },
+      {
+        "pattern": "HDTC",
+        "source": "both"
+      },
+      {
+        "pattern": "READNFO",
+        "source": "both"
+      },
+      {
+        "pattern": "bilibili",
+        "source": "both"
+      },
+      {
+        "pattern": "HINDI",
+        "source": "both"
+      },
+      {
+        "pattern": "DoVi",
+        "source": "both"
+      },
+      {
+        "pattern": "dem3nt3",
+        "source": "both"
+      },
+      {
+        "pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264))|WEBRip|BDRip|HDRip|DVDRip|HDTV\\.(?:x264|XviD)|BluRay\\.x264|p\\.BluRay\\.DTS",
+        "source": "realdebrid"
+      },
+      {
+        "pattern": "\\bAV1\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "\\b(?:3D[ ._-]*(?:H?SBS|H?OU|TAB|FULL|HALF|BluRay|BDRip|WEB|MVC|\\d{3,4}p)|H-?SBS|Half[ ._-]?(?:SBS|OU)|Full[ ._-]?(?:SBS|OU)|AI3D|MVC)\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "\\bDCP[ ._-]?Rip\\b",
+        "source": "both"
+      }
+    ],
+    "foreign_language_penalty": 100,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": 30,
+    "max_resolution": "2160p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 7,
+    "min_size_gb": 0,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+      [
+        "(?i)audio.?description",
+        500
+      ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "==",
+    "resolution_weight": 1,
+    "similarity_threshold": 0.85,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "year_match_weight": 3,
+    "enable_scraper_priorities": false
+  },
+  "720 and below": {
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 5,
+    "enable_hdr": false,
+    "enable_spanish_episode_parsing": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [
+      {
+        "pattern": "й",
+        "source": "both"
+      },
+      {
+        "pattern": "я",
+        "source": "both"
+      },
+      {
+        "pattern": "д",
+        "source": "both"
+      },
+      {
+        "pattern": "г",
+        "source": "both"
+      },
+      {
+        "pattern": "ё",
+        "source": "both"
+      },
+      {
+        "pattern": "ж",
+        "source": "both"
+      },
+      {
+        "pattern": "ф",
+        "source": "both"
+      },
+      {
+        "pattern": "Ц",
+        "source": "both"
+      },
+      {
+        "pattern": "Telesync",
+        "source": "both"
+      },
+      {
+        "pattern": "(?i)\\bHDTS\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "HD-TS",
+        "source": "both"
+      },
+      {
+        "pattern": "\\.TS\\.",
+        "source": "both"
+      },
+      {
+        "pattern": "\\.CAM\\.",
+        "source": "both"
+      },
+      {
+        "pattern": "HDCAM",
+        "source": "both"
+      },
+      {
+        "pattern": "Telecine",
+        "source": "both"
+      },
+      {
+        "pattern": "(?i).*\\bTS\\b$",
+        "source": "both"
+      },
+      {
+        "pattern": "HDTC",
+        "source": "both"
+      },
+      {
+        "pattern": "READNFO",
+        "source": "both"
+      },
+      {
+        "pattern": "bilibili",
+        "source": "both"
+      },
+      {
+        "pattern": "HINDI",
+        "source": "both"
+      },
+      {
+        "pattern": "DoVi",
+        "source": "both"
+      },
+      {
+        "pattern": "dem3nt3",
+        "source": "both"
+      },
+      {
+        "pattern": "AV1",
+        "source": "both"
+      },
+      {
+        "pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264))|WEBRip|BDRip|HDRip|DVDRip|HDTV\\.(?:x264|XviD)|BluRay\\.x264|p\\.BluRay\\.DTS",
+        "source": "realdebrid"
+      },
+      {
+        "pattern": "\\b(?:3D[ ._-]*(?:H?SBS|H?OU|TAB|FULL|HALF|BluRay|BDRip|WEB|MVC|\\d{3,4}p)|H-?SBS|Half[ ._-]?(?:SBS|OU)|Full[ ._-]?(?:SBS|OU)|AI3D|MVC)\\b",
+        "source": "both"
+      },
+      {
+        "pattern": "\\bDCP[ ._-]?Rip\\b",
+        "source": "both"
+      }
+    ],
+    "foreign_language_penalty": 100,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": 18,
+    "max_resolution": "720p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 0,
+    "min_size_gb": 0,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+      [
+        "(?i)audio.?description",
+        500
+      ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "<=",
+    "resolution_weight": 1,
+    "similarity_threshold": 0.75,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "year_match_weight": 3,
+    "enable_scraper_priorities": false
+  }
+}

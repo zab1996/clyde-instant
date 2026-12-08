@@ -149,7 +149,8 @@ func doJSON(req *http.Request, v any) error {
 // OpenSubtitles checks the API key and, when a username is given, signs in
 // and reports the daily download allowance.
 func OpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) {
-	if o.APIKey == "" {
+	key := o.OpenSubtitlesKey()
+	if key == "" {
 		return "", errors.New("no API key entered")
 	}
 	const base = "https://api.opensubtitles.com/api/v1"
@@ -158,7 +159,7 @@ func OpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		req.Header.Set("Api-Key", o.APIKey)
+		req.Header.Set("Api-Key", key)
 		req.Header.Set("User-Agent", "Clyde Instant v0.1")
 		var out map[string]any
 		if err := doJSON(req, &out); err != nil {
@@ -171,7 +172,7 @@ func OpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Api-Key", o.APIKey)
+	req.Header.Set("Api-Key", key)
 	req.Header.Set("User-Agent", "Clyde Instant v0.1")
 	req.Header.Set("Content-Type", "application/json")
 	var out struct {

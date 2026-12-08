@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -76,7 +77,7 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 		return nil, err
 	}
 	if len(od.versions) == 0 {
-		od.versions["Default"] = rank.Version{"max_resolution": "1080p", "resolution_wanted": "<=", "language_code": "en"}
+		od.versions = rank.Defaults()
 	}
 	if err := fsutil.ReadJSON(od.path("settings.json"), &od.settings); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -165,6 +166,28 @@ func (od *onDemand) activeVersion() (name string, v rank.Version, revision int) 
 	return name, od.versions[name], od.revision
 }
 
+// versionFor is the Version of the viewer a request is for: their own, else
+// the active one.
+func (od *onDemand) versionFor(ctx context.Context) (name string, v rank.Version, revision int) {
+	if id := pms.ViewerID(ctx); id != 0 {
+		own := od.cfg.Get().UserVersions[strconv.FormatInt(id, 10)]
+		od.mu.Lock()
+		v, ok := od.versions[own]
+		revision := od.revision
+		od.mu.Unlock()
+		if ok {
+			return own, v, revision
+		}
+	}
+	return od.activeVersion()
+}
+
+// versionName is versionFor's name.
+func (od *onDemand) versionName(ctx context.Context) string {
+	name, _, _ := od.versionFor(ctx)
+	return name
+}
+
 func (od *onDemand) version(name string) (rank.Version, bool) {
 	od.mu.Lock()
 	defer od.mu.Unlock()
@@ -180,9 +203,9 @@ func (od *onDemand) outdated(m *catalog.Movie) bool {
 	return m.Pick().Revision != od.revision
 }
 
-// audioLanguage is the language the active Version prefers.
-func (od *onDemand) audioLanguage() string {
-	_, v, _ := od.activeVersion()
+// audioLanguage is the language the viewer's Version prefers.
+func (od *onDemand) audioLanguage(ctx context.Context) string {
+	_, v, _ := od.versionFor(ctx)
 	code, _, _ := strings.Cut(v.String("language_code", ""), ",")
 	return strings.TrimSpace(code)
 }
@@ -231,7 +254,7 @@ const silentTries = 1
 const browserKey = " (browser)"
 
 func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
-	name, v, revision := od.activeVersion()
+	name, v, revision := od.versionFor(ctx)
 	if v == nil {
 		return fmt.Errorf("no active Version")
 	}
@@ -267,7 +290,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 			},
 			Accept: func(ctx context.Context, res *resolve.Resolution) error {
 				info := probe(ctx, res)
-				if ok, why := compat.Playable(class, info, info.AudioFor(od.audioLanguage(), m.OriginalLanguage), convert); !ok {
+				if ok, why := compat.Playable(class, info, info.AudioFor(od.audioLanguage(ctx), m.OriginalLanguage), convert); !ok {
 					slog.Info("release not playable in a browser as it is; trying the next", "title", m.DisplayTitle(), "release", res.Release, "why", why)
 					od.notInBrowser.Put(res.Release, why, 1)
 					if !compat.SaysPlayable(res.Release, "") {
@@ -309,7 +332,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	}
 	m.SetStream(res.URL, info)
 	m.SetOrigin(res.Release, res.Provider)
-	pick, client := catalog.Pick{Version: used, Revision: revision}, "app"
+	pick, client := catalog.Pick{Asked: name, Version: used, Revision: revision}, "app"
 	if browser {
 		pick.Client, client = string(compat.Browser), "browser"
 	}

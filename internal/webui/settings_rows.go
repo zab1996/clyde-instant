@@ -25,7 +25,8 @@ type Viewer struct{ ID, Name string }
 
 type viewerTab struct {
 	Viewer
-	Own bool // has rows of their own
+	Own     bool   // has rows of their own
+	Version string // their own Version, "" when they have everyone's
 }
 
 type rowsData struct {
@@ -57,7 +58,7 @@ func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 	d := rowsData{Kinds: config.RowKinds, Region: c.RowRegion()}
 	for _, v := range s.rowViewers(ctx) {
 		_, own := c.Rows.Users[v.ID]
-		d.Tabs = append(d.Tabs, viewerTab{v, own})
+		d.Tabs = append(d.Tabs, viewerTab{v, own, c.UserVersions[v.ID]})
 		if v.ID == user {
 			d.User, d.UserName = v.ID, v.Name
 		}

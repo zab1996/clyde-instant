@@ -30,6 +30,7 @@ type Session struct {
 	Client, Device, Platform, Product, Address string
 
 	MovieID           int
+	item              *catalog.Movie // the view being played
 	Title             string
 	Year              int
 	Release, Provider string // empty for local files and before resolving
@@ -114,6 +115,7 @@ func (ss *sessions) touch(r *http.Request, m *catalog.Movie, fn func(*Session)) 
 	s.Client = key
 	s.Address, _, _ = net.SplitHostPort(r.RemoteAddr)
 	if m != nil {
+		s.item = m
 		s.MovieID, s.Title, s.Year = m.ID, m.DisplayTitle(), m.Year
 		s.Release, s.Provider = m.Origin()
 		s.Remote = m.Remote()
@@ -209,6 +211,16 @@ func (ss *sessions) list() []Session {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Started.Before(out[j].Started) })
 	return out
+}
+
+// playing reports whether some client plays m, this very view.
+func (ss *sessions) playing(m *catalog.Movie) bool {
+	for _, s := range ss.list() {
+		if s.item == m {
+			return true
+		}
+	}
+	return false
 }
 
 // countingWriter reports each body write, so a long range read shows up

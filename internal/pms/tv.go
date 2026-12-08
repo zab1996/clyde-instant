@@ -154,9 +154,14 @@ func (s *Server) episodeAttrs(v *Node, m *catalog.Movie) {
 	}
 }
 
-// item returns the playable movie or episode a key names; episodes come
-// from the TV library (their keys encode show, season and episode).
+// item returns the movie or episode a key names, as the one asking gets it.
 func (s *Server) item(ctx context.Context, id int) *catalog.Movie {
+	return s.view(ctx, s.libraryItem(ctx, id))
+}
+
+// libraryItem is the library's own item; episodes come from the TV library
+// (their keys encode show, season and episode).
+func (s *Server) libraryItem(ctx context.Context, id int) *catalog.Movie {
 	if kind, tmdbID, season, ep := catalog.ParseKey(id); kind == catalog.KindEpisode {
 		if s.TV == nil {
 			return nil

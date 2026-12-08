@@ -13,7 +13,7 @@ func TestRowsPerViewer(t *testing.T) {
 	s, _, h, cookie := newTest(t)
 	s.Viewers = func(context.Context) ([]Viewer, error) { return []Viewer{{"1", "Owner"}, {"2", "Alex"}}, nil }
 	save := func(user, action string, extra url.Values) string {
-		form := url.Values{"return": {"/instant/settings?section=rows&user=" + user}, "library": {"movies"}, "user": {user}, "action": {action}}
+		form := url.Values{"return": {"/instant/users?user=" + user}, "library": {"movies"}, "user": {user}, "action": {action}}
 		for k, v := range extra {
 			form[k] = v
 		}

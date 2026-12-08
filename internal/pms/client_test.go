@@ -2,7 +2,9 @@ package pms
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -49,17 +51,58 @@ func TestBrowserGetsItsOwnReleaseWithDirectPlayOnly(t *testing.T) {
 		t.Fatalf("browser opening an mkv: resolves %v, want one for the browser", classes)
 	}
 	open(s, "Plex+for+Windows", "Windows")
-	if len(classes) != 2 || classes[1] != compat.Native {
-		t.Fatalf("app after a browser pick: resolves %v, want the app's own pick back", classes)
+	if len(classes) != 1 {
+		t.Fatalf("the app lost its own pick to the browser's: %v", classes)
 	}
+}
 
-	// Nobody's file changes while it streams.
-	m := cat.Movie(1)
-	m.SetPick(catalog.Pick{})
-	s.sessions.touch(httptest.NewRequest("GET", "/x?X-Plex-Client-Identifier=tv", nil), m, func(*Session) {})
-	open(s, "Plex+Web", "Firefox")
-	if len(classes) != 2 {
-		t.Fatalf("re-resolved while the title is being watched: %v", classes)
+// Two people with different Versions watch one title at the same time, each
+// their own file, also when the player does not say who it is.
+func TestViewersWithOtherVersionsGetTheirOwnFile(t *testing.T) {
+	s := testServer()
+	base := &catalog.Movie{ID: 10_000_001, Title: "Dune", Year: 2021}
+	base.SetStream("", catalog.Placeholder(100))
+	s.Catalog = catalog.New(base)
+	s.Viewer = func(_ context.Context, token string) int64 { return map[string]int64{"a": 1, "b": 2}[token] }
+	s.VersionFor = func(ctx context.Context) string { return map[int64]string{1: "1080p", 2: "4k"}[ViewerID(ctx)] }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(r.URL.Path)) }))
+	defer srv.Close()
+	resolves := 0
+	s.Resolve = func(ctx context.Context, m *catalog.Movie) error {
+		resolves++
+		v := s.VersionFor(ctx)
+		m.SetStream(srv.URL+"/"+v, &catalog.MediaInfo{Container: "mkv", DurationMs: 1000})
+		m.SetPick(catalog.Pick{Asked: v})
+		return nil
+	}
+	get := func(path, token string) string {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Plex-Token", token)
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	part := regexp.MustCompile(`/library/parts/[^"]+`)
+	a := part.FindString(get("/library/metadata/10000001", "a"))
+	b := part.FindString(get("/library/metadata/10000001", "b"))
+	if a == b || a == "" || resolves != 2 {
+		t.Fatalf("files %q and %q after %d resolves", a, b, resolves)
+	}
+	for range 2 {
+		if got := get(a, "a"); got != "/1080p" {
+			t.Errorf("the first viewer reads %s", got)
+		}
+		if got := get(b, "b"); got != "/4k" {
+			t.Errorf("the second viewer reads %s", got)
+		}
+	}
+	// Changing someone's Version while they watch leaves their file alone.
+	s.VersionFor = func(context.Context) string { return "4k" }
+	if got := get(a, "a"); got != "/1080p" {
+		t.Errorf("the file changed under a viewer: %s", got)
+	}
+	if resolves != 2 || base.StreamURL() != "" {
+		t.Errorf("%d resolves; the library's item has %q", resolves, base.StreamURL())
 	}
 }
 

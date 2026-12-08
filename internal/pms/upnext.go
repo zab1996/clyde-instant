@@ -49,7 +49,7 @@ func (s *Server) prepareNext(r *http.Request, m *catalog.Movie, state string, po
 	if !m.IsEpisode() || s.Resolve == nil || state != "playing" || durMs <= 0 || posMs < durMs/2 || left > prepareBefore {
 		return
 	}
-	key := strconv.Itoa(m.ID) + "|" + string(ClientClass(r.Context()))
+	key := strconv.Itoa(m.ID) + "|" + s.tagOf(r.Context(), m)
 	s.mu.Lock()
 	if s.prepared == nil {
 		s.prepared = recent{}
@@ -63,7 +63,7 @@ func (s *Server) prepareNext(r *http.Request, m *catalog.Movie, state string, po
 	// and kind of client.
 	r = r.WithContext(context.WithoutCancel(r.Context()))
 	go func() {
-		next := s.nextEpisode(r.Context(), m)
+		next := s.view(r.Context(), s.nextEpisode(r.Context(), m))
 		if next == nil || !s.needsResolve(r, next) {
 			return
 		}
@@ -83,15 +83,16 @@ func (s *Server) playStarting(ctx context.Context, m *catalog.Movie, again bool)
 	if s.PlayStarting == nil {
 		return
 	}
+	key := strconv.Itoa(m.ID) + "|" + s.tagOf(ctx, m)
 	s.mu.Lock()
 	if s.started == nil {
 		s.started = recent{}
 	}
-	if again && !s.started.due(strconv.Itoa(m.ID), playAgain) {
+	if again && !s.started.due(key, playAgain) {
 		s.mu.Unlock()
 		return
 	}
-	s.started[strconv.Itoa(m.ID)] = time.Now()
+	s.started[key] = time.Now()
 	s.mu.Unlock()
 	s.PlayStarting(ctx, m)
 }

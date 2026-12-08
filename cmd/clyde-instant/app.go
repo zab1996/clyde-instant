@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
@@ -99,8 +100,14 @@ func (od *onDemand) RenameVersion(from, to string, v rank.Version) error {
 		vs[to] = v
 		moveFallbacks(vs, from, to)
 	})
-	if err != nil || od.settings.ActiveVersion != from {
+	if err != nil {
 		return err
+	}
+	if err := od.moveUsers(from, to); err != nil {
+		return err
+	}
+	if od.settings.ActiveVersion != from {
+		return nil
 	}
 	od.settings.ActiveVersion = to
 	return od.saveSettingsLocked()
@@ -112,9 +119,33 @@ func (od *onDemand) DeleteVersion(name string) error {
 	if name == od.settings.ActiveVersion {
 		return errors.New("the active Version cannot be deleted")
 	}
-	return od.changeVersions(func(vs map[string]rank.Version) {
+	err := od.changeVersions(func(vs map[string]rank.Version) {
 		delete(vs, name)
 		moveFallbacks(vs, name, "None")
+	})
+	if err != nil {
+		return err
+	}
+	return od.moveUsers(name, "")
+}
+
+// moveUsers gives the viewers who have Version from the Version to; "" means
+// everyone's.
+func (od *onDemand) moveUsers(from, to string) error {
+	if !slices.Contains(slices.Collect(maps.Values(od.cfg.Get().UserVersions)), from) {
+		return nil
+	}
+	return od.cfg.Update(func(c *config.Config) error {
+		for id, name := range c.UserVersions {
+			switch {
+			case name != from:
+			case to == "":
+				delete(c.UserVersions, id)
+			default:
+				c.UserVersions[id] = to
+			}
+		}
+		return nil
 	})
 }
 

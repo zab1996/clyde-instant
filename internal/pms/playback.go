@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,13 +33,13 @@ func (pq *playQueue) itemID(i int) int { return pq.id*1000 + i + 1 }
 
 var metadataRef = regexp.MustCompile(`/library/metadata/(\d+)`)
 
-func (s *Server) movieFromRef(ref string) *catalog.Movie {
+func (s *Server) movieFromRef(ctx context.Context, ref string) *catalog.Movie {
 	m := metadataRef.FindStringSubmatch(ref)
 	if m == nil {
 		return nil
 	}
 	id, _ := strconv.Atoi(m[1])
-	return s.item(context.Background(), id)
+	return s.item(context.WithoutCancel(ctx), id)
 }
 
 func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +49,9 @@ func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("play queue for an unknown item", "uri", uri)
 		http.Error(w, "unknown item", http.StatusBadRequest)
 		return
+	}
+	for i := range items {
+		items[i] = s.view(r.Context(), items[i])
 	}
 	m := items[selected]
 	// Play is starting: resolve now so the queue carries real media info
@@ -87,7 +91,7 @@ func (s *Server) queueItems(ctx context.Context, uri string) ([]*catalog.Movie, 
 			}
 			se = sh.Seasons[0]
 		}
-		return s.TV.Episodes(ctx, sh, se.Number), 0
+		return slices.Clone(s.TV.Episodes(ctx, sh, se.Number)), 0
 	}
 	m := s.item(ctx, id)
 	if m == nil {
@@ -97,7 +101,7 @@ func (s *Server) queueItems(ctx context.Context, uri string) ([]*catalog.Movie, 
 		eps := s.TV.Episodes(ctx, m.Show, m.Season)
 		for i, e := range eps {
 			if e.ID == m.ID {
-				return eps[i:], 0
+				return slices.Clone(eps[i:]), 0
 			}
 		}
 	}
@@ -172,7 +176,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	logPlaybackParams("decision", q)
-	m := s.movieFromRef(q.Get("path"))
+	m := s.movieFromRef(r.Context(), q.Get("path"))
 	if m == nil {
 		http.Error(w, "unknown item", http.StatusBadRequest)
 		return
@@ -198,7 +202,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	video.Children = kept
-	media := s.withAudio(r.Context(), m, s.withSubChoice(r.Context(), m, mediaNode(m, true, s.directPlayOnly())))
+	media := s.withAudio(r.Context(), m, s.withSubChoice(r.Context(), m, mediaNode(m, s.tagOf(r.Context(), m), true, s.directPlayOnly())))
 	media.Set("selected", true)
 	part := media.Children[0]
 	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)
@@ -298,7 +302,7 @@ func codecsString(st *catalog.Stream) string {
 
 func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	m := s.movieFromRef(q.Get("path"))
+	m := s.movieFromRef(r.Context(), q.Get("path"))
 	session := q.Get("session")
 	if m == nil || session == "" {
 		http.Error(w, "missing path or session", http.StatusBadRequest)
@@ -436,7 +440,7 @@ func tokenQuery(r *http.Request) string {
 func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	logPlaybackParams("start.m3u8", q)
-	m := s.movieFromRef(q.Get("path"))
+	m := s.movieFromRef(r.Context(), q.Get("path"))
 	session := q.Get("session")
 	if m == nil || session == "" {
 		http.Error(w, "missing path or session", http.StatusBadRequest)

@@ -20,6 +20,7 @@
     <a href="/instant/" {{if eq .Page "status"}}class="active"{{end}}>Home</a>
     <a href="/instant/library" {{if or (eq .Page "library") (eq .Page "show")}}class="active"{{end}}>Library</a>
     <a href="/instant/versions" {{if or (eq .Page "versions") (eq .Page "version_edit")}}class="active"{{end}}>Versions</a>
+    <a href="/instant/users" {{if eq .Page "users"}}class="active"{{end}}>Users</a>
     <a href="/instant/log" {{if or (eq .Page "log") (eq .Page "log_detail")}}class="active"{{end}}>Activity</a>
     <a href="/instant/logs" {{if eq .Page "logs"}}class="active"{{end}}>Logs</a>
     <a href="/instant/settings" {{if eq .Page "settings"}}class="active"{{end}}>Settings</a>

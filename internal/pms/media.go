@@ -44,8 +44,8 @@ func (s *Server) withMarkers(r *http.Request, v *Node, m *catalog.Movie) *Node {
 	return v
 }
 
-func partKey(m *catalog.Movie) string {
-	return fmt.Sprintf("/library/parts/%d/%d/file.%s", m.ID, m.AddedAt, m.Info().Container)
+func partKey(m *catalog.Movie, tag string) string {
+	return fmt.Sprintf("/library/parts/%d/%s/file.%s", m.ID, tag, m.Info().Container)
 }
 
 // movieNode renders a movie as PMS does. detail adds what /library/metadata
@@ -80,7 +80,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 		v.Set("art", imageURL(m, "art"))
 	}
 
-	v.Add(s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, detail, s.directPlayOnly()))))
+	v.Add(s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.directPlayOnly()))))
 	if hasImage(m, "thumb") {
 		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
 	}
@@ -102,7 +102,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 // mediaNode lists the media and, in detail, its streams. hideImageSubs
 // (direct play only) leaves out PGS/VobSub tracks: picking one makes Plex
 // convert the video to burn it in. A downloaded SRT stands in for them.
-func mediaNode(m *catalog.Movie, detail, hideImageSubs bool) *Node {
+func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 	mi := m.Info()
 	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs), A("bitrate", mi.BitrateK),
 		A("container", mi.Container))
@@ -117,7 +117,7 @@ func mediaNode(m *catalog.Movie, detail, hideImageSubs bool) *Node {
 	if as := mi.Audio(); as != nil {
 		media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
 	}
-	part := N("Part", "Part", A("id", m.ID), A("key", partKey(m)), A("duration", mi.DurationMs),
+	part := N("Part", "Part", A("id", m.ID), A("key", partKey(m, tag)), A("duration", mi.DurationMs),
 		A("file", partFileName(m, mi)), A("size", mi.Size), A("container", mi.Container))
 	if vs := mi.Video(); vs != nil && vs.Profile != "" {
 		part.Set("videoProfile", vs.Profile)

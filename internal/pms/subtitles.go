@@ -78,7 +78,7 @@ func (s *Server) withSubChoice(ctx context.Context, m *catalog.Movie, media *Nod
 // the selected subtitle of what it plays as an ASS script, timed from the
 // start of the file. The request does not say which one that is.
 func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
-	m := s.movieFromRef(r.URL.Query().Get("path"))
+	m := s.movieFromRef(r.Context(), r.URL.Query().Get("path"))
 	if m == nil {
 		http.NotFound(w, r)
 		return

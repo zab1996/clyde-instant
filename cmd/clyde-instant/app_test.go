@@ -38,12 +38,12 @@ func must(t *testing.T, err error) {
 // fallback when it is deleted.
 func TestFallbacksFollowRenameAndDelete(t *testing.T) {
 	od := testApp(t)
-	must(t, od.SaveVersion("720p", rank.Version{"max_resolution": "720p"}))
-	must(t, od.SaveVersion("1080p", rank.Version{"max_resolution": "1080p", "fallback_version": "720p"}))
-	must(t, od.SetActiveVersion("720p"))
-	must(t, od.RenameVersion("720p", "Small", rank.Version{"max_resolution": "720p"}))
+	must(t, od.SaveVersion("Little", rank.Version{"max_resolution": "720p"}))
+	must(t, od.SaveVersion("1080p", rank.Version{"max_resolution": "1080p", "fallback_version": "Little"}))
+	must(t, od.SetActiveVersion("Little"))
+	must(t, od.RenameVersion("Little", "Small", rank.Version{"max_resolution": "720p"}))
 	vs, active := od.Versions()
-	if active != "Small" || vs["720p"] != nil || resolve.FallbackOf(vs["1080p"]) != "Small" {
+	if active != "Small" || vs["Little"] != nil || resolve.FallbackOf(vs["1080p"]) != "Small" {
 		t.Fatalf("after the rename: active %s, %v", active, vs)
 	}
 	if err := od.RenameVersion("Small", "1080p", rank.Version{}); err == nil {
@@ -70,17 +70,17 @@ func TestTitlesAreOutdatedWhenVersionsChange(t *testing.T) {
 		m.SetPick(catalog.Pick{Revision: rev})
 	}
 	pick()
-	must(t, od.SaveVersion("4K", rank.Version{"max_resolution": "2160p"}))
+	must(t, od.SaveVersion("Big", rank.Version{"max_resolution": "2160p"}))
 	if !od.outdated(m) {
 		t.Error("a new Version was saved")
 	}
 	pick()
-	must(t, od.SaveVersion("4K", rank.Version{"max_resolution": "2160p"})) // the same
-	must(t, od.SetActiveVersion("Default"))                                // already active
+	must(t, od.SaveVersion("Big", rank.Version{"max_resolution": "2160p"})) // the same
+	must(t, od.SetActiveVersion(rank.DefaultVersion))                       // already active
 	if od.outdated(m) {
 		t.Error("nothing changed")
 	}
-	must(t, od.SetActiveVersion("4K"))
+	must(t, od.SetActiveVersion("Big"))
 	if !od.outdated(m) {
 		t.Error("another Version is active")
 	}
@@ -117,5 +117,36 @@ func TestListenerMovesWithoutDroppingTheOldOneOnFailure(t *testing.T) {
 	}
 	if l.addr != "127.0.0.1:0" {
 		t.Errorf("moved to %s although it failed", l.addr)
+	}
+}
+
+func TestNewInstallHasWorkingVersions(t *testing.T) {
+	od := testApp(t)
+	vs, active := od.Versions()
+	if active != rank.DefaultVersion || vs["4k"] == nil {
+		t.Fatalf("active %q of %d", active, len(vs))
+	}
+	for name, v := range vs {
+		if fb := resolve.FallbackOf(v); fb != "" && vs[fb] == nil {
+			t.Errorf("%s falls back to %q, which a new install lacks", name, fb)
+		}
+		if v.Bool("enable_scraper_priorities", true) {
+			t.Errorf("%s prefers scrapers on a new install", name)
+		}
+	}
+}
+
+// A viewer's own Version follows a rename and ends with a delete.
+func TestViewersVersionFollowsChanges(t *testing.T) {
+	od := testApp(t)
+	must(t, od.SaveVersion("Kids", rank.Version{"max_resolution": "720p"}))
+	must(t, od.cfg.Update(func(c *config.Config) error { c.UserVersions = map[string]string{"2": "Kids", "3": "4k"}; return nil }))
+	must(t, od.RenameVersion("Kids", "Children", rank.Version{"max_resolution": "720p"}))
+	if got := od.cfg.Get().UserVersions; got["2"] != "Children" || got["3"] != "4k" {
+		t.Errorf("after the rename: %v", got)
+	}
+	must(t, od.DeleteVersion("Children"))
+	if got := od.cfg.Get().UserVersions; len(got) != 1 || got["3"] != "4k" {
+		t.Errorf("after the delete: %v", got)
 	}
 }

@@ -146,6 +146,7 @@ func (s *Server) init() {
 			"shortURL":  shortURL,
 			"icon":      icon,
 			"join":      strings.Join,
+			"appKey":    func() bool { return config.OpenSubtitlesAppKey != "" },
 			"dict": func(kv ...any) map[string]any {
 				m := map[string]any{}
 				for i := 0; i+1 < len(kv); i += 2 {
@@ -208,6 +209,8 @@ func (s *Server) Handler() http.Handler {
 	page("POST "+prefix+"/versions/import", s.versionsImport)
 	page("GET "+prefix+"/versions/edit", s.versionEditPage)
 	page("POST "+prefix+"/versions/edit", s.versionSave)
+	page("GET "+prefix+"/users", s.usersPage)
+	page("POST "+prefix+"/users/version", s.usersVersion)
 	page("GET "+prefix+"/log", s.logPage)
 	page("GET "+prefix+"/log/{id}", s.logDetailPage)
 	page("GET "+prefix+"/logs", s.logsPage)

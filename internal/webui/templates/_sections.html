@@ -139,92 +139,6 @@
 </div>
 {{end}}
 
-{{define "sec_rows"}}
-<div class="note">These are the rows Plex apps show at the top of the <b>Movies</b> and <b>TV Shows</b> libraries, in this order. Turn rows off, rename them, or add your own: a genre, a streaming service, a range of years, a custom mix, or a public TMDB list. Each row is refreshed at most once an hour.</div>
-{{$d := .Rows}}
-{{if $d.Tabs}}<nav class="tabs" aria-label="Whose rows">
-  <a class="{{if not $d.User}}current{{end}}" href="/instant/settings?section=rows">Everyone</a>
-  {{range $d.Tabs}}<a class="{{if eq .ID $d.User}}current{{end}}" href="/instant/settings?section=rows&amp;user={{.ID}}">{{.Name}}{{if .Own}} <span class="pill accent">own rows</span>{{end}}</a>{{end}}
-</nav>
-<p class="panel-desc" style="margin:0 0 14px">{{if $d.User}}What <b>{{$d.UserName}}</b> sees. Until you change a library here it follows Everyone; after that it keeps its own rows, and changes to Everyone no longer reach it.
-  {{else}}What people see unless they have rows of their own. Pick a person to give them different rows.{{end}}</p>{{end}}
-{{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.MoviesOwn}}
-{{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.TVOwn}}
-{{if not $d.User}}<form method="post" action="/instant/settings/rows" class="panel">
-<input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="action" value="region">
-<div class="panel-head"><h2>Streaming region</h2></div>
-<div class="panel-body"><div class="fields"><div><label>Country</label><input type="text" name="region" value="{{$d.Region}}" maxlength="2" style="text-transform:uppercase">
-  <div class="help">Two letters (US, GB, CA, DE...): which country's catalogue "Streaming service" rows show.</div></div></div></div>
-<div class="panel-foot"><button class="primary small">Save region</button></div>
-</form>{{end}}
-<script>
-function rowFields(sel) {
-  const form = sel.closest("form"), k = sel.value;
-  const show = {genre: ["genre", "sort"], provider: ["provider", "sort"], decade: ["years", "sort"], discover: ["genre", "provider", "years", "sort", "votes"], tmdb_list: ["list"]}[k] || [];
-  form.querySelectorAll("[data-f]").forEach(el => el.style.display = show.includes(el.dataset.f) ? "" : "none");
-  const help = sel.options[sel.selectedIndex].dataset.help || "";
-  form.querySelector(".kind-help").textContent = help;
-}
-document.querySelectorAll("select[name=kind]").forEach(rowFields);
-
-// Drag a row by its handle (mouse or touch), or focus the handle and use the
-// arrow keys. The order is saved as soon as the row is dropped.
-document.querySelectorAll("tbody[data-library]").forEach(body => {
-  const status = body.closest(".panel").querySelector(".order-status");
-  const order = () => [...body.querySelectorAll("tr[data-id]")].map(r => r.dataset.id).join(",");
-  let saved = order(), queue = Promise.resolve(), timer;
-  function save() {
-    const now = order();
-    if (now === saved) return;
-    saved = now;
-    status.className = "order-status muted"; status.textContent = "Saving…";
-    queue = queue.then(async () => {
-      try {
-        const r = await fetch("/instant/settings/rows", {method: "POST", headers: {Accept: "application/json"},
-          body: new URLSearchParams({action: "order", library: body.dataset.library, user: body.dataset.user, order: now})});
-        const j = await r.json();
-        if (!r.ok) throw new Error(j.message);
-        if (body.dataset.user && body.dataset.own !== "true") { location.reload(); return; } // now their own rows
-        status.textContent = "Order saved";
-      } catch (e) {
-        saved = ""; // the next drop tries again
-        status.className = "order-status bad"; status.textContent = "Order not saved. Reload the page and try again.";
-      }
-    });
-  }
-  body.querySelectorAll(".drag").forEach(handle => {
-    const row = handle.closest("tr");
-    handle.addEventListener("pointerdown", ev => {
-      if (ev.button) return;
-      ev.preventDefault(); handle.focus();
-      row.classList.add("dragging");
-      // The neighbours move around the row, so the row itself never leaves
-      // the page and the pointer stays with it.
-      const move = e => {
-        if (e.pointerId !== ev.pointerId) return;
-        const prev = row.previousElementSibling, next = row.nextElementSibling;
-        if (prev) { const b = prev.getBoundingClientRect(); if (e.clientY < b.top + b.height / 2) row.after(prev); }
-        if (next) { const b = next.getBoundingClientRect(); if (e.clientY > b.top + b.height / 2) row.before(next); }
-        if (e.clientY < 80) scrollBy(0, -12); else if (e.clientY > innerHeight - 40) scrollBy(0, 12);
-      };
-      const stop = e => {
-        if (e.pointerId !== ev.pointerId) return;
-        removeEventListener("pointermove", move); removeEventListener("pointerup", stop); removeEventListener("pointercancel", stop);
-        row.classList.remove("dragging"); save();
-      };
-      addEventListener("pointermove", move); addEventListener("pointerup", stop); addEventListener("pointercancel", stop);
-    });
-    handle.addEventListener("keydown", ev => {
-      const prev = row.previousElementSibling, next = row.nextElementSibling;
-      if (ev.key === "ArrowUp" && prev) row.after(prev);
-      else if (ev.key === "ArrowDown" && next) row.before(next);
-      else return;
-      ev.preventDefault(); clearTimeout(timer); timer = setTimeout(save, 500);
-    });
-  });
-});
-</script>
-{{end}}
 
 {{define "rows_panel"}}
 <div class="panel">
@@ -420,7 +334,7 @@ scHelp();
   <div class="fields">
   <div><label>OpenSubtitles.com API key {{if .C.Subs.APIKey}}<span class="pill ok">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
     <input type="password" name="api_key" placeholder="{{if .C.Subs.APIKey}}Leave empty to keep{{else}}Paste key{{end}}" autocomplete="off">
-    <div class="help">The largest catalogue. Free key at opensubtitles.com/consumers.</div>
+    <div class="help">The largest catalogue. {{if appKey}}Not needed: your login below is enough.{{else}}Free key at opensubtitles.com/consumers.{{end}}</div>
     {{if .C.Subs.APIKey}}<div class="check" style="margin-top:6px"><input type="checkbox" id="subs_clear" name="clear"><label for="subs_clear" style="font-weight:400">Remove OpenSubtitles</label></div>{{end}}</div>
   <div><label>OpenSubtitles username</label><input type="text" name="username" value="{{.C.Subs.Username}}" autocomplete="off">
     <div class="help">Optional. Signed in: 20+ downloads a day instead of 5.</div></div>

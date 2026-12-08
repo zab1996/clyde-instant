@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -101,7 +100,6 @@ var settingsSections = []settingsSection{
 	{Key: "usenet", Title: "Usenet providers", Sub: "Servers releases are streamed from", Group: "Sources", Icon: "net"},
 	{Key: "indexers", Title: "Indexers", Sub: "Newznab indexers searched for Usenet releases", Group: "Sources", Icon: "net"},
 	{Key: "metadata", Title: "Metadata", Sub: "TMDB for the catalogue, TVDB for episode orders", Group: "Media", Icon: "film"},
-	{Key: "rows", Title: "Library rows", Sub: "The rows of the Movies and TV Shows libraries in Plex", Group: "Media", Icon: "film"},
 	{Key: "subtitles", Title: "Subtitles", Sub: "Automatic subtitles for whatever plays", Group: "Media", Icon: "subs"},
 	{Key: "storage", Title: "Storage", Sub: "Usenet cache and repackaging folders", Group: "System", Icon: "disk"},
 	{Key: "limits", Title: "Request limits", Sub: "What each service was asked today", Group: "System", Icon: "gauge"},
@@ -110,6 +108,10 @@ var settingsSections = []settingsSection{
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	key := r.URL.Query().Get("section")
+	if key == "rows" { // where they were before the Users page
+		http.Redirect(w, r, usersURL(r.URL.Query().Get("user")), http.StatusFound)
+		return
+	}
 	cur := settingsSections[0]
 	for _, sec := range settingsSections {
 		if sec.Key == key {
@@ -121,13 +123,6 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	st := s.App.Status(r.Context())
 	data["S"] = st
 	data["IndexerUse"] = indexerUse(st)
-	if cur.Key == "rows" {
-		rows := s.rowsPageData(r.Context(), r.URL.Query().Get("user"))
-		data["Rows"] = rows
-		if rows.User != "" {
-			data["Return"] = prefix + "/settings?section=rows&user=" + url.QueryEscape(rows.User)
-		}
-	}
 	switch cur.Key {
 	case "debrid":
 		data["Keys"], data["KeysTitle"] = s.keyRows("realdebrid", "torbox"), "Debrid accounts"

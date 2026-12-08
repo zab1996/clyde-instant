@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -37,6 +38,9 @@ type Config struct {
 	Scrapers []Scraper `json:"scrapers"`
 	// Rows are the Plex libraries' rows (Settings > Library rows).
 	Rows LibraryRows `json:"library_rows,omitempty"`
+	// UserVersions is the Version of each viewer with one of their own, by
+	// plex.tv account id; the others have the active one.
+	UserVersions map[string]string `json:"user_versions,omitempty"`
 	// SetupDone is set when the setup wizard finishes. Until then the web
 	// UI sends the owner to the wizard.
 	SetupDone bool `json:"setup_done"`
@@ -100,9 +104,22 @@ type Subtitles struct {
 	Select string `json:"select,omitempty"`
 }
 
+// OpenSubtitlesAppKey is the key OpenSubtitles.com gave this app, set when a
+// release is built. With one, a login is all a user needs.
+var OpenSubtitlesAppKey = ""
+
+// OpenSubtitlesKey is the key to ask OpenSubtitles.com with: the owner's own,
+// else the app's when there is a login. "" turns the provider off.
+func (s Subtitles) OpenSubtitlesKey() string {
+	if s.APIKey == "" && s.Username != "" && s.Password != "" {
+		return OpenSubtitlesAppKey
+	}
+	return s.APIKey
+}
+
 // AnyProvider reports whether some subtitle provider can be asked.
 func (s Subtitles) AnyProvider() bool {
-	return s.APIKey != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown || s.TVsubtitles
+	return s.OpenSubtitlesKey() != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown || s.TVsubtitles
 }
 
 // Scraper is one torrent scraper. Name is its instance name, as Clyde
@@ -231,6 +248,7 @@ func (c Config) clone() Config {
 		out.Scrapers = append(make([]Scraper, 0, len(c.Scrapers)), c.Scrapers...)
 	}
 	out.Rows = c.Rows.clone()
+	out.UserVersions = maps.Clone(c.UserVersions)
 	out.Subs.Languages = append([]string(nil), c.Subs.Languages...)
 	return out
 }

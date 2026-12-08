@@ -12,7 +12,7 @@ import (
 // play the file itself choose among its tracks on their own.
 
 // defaultAudio is the track played when the viewer did not pick one.
-func (s *Server) defaultAudio(m *catalog.Movie) *catalog.Stream {
+func (s *Server) defaultAudio(ctx context.Context, m *catalog.Movie) *catalog.Stream {
 	mi := m.Info()
 	if mi == nil {
 		return nil
@@ -20,7 +20,7 @@ func (s *Server) defaultAudio(m *catalog.Movie) *catalog.Stream {
 	if s.AudioLanguage == nil {
 		return mi.AudioFor(m.OriginalLanguage)
 	}
-	return mi.AudioFor(s.AudioLanguage(), m.OriginalLanguage)
+	return mi.AudioFor(s.AudioLanguage(ctx), m.OriginalLanguage)
 }
 
 // audioTrack is the track the viewer picked, else the default one.
@@ -35,7 +35,7 @@ func (s *Server) audioTrack(ctx context.Context, m *catalog.Movie) *catalog.Stre
 			}
 		}
 	}
-	return s.defaultAudio(m)
+	return s.defaultAudio(ctx, m)
 }
 
 // sound is how the track goes into a repackaged stream, and the track as the

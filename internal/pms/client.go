@@ -22,11 +22,9 @@ func ClientClass(ctx context.Context) compat.Class {
 	return c
 }
 
-// needsResolve: no stream yet, a release picked before the Versions changed,
-// or (with direct play only) a browser opening a title whose current release
-// it cannot play, or an app opening one whose release was narrowed for a
-// browser; never while somebody is streaming the title (its file must not
-// change under a viewer).
+// needsResolve: no release yet, one picked before the Versions changed, or
+// (with direct play only) one a browser cannot play; never while somebody is
+// streaming this view of the title: its file must not change under a viewer.
 func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
 	if !m.Remote() || s.Resolve == nil {
 		return false
@@ -35,29 +33,19 @@ func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
 		return true
 	}
 	outdated := s.Outdated != nil && s.Outdated(m)
-	if !outdated && !s.wrongForClient(ClientClass(r.Context()), m) {
+	if !outdated && !s.wrongForClient(r.Context(), m) {
 		return false
 	}
-	for _, ss := range s.sessions.list() {
-		if ss.MovieID == m.ID {
-			return false
-		}
-	}
-	return true
+	return !s.sessions.playing(m)
 }
 
-// wrongForClient: with direct play only, each kind of client gets a release
-// picked for it.
-func (s *Server) wrongForClient(class compat.Class, m *catalog.Movie) bool {
-	if !s.directPlayOnly() {
+// wrongForClient: with direct play only, a browser gets a release it can play.
+func (s *Server) wrongForClient(ctx context.Context, m *catalog.Movie) bool {
+	class := ClientClass(ctx)
+	if !s.directPlayOnly() || class == compat.Native {
 		return false
 	}
-	if class == compat.Native {
-		// An app gets the Version's own pick back once a browser's
-		// narrower choice is no longer needed.
-		return m.Pick().Client == string(compat.Browser)
-	}
-	ok, _ := compat.Playable(class, m.Info(), s.defaultAudio(m), s.convertBrowserAudio())
+	ok, _ := compat.Playable(class, m.Info(), s.defaultAudio(ctx, m), s.convertBrowserAudio())
 	return !ok
 }
 

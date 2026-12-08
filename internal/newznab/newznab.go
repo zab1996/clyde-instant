@@ -36,7 +36,7 @@ type rss struct {
 	Code    string `xml:"code,attr"`
 	Desc    string `xml:"description,attr"`
 	// Limits is <newznab:apilimits apiCurrent apiMax apiOldestTime .../>,
-	// which NZBGeek, nZEDb and others send with every answer.
+	// which some indexers send with every answer, with or without the maximum.
 	Limits *struct {
 		APICurrent    string `xml:"apiCurrent,attr"`
 		APIMax        string `xml:"apiMax,attr"`
@@ -159,10 +159,11 @@ func apiLimits(body []byte) (used, limit int, reset time.Time, ok bool) {
 		return 0, 0, time.Time{}, false
 	}
 	used, err1 := strconv.Atoi(strings.TrimSpace(doc.Limits.APICurrent))
-	limit, err2 := strconv.Atoi(strings.TrimSpace(doc.Limits.APIMax))
-	if err1 != nil || err2 != nil || limit <= 0 {
+	if err1 != nil {
 		return 0, 0, time.Time{}, false
 	}
+	limit, _ = strconv.Atoi(strings.TrimSpace(doc.Limits.APIMax)) // some leave it out
+	limit = max(limit, 0)
 	for _, layout := range []string{time.RFC1123Z, time.RFC1123, time.RFC3339, "2006-01-02 15:04:05"} {
 		if t, err := time.Parse(layout, strings.TrimSpace(doc.Limits.APIOldestTime)); err == nil {
 			reset = t.Add(24 * time.Hour)

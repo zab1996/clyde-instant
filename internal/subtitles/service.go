@@ -66,11 +66,11 @@ func (s *Service) providers(c config.Subtitles) []Provider {
 		return s.overrides
 	}
 	var ps []Provider
-	if c.APIKey != "" {
-		key := c.APIKey + "\x00" + c.Username + "\x00" + c.Password
+	if k := c.OpenSubtitlesKey(); k != "" {
+		key := k + "\x00" + c.Username + "\x00" + c.Password
 		s.mu.Lock()
 		if s.os == nil || s.osKey != key {
-			s.os, s.osKey = &OpenSubtitles{Key: c.APIKey, Username: c.Username, Password: c.Password}, key
+			s.os, s.osKey = &OpenSubtitles{Key: k, Username: c.Username, Password: c.Password}, key
 		}
 		ps = append(ps, s.os)
 		s.mu.Unlock()
