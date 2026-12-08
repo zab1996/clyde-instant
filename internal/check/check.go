@@ -147,7 +147,7 @@ func doJSON(req *http.Request, v any) error {
 
 // OpenSubtitles checks the API key and, when a username is given, signs in
 // and reports the daily download allowance.
-func OpenSubtitles(ctx context.Context, o config.OpenSubtitles) (string, error) {
+func OpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) {
 	if o.APIKey == "" {
 		return "", errors.New("no API key entered")
 	}

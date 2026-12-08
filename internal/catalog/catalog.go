@@ -52,6 +52,33 @@ type Movie struct {
 	mu                sync.RWMutex
 	streamURL         string
 	release, provider string
+	sidecars          []Sidecar
+}
+
+// Sidecar is an external subtitle file offered beside the media.
+type Sidecar struct {
+	Language string // ISO 639-1
+	Code2    string // ISO 639-2/B, Plex's languageCode
+	Name     string // "English"
+	Provider string
+	Release  string
+	HI       bool
+	Path     string
+	Selected bool // turned on when playback starts
+}
+
+// SetSidecars replaces the external subtitles offered for the title.
+func (m *Movie) SetSidecars(s []Sidecar) {
+	m.mu.Lock()
+	m.sidecars = append([]Sidecar(nil), s...)
+	m.mu.Unlock()
+}
+
+// Sidecars are the external subtitles offered for the title.
+func (m *Movie) Sidecars() []Sidecar {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return append([]Sidecar(nil), m.sidecars...)
 }
 
 // IsEpisode reports whether this is a TV episode.

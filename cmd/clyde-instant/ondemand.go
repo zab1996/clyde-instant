@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/anime"
+	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/debrid"
-	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/library"
 	"github.com/zab1996/clyde-instant/internal/lru"
 	"github.com/zab1996/clyde-instant/internal/pms"
@@ -46,6 +46,7 @@ type onDemand struct {
 	settings settings
 
 	imageCache *lru.Cache[image] // posters and art, bounded (imageCacheBytes)
+	subs       *subtitleHooks
 }
 
 type settings struct {
@@ -86,6 +87,7 @@ func writeJSON(path string, v any, mode os.FileMode) error {
 
 func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versionFlag string, cat *catalog.Catalog) (*onDemand, error) {
 	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), versions: map[string]rank.Version{}}
+	od.subs = newSubtitleHooks(od)
 	if err := readJSON(od.path("versions.json"), &od.versions); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -217,6 +219,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	}
 	m.SetStream(res.URL, info)
 	m.SetOrigin(res.Release, res.Provider)
+	od.subs.resolved(m)
 	slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
 		"container", info.Container, "size", info.Size)
 	return nil

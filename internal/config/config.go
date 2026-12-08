@@ -23,7 +23,7 @@ type Config struct {
 	Playback Playback          `json:"playback"`
 	Keys     map[string]string `json:"keys"` // tmdb, torbox, realdebrid
 	Usenet   []UsenetProvider  `json:"usenet_providers"`
-	Subs     OpenSubtitles     `json:"opensubtitles"`
+	Subs     Subtitles         `json:"opensubtitles"`
 	Indexers []Indexer         `json:"indexers"`
 	// SetupDone is set when the setup wizard finishes. Until then the web
 	// UI sends the owner to the wizard.
@@ -55,13 +55,21 @@ type Playback struct {
 	DirectPlayOnly bool `json:"direct_play_only"`
 }
 
-// OpenSubtitles is the opensubtitles.com account subtitles come from. The
-// API key is the app's (opensubtitles.com/consumers); signing in raises the
-// daily download allowance.
-type OpenSubtitles struct {
-	APIKey    string   `json:"api_key"`
-	Username  string   `json:"username"`
-	Password  string   `json:"password"`
+// Subtitles is how subtitles are found: the providers (keys and logins) and
+// what to download when a title plays. The JSON name stays "opensubtitles"
+// for configs written before other providers existed.
+type Subtitles struct {
+	// OpenSubtitles.com: API key, optional login (raises the daily limit).
+	APIKey   string `json:"api_key"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	// SubDL and SubSource API keys (free from their account pages).
+	SubDLKey     string `json:"subdl_key,omitempty"`
+	SubSourceKey string `json:"subsource_key,omitempty"`
+	// Gestdown (Addic7ed mirror, TV only) needs no account; off by default
+	// so nothing is asked without being chosen.
+	Gestdown bool `json:"gestdown,omitempty"`
+
 	Languages []string `json:"languages"` // ISO 639-1, e.g. en, fr
 	// Auto downloads subtitles when a title starts playing.
 	Auto bool `json:"auto"`
@@ -69,6 +77,14 @@ type OpenSubtitles struct {
 	AddWhenEmbedded bool `json:"add_when_embedded,omitempty"`
 	// HearingImpaired is "" (either), "prefer" or "avoid" (SDH/CC).
 	HearingImpaired string `json:"hearing_impaired,omitempty"`
+	// Select is when a downloaded subtitle is turned on: "" only when the
+	// audio is in another language, "always", or "never" (just listed).
+	Select string `json:"select,omitempty"`
+}
+
+// AnyProvider reports whether some subtitle provider can be asked.
+func (s Subtitles) AnyProvider() bool {
+	return s.APIKey != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown
 }
 
 type UsenetProvider struct {

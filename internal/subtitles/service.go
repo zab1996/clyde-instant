@@ -1,0 +1,403 @@
+package subtitles
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/config"
+)
+
+// Sidecar is a subtitle file saved for a title.
+type Sidecar struct {
+	Lang     Lang
+	Provider string
+	Release  string // the subtitle's own release name
+	For      string // the release it was downloaded for
+	HI       bool
+	Path     string
+	At       time.Time
+}
+
+// Service finds, downloads and keeps subtitles. Searching may happen when a
+// title is opened; downloading only when it plays (Fetch).
+type Service struct {
+	Dir      string // where downloaded subtitles are kept
+	Settings func() config.Subtitles
+
+	mu       sync.Mutex
+	searches map[string]searchHit
+	os       *OpenSubtitles
+	osKey    string
+	// overrides replace the real providers (tests).
+	overrides []Provider
+}
+
+type searchHit struct {
+	cands []Candidate
+	at    time.Time
+}
+
+const (
+	searchTTL      = 24 * time.Hour
+	emptySearchTTL = 2 * time.Hour
+	maxSearches    = 1000
+	triesPerLang   = 3
+)
+
+func (s *Service) providers(c config.Subtitles) []Provider {
+	if s.overrides != nil {
+		return s.overrides
+	}
+	var ps []Provider
+	if c.APIKey != "" {
+		key := c.APIKey + "\x00" + c.Username + "\x00" + c.Password
+		s.mu.Lock()
+		if s.os == nil || s.osKey != key {
+			s.os, s.osKey = &OpenSubtitles{Key: c.APIKey, Username: c.Username, Password: c.Password}, key
+		}
+		ps = append(ps, s.os)
+		s.mu.Unlock()
+	}
+	if c.SubDLKey != "" {
+		ps = append(ps, &SubDL{Key: c.SubDLKey})
+	}
+	if c.SubSourceKey != "" {
+		ps = append(ps, &SubSource{Key: c.SubSourceKey})
+	}
+	if c.Gestdown {
+		ps = append(ps, &Gestdown{})
+	}
+	return ps
+}
+
+// Enabled reports whether subtitles are downloaded on Play.
+func (s *Service) Enabled() bool {
+	c := s.Settings()
+	return c.Auto && c.AnyProvider() && len(c.Languages) > 0
+}
+
+func (s *Service) wanted(c config.Subtitles, embedded []string) []Lang {
+	var out []Lang
+	for _, code := range c.Languages {
+		l, ok := Find(code)
+		if !ok {
+			continue
+		}
+		has := false
+		for _, e := range embedded {
+			has = has || Same(e, l.Code1)
+		}
+		if has && !c.AddWhenEmbedded {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// Search looks every wanted language up on every provider and keeps the
+// ranked answers (no downloads). Repeats within a day reuse the answer.
+func (s *Service) Search(ctx context.Context, q Query, embedded []string) {
+	if !s.Enabled() || q.IMDbID == "" && q.TVDBID == 0 {
+		return
+	}
+	c := s.Settings()
+	for _, l := range s.wanted(c, embedded) {
+		s.search(ctx, c, q, l)
+	}
+}
+
+func (s *Service) search(ctx context.Context, c config.Subtitles, q Query, l Lang) []Candidate {
+	key := titleKey(q) + "|" + l.Code1 + "|" + q.Release
+	s.mu.Lock()
+	if h, ok := s.searches[key]; ok {
+		ttl := searchTTL
+		if len(h.cands) == 0 {
+			ttl = emptySearchTTL
+		}
+		if time.Since(h.at) < ttl {
+			s.mu.Unlock()
+			return h.cands
+		}
+	}
+	s.mu.Unlock()
+	var (
+		mu    sync.Mutex
+		all   []Candidate
+		wg    sync.WaitGroup
+		fails int
+	)
+	ps := s.providers(c)
+	for _, p := range ps {
+		wg.Add(1)
+		go func(p Provider) {
+			defer wg.Done()
+			cs, err := p.Search(ctx, q, l)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				fails++
+				slog.Warn("subtitle search failed", "provider", p.Name(), "title", q.Title, "lang", l.Code1, "err", err)
+				return
+			}
+			all = append(all, cs...)
+		}(p)
+	}
+	wg.Wait()
+	rank(all, q.Release, c.HearingImpaired)
+	if ctx.Err() == nil && fails < len(ps) { // a total failure is not remembered
+		s.mu.Lock()
+		if s.searches == nil || len(s.searches) >= maxSearches {
+			s.searches = map[string]searchHit{}
+		}
+		s.searches[key] = searchHit{all, time.Now()}
+		s.mu.Unlock()
+	}
+	return all
+}
+
+// Fetch makes sure the title has a subtitle in each wanted language,
+// downloading the best match for the playing release when it has none.
+// embedded are the languages the release already carries.
+func (s *Service) Fetch(ctx context.Context, q Query, embedded []string) ([]Sidecar, error) {
+	have := s.Cached(q)
+	if !s.Enabled() || q.IMDbID == "" && q.TVDBID == 0 {
+		return have, nil
+	}
+	c := s.Settings()
+	var errs []error
+	for _, l := range s.wanted(c, embedded) {
+		if hasLang(have, l, q.Release) {
+			continue
+		}
+		sc, err := s.download(ctx, c, q, l)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if sc != nil {
+			have = append(have, *sc)
+		}
+	}
+	return s.Cached(q), errors.Join(errs...)
+}
+
+// hasLang: a subtitle made for this release, or any for the language when
+// none can be found for it (kept from an earlier release).
+func hasLang(have []Sidecar, l Lang, release string) bool {
+	for _, h := range have {
+		if h.Lang.Code1 == l.Code1 && h.For == release {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l Lang) (*Sidecar, error) {
+	cands := s.search(ctx, c, q, l)
+	var errs []error
+	tried := 0
+	for _, cand := range cands {
+		if tried >= triesPerLang {
+			break
+		}
+		tried++
+		raw, err := cand.fetch(ctx)
+		if errors.Is(err, errQuota) {
+			tried-- // not this subtitle's fault: try the next provider's
+			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
+			continue
+		}
+		srt, err := normalize(raw, l.Code1, q.Season, q.Episode)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
+			continue
+		}
+		sc := Sidecar{Lang: l, Provider: cand.Provider, Release: cand.Release, For: q.Release, HI: cand.HI, At: time.Now()}
+		if err := s.save(q, &sc, srt); err != nil {
+			return nil, err
+		}
+		slog.Info("subtitle downloaded", "title", q.Title, "lang", l.Code1, "provider", cand.Provider, "subtitle", cand.Release, "for", q.Release)
+		return &sc, nil
+	}
+	if len(cands) == 0 {
+		return nil, nil
+	}
+	return nil, errors.Join(errs...)
+}
+
+// --- storage ---------------------------------------------------------------
+
+var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+
+func titleKey(q Query) string {
+	id := q.IMDbID
+	if id == "" {
+		id = fmt.Sprintf("tvdb%d", q.TVDBID)
+	}
+	if q.IsEpisode() {
+		id += fmt.Sprintf("_s%02de%02d", q.Season, q.Episode)
+	}
+	return unsafeName.ReplaceAllString(id, "_")
+}
+
+func releaseHash(r string) string {
+	sum := sha1.Sum([]byte(strings.ToLower(r)))
+	return hex.EncodeToString(sum[:])[:10]
+}
+
+func (s *Service) save(q Query, sc *Sidecar, srt []byte) error {
+	dir := filepath.Join(s.Dir, titleKey(q))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	base := filepath.Join(dir, sc.Lang.Code1+"-"+releaseHash(sc.For))
+	sc.Path = base + ".srt"
+	if err := os.WriteFile(sc.Path+".tmp", srt, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(sc.Path+".tmp", sc.Path); err != nil {
+		return err
+	}
+	meta, _ := json.Marshal(sc)
+	return os.WriteFile(base+".json", meta, 0o644)
+}
+
+// Cached lists the subtitles kept for a title, without any network call:
+// per language, the one made for the release playing, else the newest.
+func (s *Service) Cached(q Query) []Sidecar {
+	if s.Dir == "" || q.IMDbID == "" && q.TVDBID == 0 {
+		return nil
+	}
+	files, _ := filepath.Glob(filepath.Join(s.Dir, titleKey(q), "*.json"))
+	byLang := map[string]Sidecar{}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		var sc Sidecar
+		if json.Unmarshal(raw, &sc) != nil || sc.Path == "" {
+			continue
+		}
+		if _, err := os.Stat(sc.Path); err != nil {
+			continue
+		}
+		cur, ok := byLang[sc.Lang.Code1]
+		if !ok || (sc.For == q.Release && cur.For != q.Release) || (sc.For == q.Release) == (cur.For == q.Release) && sc.At.After(cur.At) {
+			byLang[sc.Lang.Code1] = sc
+		}
+	}
+	var out []Sidecar
+	for _, code := range s.Settings().Languages {
+		if l, ok := Find(code); ok {
+			if sc, ok := byLang[l.Code1]; ok {
+				out = append(out, sc)
+				delete(byLang, l.Code1)
+			}
+		}
+	}
+	rest := make([]Sidecar, 0, len(byLang))
+	for _, sc := range byLang {
+		rest = append(rest, sc)
+	}
+	sort.Slice(rest, func(i, j int) bool { return rest[i].Lang.Code1 < rest[j].Lang.Code1 })
+	return append(out, rest...)
+}
+
+// --- ranking ---------------------------------------------------------------
+
+var (
+	groupRe   = regexp.MustCompile(`-([A-Za-z0-9]+)(?:\.[a-z0-9]{2,4})?$`)
+	sourceRe  = regexp.MustCompile(`(?i)\b(blu-?ray|bdrip|brrip|remux|web-?dl|webrip|web|hdtv|dvdrip|hdrip)\b`)
+	resRe     = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|576p|480p)\b`)
+	serviceRe = regexp.MustCompile(`(?i)\b(amzn|nf|dsnp|atvp|hmax|max|hulu|pcok|pmtp|stan|it)\b`)
+)
+
+func norm(s string) string {
+	return strings.ToLower(strings.NewReplacer(".", " ", "_", " ", "-", " ").Replace(strings.TrimSpace(s)))
+}
+
+func firstMatch(re *regexp.Regexp, s string) string {
+	m := re.FindStringSubmatch(s)
+	if m == nil {
+		return ""
+	}
+	return strings.ToLower(strings.ReplaceAll(m[1], "-", ""))
+}
+
+func sourceKind(s string) string {
+	switch firstMatch(sourceRe, s) {
+	case "bluray", "bdrip", "brrip", "remux":
+		return "bluray"
+	case "webdl", "web":
+		return "webdl"
+	case "webrip":
+		return "webrip"
+	case "hdtv":
+		return "hdtv"
+	case "dvdrip":
+		return "dvd"
+	}
+	return ""
+}
+
+// score: same release first, then group, source, service and resolution;
+// SDH by preference; forced-only subtitles last; popularity breaks ties.
+func score(c Candidate, release, hi string) float64 {
+	sc := 0.0
+	for _, r := range strings.Split(c.Release, " / ") {
+		v := 0.0
+		if release != "" && norm(r) != "" && (norm(r) == norm(release) || strings.Contains(norm(release), norm(r)) && len(norm(r)) > 12) {
+			v += 100
+		}
+		if g := firstMatch(groupRe, release); g != "" && g == firstMatch(groupRe, r) {
+			v += 40
+		}
+		if k := sourceKind(release); k != "" && k == sourceKind(r) {
+			v += 20
+		}
+		if s := firstMatch(serviceRe, release); s != "" && s == firstMatch(serviceRe, r) {
+			v += 10
+		}
+		if p := firstMatch(resRe, release); p != "" && p == firstMatch(resRe, r) {
+			v += 5
+		}
+		sc = math.Max(sc, v)
+	}
+	switch {
+	case hi == "prefer" && c.HI:
+		sc += 15
+	case hi == "avoid" && c.HI:
+		sc -= 30
+	}
+	if c.Forced {
+		sc -= 60
+	}
+	sc += math.Min(8, math.Log10(float64(c.Downloads)+1)*2.5)
+	return sc
+}
+
+func rank(cs []Candidate, release, hi string) {
+	for i := range cs {
+		cs[i].Score = score(cs[i], release, hi)
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].Score > cs[j].Score })
+}

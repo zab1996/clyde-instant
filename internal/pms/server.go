@@ -45,7 +45,11 @@ type Server struct {
 	// Resolve finds a stream for a remote movie and records it on the movie
 	// (catalog.Movie.SetStream). Images serves remote artwork.
 	Resolve func(ctx context.Context, m *catalog.Movie) error
-	Images  func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
+	// PlayStarting runs when a play queue is created for a resolved title
+	// (Play was pressed): subtitles are fetched here. It may wait briefly so
+	// the answer already lists them.
+	PlayStarting func(ctx context.Context, m *catalog.Movie)
+	Images       func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
 	// Refresh replaces a remote movie's failing link with a fresh one for
 	// the same file (same release, same size); optional.
 	Refresh func(ctx context.Context, m *catalog.Movie) error
@@ -116,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	get("/hubs/home/tvrow/{row}", s.tvRowItems)
 	get("/photo/:/transcode", s.photoTranscode)
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)
+	get("/library/streams/{id}", s.sidecarFile)
 	get("/hubs", s.homeHubs)
 	get("/hubs/sections/{id}", s.sectionHubs)
 	get("/hubs/home/recentlyAdded", s.recentlyAddedHub)

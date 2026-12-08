@@ -168,34 +168,54 @@
 <input type="hidden" name="return" value="{{.Return}}">
 <div class="panel-head"><h2>Subtitles</h2></div>
 <div class="panel-body">
-  <div class="check" style="margin-bottom:4px"><input type="checkbox" id="subs_auto" name="auto" {{if .C.Subs.Auto}}checked{{end}}><label for="subs_auto">Download subtitles automatically</label></div>
-  <div class="help" style="margin:0 0 18px 23px">When a title starts playing, the best match for the release is fetched from OpenSubtitles and shows up in the Plex app's subtitle menu. Each title and language is downloaded once and kept.</div>
+  <div class="check" style="margin-bottom:4px"><input type="checkbox" id="subs_auto" name="auto" {{if .C.Subs.Auto}}checked{{end}}><label for="subs_auto">Download subtitles when a title plays</label></div>
+  <div class="help" style="margin:0 0 18px 23px">Only on Play, never while browsing. Every provider below is searched and the subtitle made for the release that plays wins; it is in the Plex app's subtitle menu from the start, and kept for the next time.</div>
   <div class="fields">
   <div><label>Languages</label><input type="text" name="languages" value="{{range $i, $l := .C.Subs.Languages}}{{if $i}}, {{end}}{{$l}}{{end}}" placeholder="en, fr">
     <div class="help">Two-letter codes, in order of preference.</div></div>
+  <div><label>Turn on</label><select name="select">
+    <option value="" {{if eq .C.Subs.Select ""}}selected{{end}}>When the audio is in another language</option>
+    <option value="always" {{if eq .C.Subs.Select "always"}}selected{{end}}>Always</option>
+    <option value="never" {{if eq .C.Subs.Select "never"}}selected{{end}}>Never (only listed in the menu)</option></select>
+    <div class="help">For the first language. Viewers can still switch in the app.</div></div>
   <div><label>Hearing impaired (SDH)</label><select name="hearing_impaired">
     <option value="" {{if eq .C.Subs.HearingImpaired ""}}selected{{end}}>Either</option>
     <option value="prefer" {{if eq .C.Subs.HearingImpaired "prefer"}}selected{{end}}>Prefer SDH</option>
     <option value="avoid" {{if eq .C.Subs.HearingImpaired "avoid"}}selected{{end}}>Avoid SDH</option></select></div>
   <div class="wide"><div class="check"><input type="checkbox" id="subs_embedded" name="add_when_embedded" {{if .C.Subs.AddWhenEmbedded}}checked{{end}}><label for="subs_embedded">Also when the release already has that language</label></div>
-    <div class="help" style="margin-left:23px">Off: a language the file already carries is not downloaded again.</div></div>
+    <div class="help" style="margin-left:23px">Off: a language the file already carries is not downloaded.</div></div>
   </div>
-  <h3 class="panel-title" style="margin:22px 0 12px">OpenSubtitles account</h3>
+
+  <h3 class="panel-title" style="margin:24px 0 6px">Providers</h3>
+  <p class="panel-desc" style="margin:0 0 14px">The same ones Clyde uses. Add any you have; each is limited to its own daily allowance.</p>
   <div class="fields">
-  <div><label>API key {{if .C.Subs.APIKey}}<span class="pill ok">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
+  <div><label>OpenSubtitles.com API key {{if .C.Subs.APIKey}}<span class="pill ok">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
     <input type="password" name="api_key" placeholder="{{if .C.Subs.APIKey}}Leave empty to keep{{else}}Paste key{{end}}" autocomplete="off">
-    <div class="help">Free: create one at opensubtitles.com/consumers.</div></div>
-  <div><label>Username</label><input type="text" name="username" value="{{.C.Subs.Username}}" autocomplete="off"></div>
-  <div><label>Password</label><input type="password" name="password" placeholder="{{if .C.Subs.Password}}Leave empty to keep{{end}}" autocomplete="off">
-    <div class="help">Signing in raises the daily download limit (5 without an account, 20+ with one).</div></div>
+    <div class="help">The largest catalogue. Free key at opensubtitles.com/consumers.</div>
+    {{if .C.Subs.APIKey}}<div class="check" style="margin-top:6px"><input type="checkbox" id="subs_clear" name="clear"><label for="subs_clear" style="font-weight:400">Remove OpenSubtitles</label></div>{{end}}</div>
+  <div><label>OpenSubtitles username</label><input type="text" name="username" value="{{.C.Subs.Username}}" autocomplete="off">
+    <div class="help">Optional. Signed in: 20+ downloads a day instead of 5.</div></div>
+  <div><label>OpenSubtitles password</label><input type="password" name="password" placeholder="{{if .C.Subs.Password}}Leave empty to keep{{end}}" autocomplete="off">
+    <div class="actions" style="margin-top:8px"><button type="button" class="small" data-test="subtitles">Test OpenSubtitles</button></div></div>
+
+  <div><label>SubDL API key {{if .C.Subs.SubDLKey}}<span class="pill ok">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
+    <input type="password" name="subdl_key" placeholder="{{if .C.Subs.SubDLKey}}Leave empty to keep{{else}}Paste key{{end}}" autocomplete="off">
+    <div class="help">Free key from your subdl.com account (API). Strong for TV and what OpenSubtitles lacks.</div>
+    <div class="actions" style="margin-top:8px"><button type="button" class="small" data-test="subdl">Test SubDL</button>
+    {{if .C.Subs.SubDLKey}}<span class="check"><input type="checkbox" id="clear_subdl" name="clear_subdl"><label for="clear_subdl" style="font-weight:400">Remove</label></span>{{end}}</div></div>
+  <div><label>SubSource API key {{if .C.Subs.SubSourceKey}}<span class="pill ok">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
+    <input type="password" name="subsource_key" placeholder="{{if .C.Subs.SubSourceKey}}Leave empty to keep{{else}}Paste key{{end}}" autocomplete="off">
+    <div class="help">Free key from your subsource.net profile (API).</div>
+    <div class="actions" style="margin-top:8px"><button type="button" class="small" data-test="subsource">Test SubSource</button>
+    {{if .C.Subs.SubSourceKey}}<span class="check"><input type="checkbox" id="clear_subsource" name="clear_subsource"><label for="clear_subsource" style="font-weight:400">Remove</label></span>{{end}}</div></div>
+  <div><label>Gestdown</label>
+    <div class="check" style="height:34px"><input type="checkbox" id="subs_gestdown" name="gestdown" {{if .C.Subs.Gestdown}}checked{{end}}><label for="subs_gestdown">Use Gestdown</label></div>
+    <div class="help">Addic7ed's TV subtitles without its captcha. TV only, no account.</div>
+    <div class="actions" style="margin-top:8px"><button type="button" class="small" data-test="gestdown">Test Gestdown</button></div></div>
   </div>
-  <div class="help test-result"></div>
+  <div class="help test-result" style="margin-top:12px"></div>
 </div>
-<div class="panel-foot">
-  <button class="primary">Save subtitles</button>
-  <button type="button" data-test="subtitles">Test</button>
-  {{if .C.Subs.APIKey}}<span class="check"><input type="checkbox" id="subs_clear" name="clear"><label for="subs_clear" style="font-weight:400">Remove login</label></span>{{end}}
-</div>
+<div class="panel-foot"><button class="primary">Save subtitles</button></div>
 </form>
 {{end}}
 

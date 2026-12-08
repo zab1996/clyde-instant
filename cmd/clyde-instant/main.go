@@ -346,6 +346,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		Streams:      streams,
 		HLS:          hls,
 		Resolve:      od.resolve,
+		PlayStarting: od.subs.playStarting,
 		Images:       od.images,
 		Refresh:      od.refresh,
 		Markers: func(ctx context.Context, m *catalog.Movie) []markers.Marker {

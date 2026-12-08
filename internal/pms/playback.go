@@ -50,6 +50,9 @@ func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureResolved(w, r, m) {
 		return
 	}
+	if s.PlayStarting != nil {
+		s.PlayStarting(r.Context(), m)
+	}
 	s.mu.Lock()
 	if s.playQueues == nil {
 		s.playQueues = map[int]*playQueue{}

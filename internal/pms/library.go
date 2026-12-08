@@ -302,8 +302,71 @@ func mediaNode(m *catalog.Movie, detail bool) *Node {
 			audioSelected = audioSelected || selected
 			part.Add(streamNode(m.ID*100+i+1, st, mi.BitrateK, selected))
 		}
+		for k, sc := range m.Sidecars() {
+			if k >= maxSidecars {
+				break
+			}
+			part.Add(sidecarNode(sidecarID(m, k), sc))
+		}
 	}
 	return media.Add(part)
+}
+
+// Sidecar subtitles get stream ids after the embedded tracks':
+// movie id * 100 + 80 + k.
+const (
+	sidecarBase = 80
+	maxSidecars = 19
+)
+
+func sidecarID(m *catalog.Movie, k int) int { return m.ID*100 + sidecarBase + k }
+
+// sidecarNode is an external subtitle the way PMS lists a .srt beside a
+// file: no index, a key to fetch it from, codec and format srt.
+func sidecarNode(id int, sc catalog.Sidecar) *Node {
+	title := sc.Name + " (SRT External)"
+	if sc.HI {
+		title = sc.Name + " SDH (SRT External)"
+	}
+	n := N("Stream", "Stream", A("id", id), A("streamType", 3), A("codec", "srt"), A("format", "srt"),
+		A("key", fmt.Sprintf("/library/streams/%d", id)), A("languageCode", sc.Code2), A("language", sc.Name),
+		A("languageTag", sc.Language), A("displayTitle", title), A("extendedDisplayTitle", title+" · "+sc.Provider),
+		A("title", sc.Provider))
+	if sc.HI {
+		n.Set("hearingImpaired", true)
+	}
+	if sc.Selected {
+		n.Set("selected", true)
+	}
+	return n
+}
+
+// sidecarFile serves an external subtitle by its stream id.
+func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id%100 < sidecarBase {
+		http.NotFound(w, r)
+		return
+	}
+	m := s.item(r.Context(), id/100)
+	if m == nil {
+		http.NotFound(w, r)
+		return
+	}
+	scs := m.Sidecars()
+	k := id%100 - sidecarBase
+	if k >= len(scs) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := os.ReadFile(scs[k].Path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/srt; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Write(data)
 }
 
 func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {

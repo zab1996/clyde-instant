@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/check"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
 
 var keyNames = []struct{ Key, Label, Help string }{
@@ -129,7 +131,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 		"usenet":    hasEnabledUsenet(c),
 		"indexers":  hasEnabledIndexer(c),
 		"metadata":  keys["tmdb"],
-		"subtitles": c.Subs.Auto && c.Subs.APIKey != "",
+		"subtitles": c.Subs.Auto && c.Subs.AnyProvider(),
 	}
 	var secs []settingsSection
 	for _, sec := range settingsSections {
@@ -202,7 +204,7 @@ func (s *Server) setupChecks() []setupCheck {
 		src = "Usenet"
 	}
 	subs := "off"
-	if c.Subs.Auto && c.Subs.APIKey != "" {
+	if c.Subs.Auto && c.Subs.AnyProvider() {
 		subs = "automatic: " + strings.Join(c.Subs.Languages, ", ")
 	}
 	return []setupCheck{
@@ -212,7 +214,7 @@ func (s *Server) setupChecks() []setupCheck {
 		{"TMDB key", "The catalogue and search", "metadata", keys["tmdb"], true},
 		{"TVDB key", "Episode orders (optional)", "metadata", keys["tvdb"], false},
 		{"Active Version", active, "versions", active != "", true},
-		{"Subtitles", subs, "subtitles", c.Subs.Auto && c.Subs.APIKey != "", false},
+		{"Subtitles", subs, "subtitles", c.Subs.Auto && c.Subs.AnyProvider(), false},
 	}
 }
 
@@ -297,17 +299,7 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		msg, err = s.saveIndexer(r)
 	case "subtitles":
 		err = s.Config.Update(func(c *config.Config) error {
-			o := subsFromForm(r)
-			if o.APIKey == "" {
-				o.APIKey = c.Subs.APIKey
-			}
-			if o.Password == "" && o.Username == c.Subs.Username {
-				o.Password = c.Subs.Password
-			}
-			if r.FormValue("clear") == "on" {
-				o = config.OpenSubtitles{Languages: o.Languages}
-			}
-			c.Subs = o
+			c.Subs = keepSubSecrets(subsFromForm(r), c.Subs, r)
 			return nil
 		})
 		msg = "Subtitles saved"
@@ -513,7 +505,56 @@ func indexerFromForm(r *http.Request) config.Indexer {
 	return ix
 }
 
-func subsFromForm(r *http.Request) config.OpenSubtitles {
+// keepSubSecrets keeps saved keys and passwords a form left empty, and
+// drops the ones whose Remove box is ticked.
+func keepSubSecrets(o, old config.Subtitles, r *http.Request) config.Subtitles {
+	keep := func(v *string, saved, clear string) {
+		if r.FormValue(clear) == "on" {
+			*v = ""
+		} else if *v == "" {
+			*v = saved
+		}
+	}
+	keep(&o.APIKey, old.APIKey, "clear")
+	if r.FormValue("clear") == "on" {
+		o.Username, o.Password = "", ""
+	} else if o.Password == "" && o.Username == old.Username {
+		o.Password = old.Password
+	}
+	keep(&o.SubDLKey, old.SubDLKey, "clear_subdl")
+	keep(&o.SubSourceKey, old.SubSourceKey, "clear_subsource")
+	return o
+}
+
+// testSubtitleProvider searches one well-known film (or, for Gestdown, an
+// episode) to prove the provider answers and accepts the key.
+func testSubtitleProvider(ctx context.Context, kind string, o config.Subtitles) (string, error) {
+	en, _ := subtitles.Find("en")
+	q := subtitles.Query{IMDbID: "tt0133093", Title: "The Matrix", Year: 1999}
+	var p subtitles.Provider
+	switch kind {
+	case "subdl":
+		if o.SubDLKey == "" {
+			return "", errors.New("paste a SubDL key first")
+		}
+		p = &subtitles.SubDL{Key: o.SubDLKey}
+	case "subsource":
+		if o.SubSourceKey == "" {
+			return "", errors.New("paste a SubSource key first")
+		}
+		p = &subtitles.SubSource{Key: o.SubSourceKey}
+	default:
+		p = &subtitles.Gestdown{}
+		q = subtitles.Query{IMDbID: "tt0903747", TVDBID: 81189, Title: "Breaking Bad", Season: 1, Episode: 1}
+	}
+	cs, err := p.Search(ctx, q, en)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s answered: %d English subtitles for %s", p.Name(), len(cs), q.Title), nil
+}
+
+func subsFromForm(r *http.Request) config.Subtitles {
 	var langs []string
 	for _, l := range strings.FieldsFunc(r.FormValue("languages"), func(r rune) bool { return r == ',' || r == ' ' }) {
 		langs = append(langs, strings.ToLower(strings.TrimSpace(l)))
@@ -522,9 +563,11 @@ func subsFromForm(r *http.Request) config.OpenSubtitles {
 	if hi != "prefer" && hi != "avoid" {
 		hi = ""
 	}
-	return config.OpenSubtitles{APIKey: strings.TrimSpace(r.FormValue("api_key")),
+	return config.Subtitles{APIKey: strings.TrimSpace(r.FormValue("api_key")),
 		Username: strings.TrimSpace(r.FormValue("username")), Password: r.FormValue("password"), Languages: langs,
-		Auto: r.FormValue("auto") == "on", AddWhenEmbedded: r.FormValue("add_when_embedded") == "on", HearingImpaired: hi}
+		Auto: r.FormValue("auto") == "on", AddWhenEmbedded: r.FormValue("add_when_embedded") == "on", HearingImpaired: hi,
+		SubDLKey: strings.TrimSpace(r.FormValue("subdl_key")), SubSourceKey: strings.TrimSpace(r.FormValue("subsource_key")),
+		Gestdown: r.FormValue("gestdown") == "on", Select: selectMode(r.FormValue("select"))}
 }
 
 // testAction runs a Test button against the values in its form, falling
@@ -553,14 +596,11 @@ func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
 			msg, err = check.Usenet(ctx, p)
 		}
 	case "subtitles":
-		o := subsFromForm(r)
-		if o.APIKey == "" {
-			o.APIKey = c.Subs.APIKey
-		}
-		if o.Password == "" && o.Username == c.Subs.Username {
-			o.Password = c.Subs.Password
-		}
+		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
 		msg, err = check.OpenSubtitles(ctx, o)
+	case "subdl", "subsource", "gestdown":
+		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
+		msg, err = testSubtitleProvider(ctx, r.FormValue("kind"), o)
 	case "indexer":
 		ix := indexerFromForm(r)
 		for _, x := range c.Indexers {
@@ -589,4 +629,11 @@ func indexerUse(st Status) map[string]budget.Stat {
 		}
 	}
 	return use
+}
+
+func selectMode(v string) string {
+	if v == "always" || v == "never" {
+		return v
+	}
+	return ""
 }
