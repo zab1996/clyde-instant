@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +99,23 @@ func TestBrowserStopsTryingReleasesOfUnknownAudio(t *testing.T) {
 			if slices.Contains(silent[:silentTries], o) {
 				t.Errorf("%s was tested again", o)
 			}
+		}
+	})
+	t.Run("finds a 1080p one far down the list", func(t *testing.T) {
+		low := "Whalefall.2026.1080p.WEB.AAC2.0.H264-LOW"
+		c := &clips{files: map[string]string{small: aac, low: aac}}
+		for i := range 12 {
+			title := fmt.Sprintf("Whalefall.2026.1080p.WEB.H264-G%02d", i)
+			c.files[title] = dolby
+			c.order = append(c.order, title)
+		}
+		c.order = append(c.order, small, low)
+		od := setup(c)
+		v := rank.Version{"max_resolution": "1080p", "resolution_wanted": "==", "fallback_version": "720p",
+			"preferred_filter_out": []any{[]any{"LOW", 5000.0}}} // ranked last
+		must(t, od.SaveVersion("1080p", v))
+		if got := openInBrowser(t, od); got != low || len(c.opened) != silentTries+1 {
+			t.Errorf("plays %q after trying %s, want %q", got, strings.Join(c.opened, ", "), low)
 		}
 	})
 	t.Run("tries the others when nothing else plays", func(t *testing.T) {

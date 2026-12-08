@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/redact"
@@ -33,6 +34,7 @@ type RealDebridClient struct {
 	httpClient  *http.Client
 	baseURL     string
 	rateLimiter *realDebridRateLimiter
+	lastUsed    atomic.Int64 // unix seconds
 }
 
 type realDebridRateLimiter struct {
@@ -55,6 +57,27 @@ func NewRealDebridClient(apiKey string) *RealDebridClient {
 		httpClient:  &http.Client{Timeout: 30 * time.Second},
 		baseURL:     "https://api.real-debrid.com/rest/1.0",
 		rateLimiter: realDebridRateLimiterForKey(trimmedKey),
+	}
+}
+
+// warmAfter is when an unused connection has probably been closed.
+const warmAfter = 45 * time.Second
+
+// Warm implements Warmer with Real-Debrid's clock, its smallest answer.
+func (c *RealDebridClient) Warm(ctx context.Context) {
+	last := c.lastUsed.Load()
+	if now := time.Now(); now.Unix()-last < int64(warmAfter.Seconds()) || !c.lastUsed.CompareAndSwap(last, now.Unix()) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/time", nil)
+	if err != nil {
+		return
+	}
+	if resp, err := c.httpClient.Do(req); err == nil {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10)) // read to the end, or it is not reused
+		_ = resp.Body.Close()
 	}
 }
 
@@ -217,6 +240,7 @@ func (c *RealDebridClient) doWithRetry(req *http.Request, maxRetries int) (*http
 			}
 		}
 
+		c.lastUsed.Store(time.Now().Unix())
 		resp, err = c.httpClient.Do(req)
 		if err != nil {
 			return nil, redact.Err(err)

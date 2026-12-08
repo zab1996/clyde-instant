@@ -32,6 +32,11 @@ func (r *Resolver) ResolveFallback(ctx context.Context, m Movie, name string, v 
 	var firstErr error
 	for step := 0; ; step++ {
 		tried[name] = true
+		next := FallbackOf(v)
+		nv, exists := lookup(next)
+		if opts.Next = ""; exists && !tried[next] && step < MaxFallbacks {
+			opts.Next = next
+		}
 		res, err := r.ResolveWith(ctx, m, name, v, opts)
 		if err == nil {
 			return res, name, nil
@@ -39,12 +44,10 @@ func (r *Resolver) ResolveFallback(ctx context.Context, m Movie, name string, v 
 		if firstErr == nil {
 			firstErr = err
 		}
-		next := FallbackOf(v)
 		if ctx.Err() != nil || next == "" || tried[next] || step >= MaxFallbacks {
 			return nil, name, firstErr
 		}
-		nv, ok := lookup(next)
-		if !ok {
+		if !exists {
 			slog.Warn("fallback Version does not exist", "version", name, "fallback", next)
 			return nil, name, firstErr
 		}

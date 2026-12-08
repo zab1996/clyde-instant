@@ -1,7 +1,7 @@
 {{define "content"}}
 <div class="page-head"><h1>{{.R.Movie}} ({{.R.Year}})</h1>
 <p class="page-sub"><a href="/instant/log">← Activity</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p></div>
-{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b>{{if .R.Client}} <span class="pill accent">picked for a {{.R.Client}}</span>{{end}}</div>{{else}}<div class="flash bad">No release: {{.R.Err}}</div>{{end}}
+{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b>{{if .R.Client}} <span class="pill accent">picked for a {{.R.Client}}</span>{{end}}</div>{{else if .R.Next}}<div class="note"><b>Nothing playable with this Version</b>, so its fallback <b>{{.R.Next}}</b> was tried next. {{.R.Err}}</div>{{else}}<div class="flash bad">No release: {{.R.Err}}</div>{{end}}
 {{if .R.FallbackFrom}}<div class="note warn"><b>Played with the fallback Version.</b> <b>{{.R.FallbackFrom}}</b> had nothing playable ({{.R.FallbackWhy}}), so its fallback <b>{{.R.Version}}</b> was used.</div>{{end}}
 {{if .R.Late}}<div class="note">Not waited for: <b>{{join .R.Late ", "}}</b>. Enough releases were found without it; what it finds is used if the title is picked again.</div>{{end}}
 {{if eq .R.Client "browser"}}<div class="note">

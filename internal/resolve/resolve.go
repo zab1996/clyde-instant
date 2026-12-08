@@ -258,7 +258,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		rec.explainTopPick(cands)
 		rec.Took = time.Since(start)
 		if err != nil {
-			rec.Err = err.Error()
+			rec.Err, rec.Next = err.Error(), opts.Next
 		}
 		r.records.add(rec)
 	}()

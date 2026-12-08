@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zab1996/clyde-instant/internal/debrid"
 	"github.com/zab1996/clyde-instant/internal/scrape"
 )
 
@@ -222,6 +223,11 @@ func (r *Resolver) startSearch(m Movie) *search {
 			}
 		})
 	}
+	for _, p := range r.providers() {
+		if w, ok := p.(debrid.Warmer); ok {
+			go w.Warm(context.WithoutCancel(ctx))
+		}
+	}
 	if len(r.providers()) > 0 {
 		q := scrape.Query{IMDbID: m.IMDbID, Title: m.Title, Year: m.Year, Season: m.Season, Episode: m.Episode}
 		srcs := r.sources()
@@ -332,28 +338,4 @@ func dedupeTorrents(rs []scrape.Result) []scrape.Result {
 		out = append(out, r)
 	}
 	return out
-}
-
-// fetchHashes gets the info hash of the top releases that only came with
-// a .torrent link (Jackett), at once and only for those about to be tried.
-func (r *Resolver) fetchHashes(ctx context.Context, options []*option) {
-	var wg sync.WaitGroup
-	for _, o := range options {
-		if o.torrent == nil || o.torrent.InfoHash != "" || o.torrent.TorrentURL == "" {
-			continue
-		}
-		wg.Add(1)
-		go func(title string, res *scrape.Result) {
-			defer wg.Done()
-			hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			defer cancel()
-			h, err := scrape.HashFromTorrentURL(hctx, res.TorrentURL)
-			if err != nil {
-				slog.Info("no hash from .torrent link", "release", title, "err", err)
-				return
-			}
-			res.InfoHash, res.Magnet = h, "magnet:?xt=urn:btih:"+h
-		}(o.lead.Title, o.torrent)
-	}
-	wg.Wait()
 }

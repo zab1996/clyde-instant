@@ -182,6 +182,12 @@ func TestFallbackVersion(t *testing.T) {
 	if rec.Version != "720 and below" || rec.FallbackFrom != "1080p" || rec.FallbackWhy == "" {
 		t.Fatalf("record should name the fallback and why: %+v", rec)
 	}
+	if first := r.Records()[1]; first.Next != "720 and below" || first.Err == "" {
+		t.Errorf("the first Version's record should say what came next: %+v", first)
+	}
+	if rec.Next != "" {
+		t.Error("nothing comes after the one that played")
+	}
 	if _, _, err := r.ResolveFallback(context.Background(), m, "loop A", versions["loop A"], lookup, Options{}); err == nil {
 		t.Fatal("a loop of Versions with nothing playable must end in an error")
 	}

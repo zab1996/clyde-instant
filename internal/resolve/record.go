@@ -33,6 +33,8 @@ type Record struct {
 	// FallbackFrom is the Version that played nothing, when this resolve
 	// used its fallback Version; FallbackWhy says why.
 	FallbackFrom, FallbackWhy string
+	// Next is the fallback Version that was tried after this one failed.
+	Next string
 
 	// Late are the scrapers that were too slow to be waited for.
 	Late []string

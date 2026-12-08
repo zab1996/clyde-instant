@@ -3,8 +3,12 @@ package resolve
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/debrid"
@@ -126,5 +130,95 @@ func TestBannedTorrentsAreAskedForOnce(t *testing.T) {
 	}
 	if r.blocked.has("torbox", hashA) {
 		t.Error("another account is not affected")
+	}
+}
+
+// checked is TorBox: it can say what it has, after a while.
+type checked struct {
+	*account
+	has   map[string]bool
+	amu   sync.Mutex
+	asked [][]string
+}
+
+func (c *checked) CheckInstantAvailabilityBulk(_ context.Context, hashes []string) (map[string]bool, error) {
+	c.amu.Lock()
+	c.asked = append(c.asked, hashes)
+	c.amu.Unlock()
+	time.Sleep(2 * time.Second)
+	out := map[string]bool{}
+	for _, h := range hashes {
+		out[h] = c.has[h]
+	}
+	return out, nil
+}
+
+// The cache check holds up only the account that needs it.
+func TestOthersDoNotWaitForTheCacheCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var added []string
+		tb := &checked{account: &account{status: "downloaded"}}
+		r := New(scrape.NewTorrentio(), []debrid.Provider{tb, holds{mu: &mu, added: &added}}, rank.Settings{})
+		r.Sources = func() []scrape.Source {
+			return []scrape.Source{slow{name: "Zilean_1", rs: releases("Zilean_1", "1080p.BluRay", 4)}}
+		}
+		start := time.Now()
+		got, err := r.Resolve(context.Background(), inception, "v", rank.Version{"max_resolution": "1080p"})
+		if err != nil || got.Provider != "realdebrid" {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		if took := time.Since(start); took != 0 {
+			t.Errorf("waited %v for TorBox's cache check", took)
+		}
+		time.Sleep(time.Minute)
+		tb.amu.Lock()
+		defer tb.amu.Unlock()
+		if len(tb.asked) != 1 || len(tb.asked[0]) != 4 {
+			t.Errorf("TorBox asked %v, want once for all four", tb.asked)
+		}
+	})
+}
+
+func TestCacheCheckStillDecidesForItsAccount(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rs := releases("Zilean_1", "1080p.BluRay", 3)
+		tb := &checked{account: &account{status: "downloaded"}, has: map[string]bool{rs[1].InfoHash: true}}
+		r := New(scrape.NewTorrentio(), []debrid.Provider{tb}, rank.Settings{})
+		r.Sources = func() []scrape.Source { return []scrape.Source{slow{name: "Zilean_1", rs: rs}} }
+		got, err := r.Resolve(context.Background(), inception, "v", rank.Version{"max_resolution": "1080p"})
+		if err != nil || got.Release != rs[1].Title {
+			t.Fatalf("%+v, %v; want the one TorBox has", got, err)
+		}
+		if a := r.Records()[0].Attempts; len(a) != 2 || a[0].Result != errNotCached.Error() {
+			t.Errorf("attempts: %+v", a)
+		}
+	})
+}
+
+// A .torrent link is waited for only when its own release is tried.
+func TestSlowTorrentLinksDoNotHoldUpTheRest(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.Header().Set("Location", "magnet:?xt=urn:btih:"+hashA)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	best := scrape.Result{Title: "Inception.2010.1080p.BluRay.x264-AAA", SizeGB: 20, Source: "Zilean_1", InfoHash: strings.Repeat("b", 40), Magnet: "magnet:best"}
+	link := scrape.Result{Title: "Inception.2010.720p.WEB-DL.x264-BBB", SizeGB: 2, Source: "Jackett_1", TorrentURL: srv.URL + "/x.torrent"}
+	resolve := func(has string) (*Resolution, error) {
+		var mu sync.Mutex
+		var added []string
+		r := New(scrape.NewTorrentio(), []debrid.Provider{holds{has: has, mu: &mu, added: &added}}, rank.Settings{})
+		r.Sources = func() []scrape.Source { return []scrape.Source{fixedSource{link, best}} }
+		return r.Resolve(context.Background(), inception, "v", rank.Version{"max_resolution": "1080p"})
+	}
+	if got, err := resolve("best"); err != nil || got.Release != best.Title {
+		t.Fatalf("%+v, %v", got, err) // would hang here if it waited
+	}
+	close(release)
+	if got, err := resolve(hashA); err != nil || got.Release != link.Title {
+		t.Errorf("the linked one: %+v, %v", got, err)
 	}
 }

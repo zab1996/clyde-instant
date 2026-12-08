@@ -29,6 +29,7 @@ type trial struct {
 
 	errs        []string
 	count       int             // releases tried
+	skipped     int             // releases Options.Skip left out
 	refused     int             // working links Accept turned down
 	over        bool            // Accept turned down as many as it may
 	refusedHash map[string]bool // torrents Accept turned down, under any name
@@ -39,7 +40,14 @@ func (t *trial) err() error {
 	if t.over {
 		return fmt.Errorf("none of the %d releases tried plays here: %s", t.refused, t.errs[len(t.errs)-1])
 	}
-	return fmt.Errorf("none of the top %d releases is playable: %s", t.count, strings.Join(t.errs, "; "))
+	msg := fmt.Sprintf("none of the %d releases tried is playable", t.count)
+	if t.skipped > 0 {
+		msg += fmt.Sprintf(" (%d more were left out)", t.skipped)
+	}
+	if len(t.errs) > 0 {
+		msg += ": " + strings.Join(t.errs, "; ")
+	}
+	return errors.New(msg)
 }
 
 // copyKey names a torrent or NZB whatever release name it was found under.
@@ -70,15 +78,47 @@ func (t *trial) untried(options []*option) []*option {
 	return out
 }
 
-// run tries options best first and returns the first that plays, with its
-// score, or nil.
+// run tries up to MaxCandidates options best first and returns the first that
+// plays, with its score, or nil. Skipped ones do not count: what may play can
+// be ranked below them.
 func (t *trial) run(ctx context.Context, options []*option) (*Resolution, float64) {
-	r, rec := t.r, t.rec
 	options = t.untried(options)
-	if len(options) > MaxCandidates {
-		options = options[:MaxCandidates]
+	for left := MaxCandidates; left > 0 && len(options) > 0 && !t.over && ctx.Err() == nil; {
+		var batch []*option
+		for len(options) > 0 && len(batch) < left {
+			o := options[0]
+			options = options[1:]
+			if !t.skip(o) {
+				batch = append(batch, o)
+			}
+		}
+		before := t.count
+		if out, score := t.batch(ctx, batch); out != nil {
+			return out, score
+		}
+		left -= t.count - before
 	}
-	t.count += len(options)
+	return nil, 0
+}
+
+// skip asks Options.Skip about a release and records a yes.
+func (t *trial) skip(o *option) bool {
+	if t.opts.Skip == nil {
+		return false
+	}
+	why := t.opts.Skip(o.lead.Title, o.lead.File)
+	if why == "" {
+		return false
+	}
+	t.rec.attempt(o.lead.Title, "", "skipped: "+why)
+	t.skipped++
+	return true
+}
+
+// batch tries options in order; the account's cache check and the .torrent
+// links are asked for all of them at once.
+func (t *trial) batch(ctx context.Context, options []*option) (*Resolution, float64) {
+	r, rec := t.r, t.rec
 	for _, o := range options {
 		if o.torrent != nil {
 			t.tried[copyKey(o.torrent)] = true
@@ -87,33 +127,29 @@ func (t *trial) run(ctx context.Context, options []*option) (*Resolution, float6
 			t.tried[copyKey(o.nzb)] = true
 		}
 	}
-	r.fetchHashes(ctx, options)
+	providers := r.providers()
+	readLinks(ctx, options)
 	var hashes []string
 	for _, o := range options {
-		if o.torrent != nil && o.torrent.InfoHash != "" {
-			t.tried[copyKey(o.torrent)] = true
+		if o.torrent != nil && o.hashed == nil && o.torrent.InfoHash != "" {
 			hashes = append(hashes, o.torrent.InfoHash)
 		}
 	}
-	providers := r.providers()
-	cachedOn := map[string]map[string]bool{} // provider -> hash -> cached
+	checks := map[string]*cacheCheck{}
 	for _, p := range providers {
-		if bulk, ok := p.(debrid.InstantAvailabilityBulkProvider); ok && len(hashes) > 0 {
-			if known, err := bulk.CheckInstantAvailabilityBulk(ctx, hashes); err == nil {
-				cachedOn[p.Name()] = lowerKeys(known)
-			} else {
-				slog.Warn("cache check failed", "provider", p.Name(), "err", err)
-			}
+		if bulk, ok := p.(debrid.InstantAvailabilityBulkProvider); ok {
+			checks[p.Name()] = checkCached(ctx, p.Name(), bulk, hashes)
 		}
 	}
 	for _, o := range options {
 		c := o.lead
-		if t.opts.Skip != nil {
-			if why := t.opts.Skip(c.Title, c.File); why != "" {
-				rec.attempt(c.Title, "", "skipped: "+why)
-				t.errs = append(t.errs, c.Title+": "+why)
-				continue
-			}
+		if t.skip(o) {
+			continue
+		}
+		t.count++
+		if o.hashed != nil && o.torrent != nil {
+			<-o.hashed
+			t.tried[copyKey(o.torrent)] = true
 		}
 		if o.torrent != nil && t.refusedHash[strings.ToLower(o.torrent.InfoHash)] {
 			if o.nzb == nil {
@@ -137,15 +173,15 @@ func (t *trial) run(ctx context.Context, options []*option) (*Resolution, float6
 					rec.attempt(c.Title, p.Name(), "skipped: the account said it is blocked")
 					continue
 				}
-				if known, ok := cachedOn[p.Name()]; ok && !known[strings.ToLower(res.InfoHash)] {
-					rec.attempt(c.Title, p.Name(), "not cached (cache check)")
-					continue
-				}
 				eligible = append(eligible, p)
 			}
 		}
-		out, attemptErrs := r.tryRelease(ctx, eligible, res, o.nzb)
+		out, attemptErrs := r.tryRelease(ctx, eligible, checks, res, o.nzb)
 		for prov, err := range attemptErrs {
+			if errors.Is(err, errNotCached) {
+				rec.attempt(c.Title, prov, err.Error())
+				continue
+			}
 			if errors.Is(err, debrid.ErrBlocked) {
 				r.blocked.add(prov, res.InfoHash)
 			}
@@ -182,12 +218,86 @@ func (t *trial) run(ctx context.Context, options []*option) (*Resolution, float6
 	return nil, 0
 }
 
+// readLinks starts reading the .torrent links of releases that came without a
+// hash (Jackett). Only those releases wait for theirs.
+func readLinks(ctx context.Context, options []*option) {
+	for _, o := range options {
+		if o.torrent == nil || o.torrent.InfoHash != "" || o.torrent.TorrentURL == "" {
+			continue
+		}
+		o.hashed = make(chan struct{})
+		go func(res *scrape.Result) {
+			defer close(o.hashed)
+			ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			h, err := scrape.HashFromTorrentURL(ctx, res.TorrentURL)
+			if err != nil {
+				slog.Info("no hash from .torrent link", "release", o.lead.Title, "err", err)
+				return
+			}
+			res.InfoHash, res.Magnet = h, "magnet:?xt=urn:btih:"+h
+		}(o.torrent)
+	}
+}
+
+var errNotCached = errors.New("not cached (cache check)")
+
+// cacheCheck is one account's answer to which torrents it has ready, asked
+// for all of them at once. Only that account waits for it: the others and
+// Usenet start at once.
+type cacheCheck struct {
+	name string
+	bulk debrid.InstantAvailabilityBulkProvider
+	done chan struct{}
+
+	// Set before done is closed.
+	known map[string]bool
+	err   error
+}
+
+func checkCached(ctx context.Context, name string, bulk debrid.InstantAvailabilityBulkProvider, hashes []string) *cacheCheck {
+	c := &cacheCheck{name: name, bulk: bulk, done: make(chan struct{})}
+	go func() {
+		defer close(c.done)
+		if len(hashes) > 0 {
+			c.known, c.err = c.ask(ctx, hashes)
+		}
+	}()
+	return c
+}
+
+func (c *cacheCheck) ask(ctx context.Context, hashes []string) (map[string]bool, error) {
+	known, err := c.bulk.CheckInstantAvailabilityBulk(ctx, hashes)
+	if err != nil {
+		slog.Warn("cache check failed", "provider", c.name, "err", err)
+	}
+	return lowerKeys(known), err
+}
+
+// allows reports whether the account may be tried for a torrent: it has it,
+// or could not be asked. One whose hash came later is asked about by itself.
+func (c *cacheCheck) allows(ctx context.Context, hash string) bool {
+	if c == nil {
+		return true
+	}
+	<-c.done
+	if c.err != nil {
+		return true
+	}
+	hash = strings.ToLower(hash)
+	if has, asked := c.known[hash]; asked {
+		return has
+	}
+	known, err := c.ask(ctx, []string{hash})
+	return err != nil || known[hash]
+}
+
 // tryRelease tries one release on every source that has it at once (debrid
 // accounts for the torrent, Usenet for the NZB) and takes the first that
 // works. Late debrid winners have the torrent removed again.
-func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, torrent scrape.Result, nzb *scrape.Result) (*Resolution, map[string]error) {
+func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, checks map[string]*cacheCheck, torrent scrape.Result, nzb *scrape.Result) (*Resolution, map[string]error) {
 	if nzb == nil {
-		return race(ctx, eligible, torrent)
+		return race(ctx, eligible, checks, torrent)
 	}
 	if len(eligible) == 0 {
 		out, err := r.Usenet.Open(ctx, *nzb)
@@ -201,7 +311,7 @@ func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, t
 		errs map[string]error
 	}
 	tc, uc := make(chan result, 1), make(chan result, 1)
-	go func() { o, e := race(ctx, eligible, torrent); tc <- result{o, e} }()
+	go func() { o, e := race(ctx, eligible, checks, torrent); tc <- result{o, e} }()
 	go func() {
 		o, err := r.Usenet.Open(ctx, *nzb)
 		if err != nil {
@@ -245,7 +355,7 @@ func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, t
 // race tries one release on every eligible provider at once and returns
 // whichever confirms it cached first; there is no preferred provider. A
 // slower provider that also succeeds has the release removed again.
-func race(ctx context.Context, providers []debrid.Provider, res scrape.Result) (*Resolution, map[string]error) {
+func race(ctx context.Context, providers []debrid.Provider, checks map[string]*cacheCheck, res scrape.Result) (*Resolution, map[string]error) {
 	type outcome struct {
 		p   debrid.Provider
 		out *Resolution
@@ -258,6 +368,10 @@ func race(ctx context.Context, providers []debrid.Provider, res scrape.Result) (
 	ch := make(chan outcome, len(providers))
 	for _, p := range providers {
 		go func(p debrid.Provider) {
+			if !checks[p.Name()].allows(ctx, res.InfoHash) {
+				ch <- outcome{p, nil, errNotCached}
+				return
+			}
 			out, err := tryProvider(ctx, p, res)
 			ch <- outcome{p, out, err}
 		}(p)

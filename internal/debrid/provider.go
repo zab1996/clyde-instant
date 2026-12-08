@@ -72,3 +72,10 @@ type UnrestrictResult struct {
 	Filesize    int64  // Size in bytes
 	DownloadURL string // Direct download URL
 }
+
+// Warmer is implemented by providers whose connection takes long to set up.
+type Warmer interface {
+	// Warm opens the connection when it was not used for a while, so it is
+	// ready when a release is tried.
+	Warm(ctx context.Context)
+}

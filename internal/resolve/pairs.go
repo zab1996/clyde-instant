@@ -16,6 +16,7 @@ type option struct {
 	names   []string        // the copies' titles
 	torrent *scrape.Result
 	nzb     *scrape.Result
+	hashed  chan struct{} // closed once a .torrent link was read; nil: no need
 }
 
 func (o *option) on() string {

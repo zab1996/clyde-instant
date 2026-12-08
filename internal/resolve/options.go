@@ -27,6 +27,8 @@ type Options struct {
 	// FallbackFrom names the Version this one is the fallback of (for the
 	// record); FallbackWhy is why that Version played nothing.
 	FallbackFrom, FallbackWhy string
+	// Next is the Version tried after this one when it plays nothing.
+	Next string
 	// Exclude are releases already found unplayable for this client.
 	Exclude map[string]bool
 }

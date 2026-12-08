@@ -12,7 +12,7 @@
   <td>{{.Version}}{{if .FallbackFrom}} <span class="pill" title="Fallback of {{.FallbackFrom}}">fallback</span>{{end}}{{if .Client}} <span class="pill accent" title="Narrowed to what a {{.Client}} can play">{{.Client}}</span>{{end}}</td>
   <td class="num">{{.Scraped}}</td>
   <td class="num">{{len .Ranked}}</td>
-  <td>{{if .Chosen}}{{.Chosen}}{{else}}<span class="bad">{{.Err}}</span>{{end}}</td>
+  <td>{{if .Chosen}}{{.Chosen}}{{else if .Next}}<span class="muted">Nothing playable; went on to <b>{{.Next}}</b></span>{{else}}<span class="bad">{{.Err}}</span>{{end}}</td>
   <td>{{.Provider}}</td>
   <td class="num">{{dur .Took}}</td>
 </tr>{{end}}
