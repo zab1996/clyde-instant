@@ -1,6 +1,7 @@
 package usenet
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,8 +20,9 @@ import (
 	"github.com/zab1996/clyde-instant/internal/epmatch"
 )
 
-// ErrUnsupported marks a release Clyde Instant cannot stream yet (compressed
-// or encrypted archives, 7z, no video). It is not damaged, just skipped.
+// ErrUnsupported marks a release Clyde Instant cannot stream (compressed
+// archives, encryption without the password, no video). It is not damaged,
+// just skipped.
 var ErrUnsupported = errors.New("usenet: release format not supported")
 
 var (
@@ -54,13 +56,14 @@ func (t Target) is(name string) bool {
 func (t Target) episode() bool { return t.Season > 0 }
 
 // Open finds the main video in an NZB: the largest video file, or the
-// largest video inside the largest stored RAR set. For an episode, only
-// files and RAR sets named for that episode count when the post has several.
+// largest video inside the largest stored RAR or 7z set (password-protected
+// ones too, with the NZB's password). For an episode, only files and sets
+// named for that episode count when the post has several.
 func Open(ctx context.Context, src fetcher, nzb *NZB, t Target) (*Media, error) {
 	files := nzb.Files
 	if !anyUseful(files) {
-		// Obfuscated subjects: the yEnc header of each file's first
-		// article carries the real name.
+		// Obfuscated subjects: the yEnc header of each file's first article
+		// usually carries the real name, else the PAR2 index does.
 		var err error
 		if files, err = realNames(ctx, src, files); err != nil {
 			return nil, err
@@ -79,14 +82,17 @@ func Open(ctx context.Context, src fetcher, nzb *NZB, t Target) (*Media, error) 
 		videos = onlyEpisode(videos, t)
 	}
 	sort.Slice(videos, func(i, j int) bool { return videos[i].Bytes() > videos[j].Bytes() })
-	var rarBytes int64
-	set := biggestRARSet(rars, t)
+	set, set7z := biggestRARSet(rars, t), biggest7zSet(files, t)
+	var rarBytes, sevenBytes int64
 	for _, f := range set {
 		rarBytes += f.Bytes()
 	}
+	for _, f := range set7z {
+		sevenBytes += f.Bytes()
+	}
 	// A loose video beats an archive unless the archive is clearly the
 	// release (samples are often posted loose next to it).
-	if len(videos) > 0 && videos[0].Bytes()*2 > rarBytes {
+	if len(videos) > 0 && videos[0].Bytes()*2 > max(rarBytes, sevenBytes) {
 		v := videos[0]
 		sf, err := OpenSegFile(ctx, src, v.Name, v.Segments)
 		if err != nil {
@@ -95,10 +101,13 @@ func Open(ctx context.Context, src fetcher, nzb *NZB, t Target) (*Media, error) 
 		return &Media{Name: sf.Name, Size: sf.Size(), ReaderAt: sf,
 			Check: func(ctx context.Context) error { return sf.Check(ctx, 6) }}, nil
 	}
-	if len(set) == 0 {
-		return nil, fmt.Errorf("%w: no video or RAR set", ErrUnsupported)
+	switch {
+	case len(set) > 0 && rarBytes >= sevenBytes:
+		return openRAR(ctx, src, set, nzb.Password, t)
+	case len(set7z) > 0:
+		return open7z(ctx, src, set7z, nzb.Password, t)
 	}
-	return openRAR(ctx, src, set, nzb.Password, t)
+	return nil, fmt.Errorf("%w: no video, RAR or 7z set", ErrUnsupported)
 }
 
 // onlyEpisode keeps the files named for the episode when there are several
@@ -116,24 +125,32 @@ func onlyEpisode(files []File, t Target) []File {
 	return out
 }
 
+// anyUseful reports whether the NZB's own names already show the video or
+// an archive, so no article has to be fetched to learn them.
 func anyUseful(files []File) bool {
 	for _, f := range files {
-		if epmatch.IsVideo(f.Name) || isRAR(f.Name) {
+		if epmatch.IsVideo(f.Name) || isRAR(f.Name) || is7z(f.Name) {
 			return true
 		}
 	}
 	return false
 }
 
-// realNames replaces each file's name with its yEnc name, fetching the
-// first article of every file (they are needed to open them anyway).
+// realNames names obfuscated files: by the yEnc name in each file's first
+// article (fetched anyway to open them), else by the PAR2 index, else a
+// lone video by its first bytes.
 func realNames(ctx context.Context, src fetcher, files []File) ([]File, error) {
 	out := make([]File, len(files))
 	copy(out, files)
+	heads := make([][]byte, len(out))
+	sizes := make([]int64, len(out))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 16)
 	errs := make([]error, len(out))
 	for i := range out {
+		if len(out[i].Segments) == 0 {
+			continue
+		}
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -144,6 +161,7 @@ func realNames(ctx context.Context, src fetcher, files []File) ([]File, error) {
 				errs[i] = err
 				return
 			}
+			heads[i], sizes[i] = a.Data, a.FileSize
 			if a.Name != "" {
 				out[i].Name = path.Base(a.Name)
 			}
@@ -155,7 +173,67 @@ func realNames(ctx context.Context, src fetcher, files []File) ([]File, error) {
 			return nil, err
 		}
 	}
+	if anyUseful(out) {
+		return out, nil
+	}
+	if named := par2Names(ctx, src, out, heads, sizes); named > 0 && anyUseful(out) {
+		return out, nil
+	}
+	// No names anywhere: a file that starts like a video is one, and so is a
+	// lone 7z (later volumes of a split one have no signature to go by).
+	sevens := 0
+	for _, h := range heads {
+		if bytes.HasPrefix(h, sevenZipSig) {
+			sevens++
+		}
+	}
+	for i := range out {
+		switch h := heads[i]; {
+		case bytes.HasPrefix(h, []byte{0x1A, 0x45, 0xDF, 0xA3}):
+			out[i].Name += ".mkv"
+		case len(h) >= 8 && string(h[4:8]) == "ftyp":
+			out[i].Name += ".mp4"
+		case bytes.HasPrefix(h, sevenZipSig) && sevens == 1 && !strings.Contains(strings.ToLower(out[i].Name), ".7z"):
+			out[i].Name += ".7z"
+		}
+	}
 	return out, nil
+}
+
+// par2Names renames files from the PAR2 index posted with them and says how
+// many it named. The index is the small PAR2 file (recovery volumes are big
+// and list the same names).
+func par2Names(ctx context.Context, src fetcher, files []File, heads [][]byte, sizes []int64) int {
+	idx := -1
+	for i := range files {
+		isPar := strings.HasSuffix(strings.ToLower(files[i].Name), ".par2") || bytes.HasPrefix(heads[i], []byte(par2Magic))
+		if isPar && sizes[i] > 0 && sizes[i] <= 8<<20 && (idx < 0 || sizes[i] < sizes[idx]) {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return 0
+	}
+	data := heads[idx]
+	if int64(len(data)) < sizes[idx] {
+		sf, err := OpenSegFile(ctx, src, files[idx].Name, files[idx].Segments)
+		if err != nil {
+			return 0
+		}
+		data = make([]byte, sf.Size())
+		if n, err := sf.ReadAt(data, 0); err != nil && !(errors.Is(err, io.EOF) && int64(n) == sf.Size()) {
+			return 0
+		}
+	}
+	descs := parsePAR2(data)
+	if len(descs) == 0 {
+		return 0
+	}
+	named := matchPAR2(descs, heads, sizes)
+	for i, name := range named {
+		files[i].Name = path.Base(name)
+	}
+	return len(named)
 }
 
 // rarVolume orders volumes: name.part01.rar, part02... or name.rar, .r00, .r01...
@@ -208,7 +286,8 @@ func biggestRARSet(rars []File, t Target) []File {
 	return best
 }
 
-func openRAR(ctx context.Context, src fetcher, set []File, password string, t Target) (*Media, error) {
+// openVolumes opens every volume of a set at once.
+func openVolumes(ctx context.Context, src fetcher, set []File) ([]*SegFile, error) {
 	vols := make([]*SegFile, len(set))
 	errs := make([]error, len(set))
 	var wg sync.WaitGroup
@@ -225,6 +304,27 @@ func openRAR(ctx context.Context, src fetcher, set []File, password string, t Ta
 			return nil, err
 		}
 	}
+	return vols, nil
+}
+
+// sampleVolumes checks the first, a middle and the last volume, a few
+// articles each.
+func sampleVolumes(used []*SegFile) func(context.Context) error {
+	return func(ctx context.Context) error {
+		for _, i := range []int{0, len(used) / 2, len(used) - 1} {
+			if err := used[i].Check(ctx, 2); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
+func openRAR(ctx context.Context, src fetcher, set []File, password string, t Target) (*Media, error) {
+	vols, err := openVolumes(ctx, src, set)
+	if err != nil {
+		return nil, err
+	}
 	fsys := volumeFS{}
 	for i, v := range vols {
 		fsys[path.Base(set[i].Name)] = v
@@ -235,6 +335,9 @@ func openRAR(ctx context.Context, src fetcher, set []File, password string, t Ta
 	}
 	infos, err := rardecode.ListArchiveInfo(path.Base(set[0].Name), opts...)
 	if err != nil {
+		if password == "" && strings.Contains(strings.ToLower(err.Error()), "password") {
+			return nil, fmt.Errorf("%w: encrypted RAR and no password in the NZB", ErrUnsupported)
+		}
 		return nil, fmt.Errorf("rar: %w", err)
 	}
 	var pick *rardecode.ArchiveFileInfo
@@ -262,10 +365,10 @@ func openRAR(ctx context.Context, src fetcher, set []File, password string, t Ta
 	switch {
 	case pick == nil:
 		return nil, fmt.Errorf("%w: no video inside the archive", ErrUnsupported)
-	case pick.AnyEncrypted:
-		return nil, fmt.Errorf("%w: encrypted archive", ErrUnsupported)
 	case !pick.AllStored:
 		return nil, fmt.Errorf("%w: compressed archive (%s)", ErrUnsupported, pick.CompressionMethod)
+	case pick.AnyEncrypted && password == "":
+		return nil, fmt.Errorf("%w: encrypted RAR and no password in the NZB", ErrUnsupported)
 	}
 	mr := &multiReader{}
 	var used []*SegFile
@@ -277,18 +380,26 @@ func openRAR(ctx context.Context, src fetcher, set []File, password string, t Ta
 		mr.add(v, p.DataOffset, p.PackedSize)
 		used = append(used, v)
 	}
-	if mr.size != pick.TotalUnpackedSize {
+	var media io.ReaderAt = mr
+	if pick.AnyEncrypted {
+		// RAR5: one AES-256-CBC stream over every part, padded to whole
+		// blocks; RAR4's older scheme is not streamed.
+		first := pick.Parts[0]
+		if len(first.AesKey) != 32 || len(first.AesIV) != 16 {
+			return nil, fmt.Errorf("%w: RAR4 encryption", ErrUnsupported)
+		}
+		if mr.size != roundBlock(pick.TotalUnpackedSize) {
+			return nil, fmt.Errorf("rar: encrypted parts add up to %d bytes, want %d", mr.size, roundBlock(pick.TotalUnpackedSize))
+		}
+		d, err := newDecrypted(mr, first.AesKey, first.AesIV, 0, pick.TotalUnpackedSize, mr.size)
+		if err != nil {
+			return nil, err
+		}
+		media = d
+	} else if mr.size != pick.TotalUnpackedSize {
 		return nil, fmt.Errorf("rar: parts add up to %d bytes, file is %d", mr.size, pick.TotalUnpackedSize)
 	}
-	return &Media{Name: path.Base(pick.Name), Size: mr.size, ReaderAt: mr, Check: func(ctx context.Context) error {
-		// The first, a middle and the last volume, a few articles each.
-		for _, i := range []int{0, len(used) / 2, len(used) - 1} {
-			if err := used[i].Check(ctx, 2); err != nil {
-				return err
-			}
-		}
-		return nil
-	}}, nil
+	return &Media{Name: path.Base(pick.Name), Size: pick.TotalUnpackedSize, ReaderAt: media, Check: sampleVolumes(used)}, nil
 }
 
 // multiReader joins byte ranges of several volumes into one file.
