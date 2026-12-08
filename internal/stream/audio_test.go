@@ -61,7 +61,7 @@ func TestConvertedSoundStaysWithThePicture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	if err := h.Open(ctx, "s", clip, audio, 60); err != nil {
+	if err := h.Open(ctx, "s", clip, Output{Audio: audio}, 60); err != nil {
 		t.Fatal(err)
 	}
 	segs, _ := h.SessionSegments("s")
@@ -88,7 +88,7 @@ func TestConvertedSoundStaysWithThePicture(t *testing.T) {
 	}
 	defer m.Close()
 	for _, at := range []float64{0, 25} {
-		if err := m.Start("s", clip, audio, at); err != nil {
+		if err := m.Start("s", clip, Output{Audio: audio}, at); err != nil {
 			t.Fatal(err)
 		}
 		start := make([]float64, 2)
@@ -129,7 +129,7 @@ func TestChosenTrackIsCopied(t *testing.T) {
 	defer h.Close()
 	for i, want := range map[int]string{0: "aac", 1: "aac", 2: "eac3"} {
 		id := strconv.Itoa(i)
-		if err := h.Open(context.Background(), id, clip, Audio{Index: i}, 60); err != nil {
+		if err := h.Open(context.Background(), id, clip, Output{Audio: Audio{Index: i}}, 60); err != nil {
 			t.Fatal(err)
 		}
 		p, err := h.Segment(context.Background(), id, 0)

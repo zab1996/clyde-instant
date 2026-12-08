@@ -14,8 +14,10 @@ owner uses the web UI at `/instant/`.
    (`internal/debrid`) and on Usenet (`internal/usenet`) at the same time. The
    first copy that is ready wins. Torrents added for a try that is not used are
    removed again; ones already on the account are never touched.
-4. The app reads the file through `pms` (range requests passed on). Browsers get
-   it repackaged by `internal/stream` when needed (ffmpeg, streams copied).
+4. The app reads the file through `pms` (range requests passed on). A client
+   that cannot play it gets it from `internal/stream` (ffmpeg): copied into
+   segments, or, with Direct play only off, converted where `pms/transcode.go`
+   decides the client needs it (codec, quality setting).
 
 ## Packages
 
@@ -35,7 +37,7 @@ owner uses the web UI at `/instant/`.
 | `internal/scrape`, `newznab` | torrent scrapers, Usenet indexers |
 | `internal/debrid`, `usenet` | Real-Debrid and TorBox; NZB streaming and its cache |
 | `internal/epmatch`, `anime` | which file is which episode; Kitsu ids |
-| `internal/compat`, `stream` | what a browser can play; repackaging for it |
+| `internal/compat`, `stream` | what a browser can play; repackaging and converting (ffmpeg) |
 | `internal/subtitles`, `lang`, `markers` | subtitles (OpenSubtitles through its XML-RPC login), language names, skip intro/credits |
 | `internal/watch` | resume points and watched state per viewer |
 | `internal/config`, `check` | settings; the Test buttons |

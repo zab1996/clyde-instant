@@ -21,7 +21,7 @@ func TestSessionIDsCannotReachOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"", ".", "..", "../..", "!!"} {
-		if err := m.Start(id, clip, Audio{}, 0); err != nil {
+		if err := m.Start(id, clip, Output{}, 0); err != nil {
 			t.Fatal(err)
 		}
 		m.Stop(id)
@@ -41,7 +41,7 @@ func TestRepeatedStartLeavesNothingBehind(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 6 {
 		wg.Go(func() {
-			if err := m.Start("s", clip, Audio{}, 0); err != nil {
+			if err := m.Start("s", clip, Output{}, 0); err != nil {
 				t.Error(err)
 			}
 		})

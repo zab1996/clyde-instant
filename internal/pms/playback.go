@@ -170,9 +170,8 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 }
 
 // decision answers how a client should play an item. Direct play when the
-// client can take the file as is; otherwise a DASH direct stream (copy, no
-// re-encode). Clyde Instant has no encoder, so a full-transcode request is answered
-// with the direct stream too.
+// client can take the file as is; otherwise a DASH or HLS stream, copied, or
+// converted where the client needs it (plan; never with Direct play only).
 func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	logPlaybackParams("decision", q)
@@ -221,6 +220,14 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	} else if q.Get("protocol") == "hls" {
 		mode = ModeHLS
 	}
+	var p playPlan
+	if mode != ModeDirectPlay {
+		p = s.plan(r, m)
+		if p.why != "" {
+			mode = ModeConvert
+			slog.Info("converting video", "title", m.DisplayTitle(), "to", videoOut(p), "why", p.why)
+		}
+	}
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
 	if q.Get("directPlay") != "1" && s.conversionRefused(r, m) {
@@ -245,14 +252,26 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		media.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true)
 		part.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true).Set("decision", "transcode")
-		audio, as := s.sound(r.Context(), m)
+		audio, as := p.out.Audio, p.audio
 		if audio.Convert {
 			media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+		}
+		vo := p.video
+		if p.why != "" {
+			c.Set("transcodeDecisionText", "Direct play not available; Conversion OK.")
+			k := p.out.Video.BitrateK
+			media.Set("videoCodec", "h264").Set("videoProfile", "high").Set("width", vo.Width).Set("height", vo.Height).
+				Set("videoResolution", resolutionLabel(vo.Width, vo.Height)).Set("bitrate", k)
+			part.Set("bitrate", k).Set("width", vo.Width).Set("height", vo.Height)
 		}
 		for _, st := range part.Children {
 			st.Set("decision", "copy")
 			if audio.Convert && attr(st, "streamType") == 2 && attr(st, "index") == as.Index {
 				st.Set("decision", "transcode").Set("codec", as.Codec).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
+			}
+			if p.why != "" && attr(st, "streamType") == 1 {
+				st.Set("decision", "transcode").Set("codec", "h264").Set("profile", "high").Set("width", vo.Width).
+					Set("height", vo.Height).Set("bitDepth", 8).Set("bitrate", p.out.Video.BitrateK)
 			}
 			if protocol == "hls" {
 				st.Set("location", location)
@@ -316,16 +335,19 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
-	audio, as := s.sound(r.Context(), m)
-	vs := m.Info().Video()
-	if vs == nil || as == nil {
+	p := s.plan(r, m)
+	as := p.audio
+	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
 		return
 	}
+	vs := &p.video
 	offset, _ := strconv.ParseFloat(q.Get("offset"), 64)
-	s.sessions.touch(r, m, func(ss *Session) { ss.Mode, ss.AudioOut = ModeDASH, audioOut(audio) })
+	s.sessions.touch(r, m, func(ss *Session) {
+		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeDASH), audioOut(p.out.Audio), videoOut(p)
+	})
 	s.sessions.bindTranscode(r, session)
-	if err := s.Streams.Start(session, m.Source(), audio, offset); err != nil {
+	if err := s.Streams.Start(session, m.Source(), p.out, offset); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -350,7 +372,7 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		</AdaptationSet>
 	</Period>
 </MPD>
-`, dur, stream.SegmentSeconds, stream.SegmentSeconds, dur, tmpl, codecsString(vs), m.Info().BitrateK*1000,
+`, dur, stream.SegmentSeconds, stream.SegmentSeconds, dur, tmpl, codecsString(vs), bandwidthK(p, m)*1000,
 		vs.Width, vs.Height, tmpl, codecsString(as), as.SampleRate, as.Channels)
 	w.Header().Set("Content-Type", "application/dash+xml")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -453,15 +475,18 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
-	audio, as := s.sound(r.Context(), m)
-	vs := m.Info().Video()
-	if vs == nil || as == nil {
+	p := s.plan(r, m)
+	as := p.audio
+	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
 		return
 	}
-	s.sessions.touch(r, m, func(ss *Session) { ss.Mode, ss.AudioOut = ModeHLS, audioOut(audio) })
+	vs := &p.video
+	s.sessions.touch(r, m, func(ss *Session) {
+		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHLS), audioOut(p.out.Audio), videoOut(p)
+	})
 	s.sessions.bindTranscode(r, session)
-	if err := s.HLS.Open(r.Context(), session, m.Source(), audio, float64(m.Info().DurationMs)/1000); err != nil {
+	if err := s.HLS.Open(r.Context(), session, m.Source(), p.out, float64(m.Info().DurationMs)/1000); err != nil {
 		slog.Warn("hls open failed", "session", session, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -469,7 +494,22 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"\nsession/%s/base/index.m3u8%s\n",
-		m.Info().BitrateK*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), url.PathEscape(session), tokenQuery(r))
+		bandwidthK(p, m)*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), url.PathEscape(session), tokenQuery(r))
+}
+
+// bandwidthK is the stream's bitrate as playlists announce it.
+func bandwidthK(p playPlan, m *catalog.Movie) int {
+	if p.why != "" {
+		return p.out.Video.BitrateK + 384
+	}
+	return m.Info().BitrateK
+}
+
+func modeOf(p playPlan, copied string) string {
+	if p.why != "" {
+		return ModeConvert
+	}
+	return copied
 }
 
 // hlsPath serves session/<id>/base/index.m3u8 and session/<id>/base/<n>.ts.

@@ -74,6 +74,9 @@ type Server struct {
 	// DirectPlayOnly, when it reports true, refuses every conversion,
 	// even a copy remux.
 	DirectPlayOnly func() bool
+	// VideoEncoder names the encoder conversions use: "cpu" (default),
+	// "nvidia" or "vaapi".
+	VideoEncoder func() string
 	// ConvertBrowserAudio, when it reports true, lets browsers have sound
 	// they cannot decode converted to AAC, also with DirectPlayOnly.
 	ConvertBrowserAudio func() bool

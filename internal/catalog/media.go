@@ -25,6 +25,7 @@ type Stream struct {
 	Height     int
 	FrameRate  float64
 	BitDepth   int
+	ColorTrc   string // video transfer: "smpte2084" (HDR10), "arib-std-b67" (HLG)
 	Level      int
 	Channels   int
 	SampleRate int
@@ -111,6 +112,7 @@ func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 			AvgFrameRate string            `json:"avg_frame_rate"`
 			Level        int               `json:"level"`
 			PixFmt       string            `json:"pix_fmt"`
+			ColorTrc     string            `json:"color_transfer"`
 			Channels     int               `json:"channels"`
 			SampleRate   string            `json:"sample_rate"`
 			Tags         map[string]string `json:"tags"`
@@ -145,6 +147,7 @@ func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 			st.Type = 1
 			st.Width, st.Height, st.Level = s.Width, s.Height, s.Level
 			st.FrameRate = parseRate(s.AvgFrameRate)
+			st.ColorTrc = s.ColorTrc
 			st.BitDepth = 8
 			switch { // yuv420p10le, p010le, yuv420p12le
 			case strings.Contains(s.PixFmt, "p10"), strings.HasPrefix(s.PixFmt, "p010"):

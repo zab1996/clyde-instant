@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zab1996/clyde-instant/internal/stream"
 	"net/http"
 	"strings"
 
@@ -62,6 +63,8 @@ func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
 	case "subdl", "subsource", "gestdown", "tvsubtitles":
 		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
 		msg, err = testSubtitleProvider(ctx, r.FormValue("kind"), o)
+	case "encoder":
+		msg, err = stream.TestEncoder(ctx, r.FormValue("video_encoder"))
 	case "indexer":
 		ix := indexerFromForm(r)
 		for _, x := range c.Indexers {

@@ -105,10 +105,10 @@ type HLS struct {
 }
 
 type hlsSession struct {
-	file  string
-	audio Audio
-	segs  []Segment
-	dir   string
+	file string
+	out  Output
+	segs []Segment
+	dir  string
 
 	mu       sync.Mutex
 	closed   bool
@@ -128,9 +128,13 @@ func NewHLS(dir string) (*HLS, error) {
 }
 
 // Plan returns the segment layout for a file; a local file's is cached.
-func (h *HLS) Plan(ctx context.Context, file string, duration float64) ([]Segment, error) {
+// Converted video has its keyframes placed, so it is cut on a fixed grid.
+func (h *HLS) Plan(ctx context.Context, file string, duration float64, converted bool) ([]Segment, error) {
 	if duration <= 0 {
 		return nil, errors.New("hls: unknown duration")
+	}
+	if converted {
+		return FixedSegments(duration, fixedSegmentSeconds), nil
 	}
 	if remote(file) {
 		// A debrid link or Usenet stream: listing every keyframe means
@@ -184,8 +188,11 @@ func (h *HLS) SetDir(dir string) error {
 }
 
 // Open registers a session for file. Segments are produced on demand.
-func (h *HLS) Open(ctx context.Context, id, file string, audio Audio, duration float64) error {
-	segs, err := h.Plan(ctx, file, duration)
+func (h *HLS) Open(ctx context.Context, id, file string, out Output, duration float64) error {
+	if out.Video.Converts() {
+		out.Video.KeyEvery = fixedSegmentSeconds
+	}
+	segs, err := h.Plan(ctx, file, duration, out.Video.Converts())
 	if err != nil {
 		return err
 	}
@@ -198,7 +205,7 @@ func (h *HLS) Open(ctx context.Context, id, file string, audio Audio, duration f
 	}
 	h.mu.Lock()
 	old := h.sessions[id]
-	h.sessions[id] = &hlsSession{file: file, audio: audio, segs: segs, dir: dir, lastUsed: time.Now()}
+	h.sessions[id] = &hlsSession{file: file, out: out, segs: segs, dir: dir, lastUsed: time.Now()}
 	h.mu.Unlock()
 	old.close()
 	return nil
@@ -319,9 +326,12 @@ func (s *hlsSession) startLocked(n int) error {
 	s.run = nil
 	seg := s.segs[n]
 	// Aim inside the first keyframe interval so ffmpeg lands on seg.Start.
+	// Converted video starts exactly where asked.
 	seek := seg.Start + math.Min(seg.Duration/2, 1.0)
 	if n == 0 {
 		seek = 0
+	} else if s.out.Video.Converts() {
+		seek = seg.Start
 	}
 	from := seg.Start
 	if splitsFromZero() {
@@ -331,13 +341,13 @@ func (s *hlsSession) startLocked(n int) error {
 	for _, later := range s.segs[n+1:] {
 		splits = append(splits, strconv.FormatFloat(later.Start-from, 'f', 3, 64))
 	}
-	args := []string{"-hide_banner", "-loglevel", "error"}
+	args := append([]string{"-hide_banner", "-loglevel", "error"}, s.out.before()...)
 	if seek > 0 {
-		args = append(args, s.audio.seek(seek)...)
+		args = append(args, s.out.seek(seek)...)
 	}
 	args = append(args, "-copyts")
 	args = append(args, input(s.file)...)
-	args = append(args, s.audio.args()...)
+	args = append(args, s.out.args()...)
 	args = append(args,
 		"-muxdelay", "0", "-muxpreload", "0", "-f", "segment", "-segment_format", "mpegts",
 		"-segment_start_number", strconv.Itoa(n), "-reset_timestamps", "0")

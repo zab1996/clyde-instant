@@ -88,6 +88,9 @@ type Playback struct {
 	// it cannot decode it (Dolby, DTS), also with direct play only. The video
 	// is always copied, and Plex apps never get a conversion by this.
 	ConvertBrowserAudio bool `json:"convert_browser_audio,omitempty"`
+	// VideoEncoder converts video when Direct play only is off: "" or "cpu",
+	// "nvidia" (NVENC), "vaapi" (Intel/AMD).
+	VideoEncoder string `json:"video_encoder,omitempty"`
 }
 
 // Subtitles is how subtitles are found: the providers (keys and logins) and

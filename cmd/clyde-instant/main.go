@@ -205,6 +205,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		ShareFilters:        own.shareFilters,
 		DirectPlayOnly:      func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
 		ConvertBrowserAudio: func() bool { return cfgStore.Get().Playback.ConvertBrowserAudio },
+		VideoEncoder:        func() string { return cfgStore.Get().Playback.VideoEncoder },
 		AudioLanguage:       od.audioLanguage,
 		VersionFor:          od.versionName,
 	}
@@ -242,6 +243,9 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		for _, s := range srv.Sessions() {
 			if s.AudioOut != "" {
 				s.Audio += " → " + s.AudioOut
+			}
+			if s.VideoOut != "" {
+				s.Video += " → " + s.VideoOut
 			}
 			out = append(out, webui.StreamStatus{Title: s.Title, Year: s.Year, Product: s.Product, Device: s.Device,
 				Platform: s.Platform, Address: s.Address, Mode: s.Mode, State: s.State, Release: s.Release,

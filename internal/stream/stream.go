@@ -108,31 +108,14 @@ type Audio struct {
 // MaxChannels is the most a converted track has: 7.1 becomes 5.1.
 const MaxChannels = 6
 
-// args picks the tracks and says how they are written: copied, except sound
-// that is converted.
-func (a Audio) args() []string {
-	track := "0:a:0"
-	if a.Index > 0 {
-		track = "0:" + strconv.Itoa(a.Index)
-	}
-	out := []string{"-map", "0:v:0", "-map", track, "-c:v", "copy"}
+// codecArgs say how the sound is written: copied, or converted to AAC.
+func (a Audio) codecArgs() []string {
 	if !a.Convert {
-		return append(out, "-c:a", "copy")
+		return []string{"-c:a", "copy"}
 	}
 	ch, rate := min(max(a.Channels, 1), MaxChannels), "192k"
 	if ch > 2 {
 		rate = "384k"
 	}
-	return append(out, "-c:a", "aac", "-b:a", rate, "-ac", strconv.Itoa(ch), "-ar", "48000")
-}
-
-// seek is the option for starting at a time. Converted sound would start
-// exactly there, while copied video starts at the keyframe before it; both
-// must start together.
-func (a Audio) seek(at float64) []string {
-	out := []string{"-ss", strconv.FormatFloat(at, 'f', 3, 64)}
-	if a.Convert {
-		out = append(out, "-noaccurate_seek")
-	}
-	return out
+	return []string{"-c:a", "aac", "-b:a", rate, "-ac", strconv.Itoa(ch), "-ar", "48000"}
 }

@@ -208,6 +208,12 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		err = s.Config.Update(func(c *config.Config) error {
 			c.Playback.DirectPlayOnly = r.FormValue("direct_play_only") == "on"
 			c.Playback.ConvertBrowserAudio = r.FormValue("convert_browser_audio") == "on"
+			switch e := r.FormValue("video_encoder"); e {
+			case "", "cpu", "nvidia", "vaapi":
+				c.Playback.VideoEncoder = e
+			default:
+				return fmt.Errorf("unknown video encoder %q", e)
+			}
 			return nil
 		})
 		msg = "Playback saved"

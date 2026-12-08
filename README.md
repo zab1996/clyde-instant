@@ -46,9 +46,10 @@ debrid and Usenet.
 - **Subtitles:** downloaded on Play from OpenSubtitles (login only, no API key),
   SubDL, SubSource, Gestdown and TVsubtitles, matched to the release that plays.
   They show in Plex apps and in Plex Web.
-- **Direct play only:** the video is never re-encoded. Browsers get a release
-  they can decode (repackaged into MP4 when needed), or with **Convert sound
-  for browsers** on, the normal release with its sound converted to AAC.
+- **Converts like Plex, or never:** apps that cannot play a file, or ask for
+  a lower quality, get it converted to H.264 (processor or graphics card).
+  With **Direct play only** on, video is never re-encoded: browsers get a
+  release they can decode instead.
 - **Polite to your accounts:** searches only happen when a title is opened or
   played, answers are reused, every service is rate limited, and indexers are
   paused at their daily limit.
@@ -242,10 +243,26 @@ Indexers that report their daily limit are paused when it is reached. Most
 report nothing, or only what was used: set **Daily limit** on the indexer
 (Settings → Indexers) to stay under it.
 
-### Direct play only
+### Direct play only, or converting like Plex
 
-Off in a fresh setup; turn it on under **Settings → Playback** if you never
-want a conversion. With it on:
+**Settings → Playback → Direct play only** decides whether video is ever
+re-encoded. It is off in a fresh setup.
+
+**Off** (like a normal Plex server):
+
+- A Plex app that can play the file plays it as it is.
+- An app that cannot play the video (HEVC on an older TV, 10-bit, ...), or
+  whose quality setting asks for less than the original (a remote quality
+  limit, or 720p picked in the player), gets it converted to H.264 as it
+  streams: at most 1080p and the bitrate asked for, with HDR turned into SDR.
+- Sound an app cannot play is converted to AAC.
+- Browsers get the same: the normal release, converted where needed.
+- Converting takes a lot of processor time. **Convert video with** picks the
+  processor (x264), an NVIDIA card (NVENC) or Intel/AMD graphics (VAAPI);
+  **Test encoder** says whether it works and how fast it is. A 4K source
+  needs roughly a 6-core processor per viewer, a graphics card much less.
+
+**On**:
 
 - Plex apps play the original file, whatever their quality setting.
 - Browsers (Plex Web) get the best release they can decode: H.264 with
@@ -256,6 +273,24 @@ want a conversion. With it on:
   with Dolby or DTS sound: the sound becomes AAC as it streams, the video is
   copied. Plex apps are not affected.
 - Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them.
+
+#### A graphics card in Docker
+
+NVIDIA (install the NVIDIA Container Toolkit on the machine first):
+
+```yaml
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+```
+
+Intel or AMD:
+
+```yaml
+    devices:
+      - /dev/dri:/dev/dri
+```
 
 ## Data folder
 
@@ -270,7 +305,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `tmdb/` | title details from TMDB, refreshed every few days |
 | `images/` | posters and backgrounds: up to `CLYDE_INSTANT_IMAGE_CACHE_MB` (256), each removed after `CLYDE_INSTANT_IMAGE_CACHE_DAYS` (30) unused |
 | `cache/` | Usenet article cache (size under Settings → Storage; each piece is deleted after 6 hours) |
-| `transcode/` | pieces repackaged for a browser that is playing, a few minutes of each film |
+| `transcode/` | pieces repackaged or converted for a player that is playing, a few minutes of each film |
 | `budget.json` | today's API use per service |
 
 Keep it private: it holds your keys.
@@ -278,8 +313,12 @@ Keep it private: it holds your keys.
 ## Troubleshooting
 
 - **"This server is not powerful enough to convert video"** in Plex: the app
-  wanted a conversion while Direct play only is on. In Plex apps set quality
-  to *Original*; in a browser, see the Activity page for why no release fit.
+  wanted a conversion while Direct play only is on. Turn it off, or in Plex
+  apps set quality to *Original*; in a browser, see the Activity page for why
+  no release fit.
+- **A converted stream stutters:** the encoder is slower than real time.
+  **Test encoder** shows its speed; use a graphics card, or set the player's
+  quality to *Original* where it can play the file.
 - **Nothing found for a title:** Activity shows what each scraper returned
   and why releases were rejected by your Version.
 - **Something else:** the **Logs** page, or `docker logs clyde-instant`.

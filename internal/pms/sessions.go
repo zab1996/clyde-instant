@@ -18,6 +18,7 @@ const (
 	ModeDirectPlay = "Direct play"
 	ModeDASH       = "Direct stream (DASH)"
 	ModeHLS        = "Direct stream (HLS)"
+	ModeConvert    = "Convert"
 )
 
 // sessionIdle is how long a session stays listed without any request.
@@ -37,6 +38,7 @@ type Session struct {
 	Remote            bool
 	Video, Audio      string
 	AudioOut          string // what the sound is converted to, "" when it is not
+	VideoOut          string // what the picture is converted to, "" when it is not
 
 	Mode       string
 	State      string // playing, paused, buffering

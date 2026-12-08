@@ -24,7 +24,7 @@ type Manager struct {
 
 type session struct {
 	file     string
-	audio    Audio
+	out      Output
 	dir      string
 	startNum int // PMS segment number of ffmpeg's first segment
 	run      *run
@@ -61,7 +61,10 @@ func (m *Manager) SetDir(dir string) error {
 
 // Start (re)starts session id at offset seconds. PMS restarts the same
 // session on every seek, numbering segments from offset/SegmentSeconds.
-func (m *Manager) Start(id, file string, audio Audio, offset float64) error {
+func (m *Manager) Start(id, file string, out Output, offset float64) error {
+	if out.Video.Converts() {
+		out.Video.KeyEvery = SegmentSeconds
+	}
 	m.Stop(id)
 
 	m.mu.Lock()
@@ -72,12 +75,12 @@ func (m *Manager) Start(id, file string, audio Audio, offset float64) error {
 		return err
 	}
 	startNum := int(offset) / SegmentSeconds
-	args := []string{"-hide_banner", "-loglevel", "error"}
+	args := append([]string{"-hide_banner", "-loglevel", "error"}, out.before()...)
 	if offset > 0 {
-		args = append(append(args, audio.seek(offset)...), "-copyts")
+		args = append(append(args, out.seek(offset)...), "-copyts")
 	}
 	args = append(args, input(file)...)
-	args = append(args, audio.args()...)
+	args = append(args, out.args()...)
 	args = append(args,
 		"-f", "dash", "-seg_duration", strconv.Itoa(SegmentSeconds),
 		"-use_template", "1", "-use_timeline", "0",
@@ -85,7 +88,7 @@ func (m *Manager) Start(id, file string, audio Audio, offset float64) error {
 		"-media_seg_name", "chunk-$RepresentationID$-$Number$.m4s",
 		filepath.Join(dir, "ffmpeg.mpd"))
 
-	s := &session{file: file, audio: audio, dir: dir, startNum: startNum, low: 1, wanted: 1, lastUsed: time.Now()}
+	s := &session{file: file, out: out, dir: dir, startNum: startNum, low: 1, wanted: 1, lastUsed: time.Now()}
 	if s.run, err = start(args, s.lead); err != nil {
 		_ = os.RemoveAll(dir)
 		return err
@@ -187,7 +190,7 @@ func (m *Manager) rewind(id string, n int) (*session, error) {
 	if n < 0 {
 		return nil, fmt.Errorf("segment %d does not exist", n)
 	}
-	if err := m.Start(id, s.file, s.audio, float64(max(0, n-rewindLead)*SegmentSeconds)); err != nil {
+	if err := m.Start(id, s.file, s.out, float64(max(0, n-rewindLead)*SegmentSeconds)); err != nil {
 		return nil, err
 	}
 	if s, err = m.get(id); err == nil {

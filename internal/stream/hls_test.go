@@ -49,7 +49,7 @@ func TestHLSSegmentsStartWhereThePlaylistSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := h.Open(ctx, "s1", clip, Audio{}, 30); err != nil {
+	if err := h.Open(ctx, "s1", clip, Output{}, 30); err != nil {
 		t.Fatal(err)
 	}
 	defer h.Close()
