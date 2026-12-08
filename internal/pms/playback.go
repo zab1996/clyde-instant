@@ -516,6 +516,10 @@ func (s *Server) countSegment(w http.ResponseWriter, session string) http.Respon
 // ensureResolved resolves a remote movie that has no stream yet; on failure
 // it answers the request and returns false.
 func (s *Server) ensureResolved(w http.ResponseWriter, r *http.Request, m *catalog.Movie) bool {
+	if !mayWatch(r.Context(), m) {
+		http.Error(w, "not shared with you", http.StatusForbidden)
+		return false
+	}
 	if !s.needsResolve(r, m) {
 		if m.Remote() && m.StreamURL() == "" && s.Resolve == nil {
 			http.Error(w, "no resolver configured", http.StatusServiceUnavailable)

@@ -83,11 +83,28 @@ type Movie struct {
 		Results []struct {
 			Country string `json:"iso_3166_1"`
 			Dates   []struct {
-				Date string `json:"release_date"`
-				Type int    `json:"type"` // 1 premiere, 2 limited, 3 theatrical, 4 digital, 5 physical, 6 TV
+				Certification string `json:"certification"`
+				Date          string `json:"release_date"`
+				Type          int    `json:"type"` // 1 premiere, 2 limited, 3 theatrical, 4 digital, 5 physical, 6 TV
 			} `json:"release_dates"`
 		} `json:"results"`
 	} `json:"release_dates"`
+}
+
+// Certification is the film's US age rating ("PG-13"), the scale Plex's
+// sharing limits use; empty when TMDB has none.
+func (m *Movie) Certification() string {
+	for _, c := range m.ReleaseDates.Results {
+		if c.Country != "US" {
+			continue
+		}
+		for _, d := range c.Dates {
+			if d.Certification != "" {
+				return d.Certification
+			}
+		}
+	}
+	return ""
 }
 
 // AvailableFrom is the day the film can be obtained, by Clyde's rules

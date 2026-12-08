@@ -68,6 +68,9 @@ type Server struct {
 	// Viewer maps an authorised token to its plex.tv account id, whose
 	// watch history requests use (optional).
 	Viewer func(ctx context.Context, token string) int64
+	// ShareFilters are the limits the owner set in Plex on a friend's share
+	// (movies, TV), e.g. "contentRating<=PG-13"; optional.
+	ShareFilters func(ctx context.Context, viewer int64) (movies, tv string)
 	// DirectPlayOnly, when it reports true, refuses every conversion,
 	// even a copy remux.
 	DirectPlayOnly func() bool
@@ -136,6 +139,7 @@ func (s *Server) Handler() http.Handler {
 	get("/library/sections", s.sections)
 	get("/library/sections/{id}", s.section)
 	get("/library/sections/{id}/all", s.sectionAll)
+	get("/library/sections/{id}/contentRating", s.contentRatings)
 	get("/library/metadata/{id}", s.metadata)
 	get("/library/metadata/{id}/{kind}/{ts}", s.metadataImage)
 	get("/library/metadata/{id}/children", s.children)
@@ -222,7 +226,13 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		if s.Viewer != nil {
-			r = r.WithContext(withViewer(r.Context(), s.Viewer(r.Context(), t)))
+			id := s.Viewer(r.Context(), t)
+			ctx := withViewer(r.Context(), id)
+			if s.ShareFilters != nil {
+				movies, tv := s.ShareFilters(ctx, id)
+				ctx = withShareLimits(ctx, movies, tv)
+			}
+			r = r.WithContext(ctx)
 		}
 		r = withClientClass(r)
 		next.ServeHTTP(w, r)

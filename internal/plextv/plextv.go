@@ -42,9 +42,10 @@ type Client struct {
 	Product   string
 	HTTP      *http.Client
 
-	mu     sync.Mutex
-	tokens map[string]tokenCheck
-	home   homeCache
+	mu      sync.Mutex
+	tokens  map[string]tokenCheck
+	home    homeCache
+	friends friendsCache
 }
 
 type homeCache struct {

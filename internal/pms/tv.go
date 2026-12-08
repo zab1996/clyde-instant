@@ -89,6 +89,9 @@ func (s *Server) showNode(ctx context.Context, sh *catalog.Show) *Node {
 	if sh.Studio != "" {
 		d.Set("studio", sh.Studio)
 	}
+	if sh.ContentRating != "" {
+		d.Set("contentRating", sh.ContentRating)
+	}
 	if sh.Released != "" {
 		d.Set("originallyAvailableAt", sh.Released)
 	}
@@ -145,6 +148,9 @@ func (s *Server) episodeAttrs(v *Node, m *catalog.Movie) {
 		Set("parentTitle", fmt.Sprintf("Season %d", m.Season)).
 		Set("grandparentRatingKey", strconv.Itoa(sh.ID)).Set("grandparentKey", fmt.Sprintf("/library/metadata/%d", sh.ID)).
 		Set("grandparentTitle", sh.Title)
+	if sh.ContentRating != "" {
+		v.Set("contentRating", sh.ContentRating)
+	}
 	if sh.PosterPath != "" {
 		v.Set("grandparentThumb", tvImage(sh.ID, "thumb", sh.AddedAt)).
 			Set("parentThumb", tvImage(seasonKey, "thumb", sh.AddedAt))

@@ -155,6 +155,7 @@ func wantsJSON(r *http.Request) bool {
 }
 
 func writeNode(w http.ResponseWriter, r *http.Request, n *Node) {
+	pruneShared(r.Context(), n)
 	if n.Tag == "MediaContainer" {
 		n.withSize()
 	}

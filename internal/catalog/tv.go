@@ -52,8 +52,9 @@ type Show struct {
 	OriginalLanguage string
 	PosterPath       string // TMDB image paths
 	ArtPath          string
-	Runtime          int  // typical episode minutes, 0 if unknown
-	Anime            bool // Japanese animation: absolute numbering, Kitsu
+	Runtime          int    // typical episode minutes, 0 if unknown
+	Anime            bool   // Japanese animation: absolute numbering, Kitsu
+	ContentRating    string // US age rating, e.g. "TV-14"
 	AddedAt          int64
 	Seasons          []*Season // numbered seasons; specials (0) left out
 	// The latest episode that has aired, as TMDB says; empty date when none.

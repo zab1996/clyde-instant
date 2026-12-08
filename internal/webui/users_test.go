@@ -11,7 +11,9 @@ import (
 
 func TestUsersPageSetsVersions(t *testing.T) {
 	s, app, h, cookie := newTest(t)
-	s.Viewers = func(context.Context) ([]Viewer, error) { return []Viewer{{"1", "Owner"}, {"2", "Alex"}}, nil }
+	s.Viewers = func(context.Context) ([]Viewer, error) {
+		return []Viewer{{ID: "1", Name: "Owner"}, {ID: "2", Name: "Alex"}}, nil
+	}
 	app.versions["4k"] = rank.Version{"max_resolution": "2160p"}
 
 	page := get200(t, h, cookie, "/instant/users?user=2")

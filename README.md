@@ -37,7 +37,8 @@ debrid and Usenet.
   priority order), searched on your Newznab indexers.
 - **Fallback Versions:** when a Version has nothing playable, its fallback is
   used, as in Clyde.
-- **Per person:** each person (you and your Plex Home) can have their own
+- **Per person:** each person (you, your Plex Home and friends you share
+  the server with) can have their own
   Version and library rows. Two people can watch one title with different
   Versions; it is searched once.
 - **Your rows:** choose, order and add the rows of the Movies and TV Shows
@@ -203,6 +204,16 @@ put it behind a reverse proxy.
   and outside addresses are hidden first.
 - **Settings:** sources, scrapers, metadata, subtitles, storage, request
   limits, playback.
+
+### Sharing with friends
+
+Share the server in Plex as you would any Plex server (Plex Web → Settings →
+Manage Library Access, or *Share* on the server). Friends see it in their Plex
+apps and appear on the **Users** page, where they can get their own Version
+and rows. Age limits you set on the share (*Restrictions*: allowed or blocked
+ratings, or a highest rating) apply here too, using TMDB's US ratings; a title
+without a rating is hidden from a friend who has an allowed list or a
+highest rating. Label limits are ignored.
 
 ### Library rows
 

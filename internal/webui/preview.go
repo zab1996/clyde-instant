@@ -137,7 +137,7 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 	log.Error("hls open failed", "err", "signal: killed")
 	s := &Server{App: app, Config: store, MachineID: "4f0c2b7e9d1a", Claimed: func() bool { return true }, Logs: ring,
 		Viewers: func(context.Context) ([]Viewer, error) {
-			return []Viewer{{"1", "Owner"}, {"2", "Alex"}, {"3", "Sam"}}, nil
+			return []Viewer{{ID: "1", Name: "Owner"}, {ID: "2", Name: "Alex"}, {ID: "3", Name: "Sam", Friend: true}}, nil
 		},
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	h := s.Handler()

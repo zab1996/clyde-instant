@@ -118,11 +118,15 @@ func (o *owner) ownerOnly(ctx context.Context, token string) (bool, error) {
 	return err == nil && id != 0 && id == st.OwnerID, err
 }
 
-// authorize is who may use the server from Plex apps: the owner and the
-// owner's Plex Home members (each with their own watch history).
+// authorize is who may use the server from Plex apps: the owner, the owner's
+// Plex Home members, and the friends the server is shared with on plex.tv
+// (each with their own watch history).
 func (o *owner) authorize(ctx context.Context, token string) (bool, error) {
 	if ok, err := o.ownerOnly(ctx, token); ok || err != nil {
 		return ok, err
+	}
+	if f := o.friendByToken(ctx, token); f != nil {
+		return true, nil
 	}
 	st := o.get()
 	id, err := o.tv.UserID(ctx, token)
@@ -133,28 +137,91 @@ func (o *owner) authorize(ctx context.Context, token string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	_, ok := home[id]
-	return ok, nil
+	if _, ok := home[id]; ok {
+		return true, nil
+	}
+	// A friend's app may send their account token instead of the share's.
+	return o.friendByID(ctx, id) != nil, nil
+}
+
+// friendByToken finds the share a token belongs to. An unknown token asks
+// plex.tv again (at most once a minute), so a new share works right away.
+func (o *owner) friendByToken(ctx context.Context, token string) *plextv.Friend {
+	st := o.get()
+	if st.ServerToken == "" || token == "" {
+		return nil
+	}
+	for _, fresh := range []bool{false, true} {
+		list, err := o.tv.Friends(ctx, st.ServerToken, fresh)
+		if err != nil {
+			slog.Warn("plex.tv friends", "err", err)
+			return nil
+		}
+		for i := range list {
+			if list[i].Token == token {
+				return &list[i]
+			}
+		}
+	}
+	return nil
+}
+
+func (o *owner) friendByID(ctx context.Context, id int64) *plextv.Friend {
+	st := o.get()
+	if st.ServerToken == "" || id == 0 {
+		return nil
+	}
+	list, err := o.tv.Friends(ctx, st.ServerToken, false)
+	if err != nil {
+		return nil
+	}
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+// shareFilters are the limits the owner set on a friend's share in Plex
+// (movies, then TV); none for the owner and Plex Home.
+func (o *owner) shareFilters(ctx context.Context, id int64) (movies, tv string) {
+	if id == 0 || id == o.get().OwnerID {
+		return "", ""
+	}
+	if f := o.friendByID(ctx, id); f != nil {
+		return f.FilterMovies, f.FilterTV
+	}
+	return "", ""
 }
 
 // viewers are the accounts that may use the server: the owner first, then
-// the Plex Home members by name.
+// the Plex Home members and friends by name.
 func (o *owner) viewers(ctx context.Context) ([]webui.Viewer, error) {
 	st := o.get()
 	if st.ServerToken == "" {
 		return nil, nil
 	}
 	out := []webui.Viewer{{ID: strconv.FormatInt(st.OwnerID, 10), Name: st.OwnerUsername}}
+	seen := map[int64]bool{st.OwnerID: true}
 	home, err := o.tv.HomeUsers(ctx, st.ServerToken)
 	for id, name := range home {
 		if id != st.OwnerID {
 			out = append(out, webui.Viewer{ID: strconv.FormatInt(id, 10), Name: name})
+			seen[id] = true
 		} else if name != "" {
 			out[0].Name = name
 		}
 	}
+	friends, ferr := o.tv.Friends(ctx, st.ServerToken, false)
+	for _, f := range friends {
+		if !seen[f.ID] {
+			seen[f.ID] = true
+			out = append(out, webui.Viewer{ID: strconv.FormatInt(f.ID, 10), Name: f.Name, Friend: true})
+		}
+	}
 	sort.Slice(out[1:], func(i, j int) bool { return strings.ToLower(out[i+1].Name) < strings.ToLower(out[j+1].Name) })
-	return out, err
+	return out, errors.Join(err, ferr)
 }
 
 // viewer is the account a token belongs to; the server token is the owner.
@@ -162,6 +229,9 @@ func (o *owner) viewer(ctx context.Context, token string) int64 {
 	st := o.get()
 	if token == st.ServerToken {
 		return st.OwnerID
+	}
+	if f := o.friendByToken(ctx, token); f != nil {
+		return f.ID
 	}
 	if id, err := o.tv.UserID(ctx, token); err == nil {
 		return id

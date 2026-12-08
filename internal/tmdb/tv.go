@@ -41,6 +41,23 @@ type Show struct {
 		IMDbID string `json:"imdb_id"`
 		TVDBID int    `json:"tvdb_id"`
 	} `json:"external_ids"`
+	ContentRatings struct {
+		Results []struct {
+			Country string `json:"iso_3166_1"`
+			Rating  string `json:"rating"`
+		} `json:"results"`
+	} `json:"content_ratings"`
+}
+
+// Certification is the show's US age rating ("TV-14"); empty when TMDB has
+// none.
+func (s *Show) Certification() string {
+	for _, r := range s.ContentRatings.Results {
+		if r.Country == "US" && r.Rating != "" {
+			return r.Rating
+		}
+	}
+	return ""
 }
 
 func (s *Show) Year() int { return yearOf(s.FirstAirDate) }
@@ -81,7 +98,7 @@ type Season struct {
 // Show fetches a series with its season list and IMDb/TVDB ids.
 func (c *Client) Show(ctx context.Context, id int) (*Show, error) {
 	var s Show
-	if err := c.get(ctx, fmt.Sprintf("/tv/%d", id), url.Values{"append_to_response": {"external_ids"}}, &s); err != nil {
+	if err := c.get(ctx, fmt.Sprintf("/tv/%d", id), url.Values{"append_to_response": {"external_ids,content_ratings"}}, &s); err != nil {
 		return nil, err
 	}
 	return &s, nil

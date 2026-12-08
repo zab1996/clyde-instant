@@ -235,7 +235,8 @@ func FromTMDB(id int, t *tmdb.Movie) *catalog.Movie {
 	m := &catalog.Movie{ID: id, TMDBID: t.ID, IMDbID: t.IMDbID, Title: t.Title, Year: t.Year(),
 		Runtime: t.Runtime, Summary: t.Overview, Tagline: t.Tagline, Released: t.ReleaseDate,
 		Genres: t.GenreNames(), OriginalLanguage: t.OriginalLanguage, PosterPath: t.PosterPath,
-		ArtPath: t.BackdropPath, AvailableFrom: t.AvailableFrom(), AddedAt: catalog.StableAdded(t.ReleaseDate)}
+		ArtPath: t.BackdropPath, AvailableFrom: t.AvailableFrom(), AddedAt: catalog.StableAdded(t.ReleaseDate),
+		ContentRating: t.Certification()}
 	if len(t.ProductionCompanies) > 0 {
 		m.Studio = t.ProductionCompanies[0].Name
 	}

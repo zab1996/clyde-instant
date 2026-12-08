@@ -21,7 +21,12 @@ type rowView struct {
 }
 
 // Viewer is a person who may use the server, by plex.tv account id.
-type Viewer struct{ ID, Name string }
+// Viewer is someone who may use the server; Friend: shared with on plex.tv
+// (not the owner or Plex Home).
+type Viewer struct {
+	ID, Name string
+	Friend   bool
+}
 
 type viewerTab struct {
 	Viewer
@@ -139,7 +144,7 @@ func (s *Server) rowViewers(ctx context.Context) []Viewer {
 	var saved []Viewer
 	for id, u := range s.Config.Get().Rows.Users {
 		if !known[id] {
-			saved = append(saved, Viewer{id, u.Name})
+			saved = append(saved, Viewer{ID: id, Name: u.Name})
 		}
 	}
 	sort.Slice(saved, func(i, j int) bool { return saved[i].Name < saved[j].Name })
