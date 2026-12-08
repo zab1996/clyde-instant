@@ -107,7 +107,7 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 	h := s.Handler()
 	const id = "preview"
 	s.mu.Lock()
-	s.sessions[id] = time.Now().Add(365 * 24 * time.Hour)
+	s.sessions[sessionKey(id)] = time.Now().Add(365 * 24 * time.Hour)
 	s.mu.Unlock()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.AddCookie(&http.Cookie{Name: sessionCookie, Value: id})

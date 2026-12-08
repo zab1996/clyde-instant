@@ -434,7 +434,8 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	})
 
 	ui := &webui.Server{App: od, Authorize: own.ownerOnly, MachineID: st.MachineID, Config: cfgStore,
-		Claimed: own.claimed,
+		SessionsPath: filepath.Join(dataDir, "ui_sessions.json"),
+		Claimed:      own.claimed,
 		Claim: func(ctx context.Context, userToken string) error {
 			tok, err := own.tv.ClaimToken(ctx, userToken)
 			if err != nil {

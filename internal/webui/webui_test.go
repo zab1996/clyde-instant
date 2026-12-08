@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -360,5 +361,24 @@ func TestScraperSettings(t *testing.T) {
 	post(t, h, cookie, "/instant/settings/scrapers", url.Values{"return": {ret}, "id": {list[0].ID}, "action": {"delete"}})
 	if n := len(s.Config.Get().ScraperList()); n != 2 {
 		t.Errorf("after delete: %d", n)
+	}
+}
+
+func TestSignInSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ui_sessions.json")
+	a := &Server{SessionsPath: path}
+	a.init()
+	rec := httptest.NewRecorder()
+	a.newSession(rec)
+	cookie := rec.Result().Cookies()[0]
+	if raw, _ := os.ReadFile(path); strings.Contains(string(raw), cookie.Value) {
+		t.Fatal("the sessions file must hold hashes, not the cookie")
+	}
+	b := &Server{SessionsPath: path} // a restart
+	b.init()
+	req := httptest.NewRequest("GET", "/instant/", nil)
+	req.AddCookie(cookie)
+	if !b.signedIn(req) {
+		t.Fatal("signed out by a restart")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -115,6 +117,8 @@ type Server struct {
 	// first Plex account to sign in claims it through Claim.
 	Claimed func() bool
 	Claim   func(ctx context.Context, userToken string) error
+	// SessionsPath keeps web sign-ins across restarts (hashes only).
+	SessionsPath string
 
 	HTTP *http.Client
 
@@ -134,6 +138,7 @@ func (s *Server) clientID() string {
 func (s *Server) init() {
 	s.once.Do(func() {
 		s.sessions = map[string]time.Time{}
+		s.loadSessions()
 		if s.HTTP == nil {
 			s.HTTP = &http.Client{Timeout: 15 * time.Second}
 		}
@@ -282,10 +287,58 @@ func randomID() string {
 	return hex.EncodeToString(b)
 }
 
+// sessionKey is what is stored for a session: a hash, so the sessions
+// file cannot be used to sign in.
+func sessionKey(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
+}
+
+// loadSessions restores sign-ins from SessionsPath, so a restart does not
+// sign the owner out.
+func (s *Server) loadSessions() {
+	if s.SessionsPath == "" {
+		return
+	}
+	raw, err := os.ReadFile(s.SessionsPath)
+	if err != nil {
+		return
+	}
+	var saved map[string]time.Time
+	if json.Unmarshal(raw, &saved) != nil {
+		return
+	}
+	now := time.Now()
+	for k, exp := range saved {
+		if exp.After(now) {
+			s.sessions[k] = exp
+		}
+	}
+}
+
+// saveSessionsLocked writes the live sessions (s.mu held).
+func (s *Server) saveSessionsLocked() {
+	if s.SessionsPath == "" {
+		return
+	}
+	now := time.Now()
+	for k, exp := range s.sessions {
+		if !exp.After(now) {
+			delete(s.sessions, k)
+		}
+	}
+	raw, _ := json.Marshal(s.sessions)
+	tmp := s.SessionsPath + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, s.SessionsPath)
+	}
+}
+
 func (s *Server) newSession(w http.ResponseWriter) {
 	id := randomID()
 	s.mu.Lock()
-	s.sessions[id] = time.Now().Add(sessionTTL)
+	s.sessions[sessionKey(id)] = time.Now().Add(sessionTTL)
+	s.saveSessionsLocked()
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: prefix, HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, MaxAge: int(sessionTTL.Seconds())})
@@ -298,9 +351,10 @@ func (s *Server) signedIn(r *http.Request) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	exp, ok := s.sessions[c.Value]
+	key := sessionKey(c.Value)
+	exp, ok := s.sessions[key]
 	if ok && time.Now().After(exp) {
-		delete(s.sessions, c.Value)
+		delete(s.sessions, key)
 		return false
 	}
 	return ok
@@ -341,7 +395,8 @@ func (s *Server) requireOwner(h http.HandlerFunc) http.Handler {
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		s.mu.Lock()
-		delete(s.sessions, c.Value)
+		delete(s.sessions, sessionKey(c.Value))
+		s.saveSessionsLocked()
 		s.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: prefix, MaxAge: -1})
