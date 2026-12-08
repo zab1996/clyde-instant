@@ -27,7 +27,7 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request) {
 		A("machineIdentifier", s.MachineID), A("version", Version)))
 }
 
-func (s *Server) serverAttrs() []Attr {
+func (s *Server) serverAttrs(r *http.Request) []Attr {
 	name, owner := s.identityNames()
 	return []Attr{
 		A("allowCameraUpload", false), A("allowChannelAccess", false), A("allowMediaDeletion", false),
@@ -46,7 +46,10 @@ func (s *Server) serverAttrs() []Attr {
 		// transcoderVideo is set; quality choices are ignored (always copy).
 		// With direct play only, transcoderVideo is off: apps then play the
 		// original whatever their quality setting, as with a NAS server.
-		A("transcoderSubtitles", false), A("transcoderVideo", !s.directPlayOnly()), A("transcoderVideoRemuxOnly", false),
+		// Browsers are told the server can repackage (remux only), which is
+		// all they are ever given.
+		A("transcoderSubtitles", false), A("transcoderVideo", !s.directPlayOnly() || browserRemux(r)),
+		A("transcoderVideoRemuxOnly", s.directPlayOnly() && browserRemux(r)),
 		A("transcoderVideoBitrates", ""),
 		A("transcoderVideoQualities", ""), A("transcoderVideoResolutions", ""),
 		A("updatedAt", s.latestAdded()), A("updater", false), A("version", Version), A("voiceSearch", false),
@@ -54,7 +57,7 @@ func (s *Server) serverAttrs() []Attr {
 }
 
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {
-	c := Container(s.serverAttrs()...)
+	c := Container(s.serverAttrs(r)...)
 	c.Add(N("Directory", "Directory", A("count", 1), A("key", "library"), A("title", "library")))
 	writeNode(w, r, c)
 }
@@ -79,7 +82,7 @@ func (s *Server) latestAdded() int64 {
 }
 
 func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
-	c := Container(s.serverAttrs()...)
+	c := Container(s.serverAttrs(r)...)
 	section := N("Directory", "Directory", A("agent", "tv.plex.agents.movie"), A("language", "en-US"),
 		A("refreshing", false), A("scanner", "Plex Movie"), A("uuid", s.sectionUUID()),
 		A("id", strconv.Itoa(moviesSectionID)), A("key", moviesSectionKey),

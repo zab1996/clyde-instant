@@ -42,24 +42,19 @@ var (
 )
 
 // NameAllows judges a release by its name before anything is fetched: it
-// rejects what a browser surely cannot play (HEVC, AV1, 10-bit, Dolby
-// Vision; Dolby/DTS/lossless audio) and gives a bonus to names that are
-// usually MP4 with AAC (YTS/YIFY, AAC, mp4), so those are tried first.
+// rejects what a browser cannot decode (HEVC, AV1, 10-bit, Dolby Vision;
+// Dolby/DTS/lossless audio) and gives a bonus to names that are usually
+// AAC or MP4 (YTS/YIFY, AAC, .mp4), so those are tried first.
 func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64) {
 	if c != Browser {
 		return true, "", 0
 	}
-	// The file name (or a title ending in one) tells the container.
+	// Any container plays (a browser gets it repackaged into MP4 if need
+	// be, never re-encoded), but a real .mp4 needs nothing at all: first.
 	for _, n := range []string{file, title} {
-		ext := strings.ToLower(path.Ext(strings.TrimSpace(n)))
-		switch ext {
-		case ".mkv", ".avi", ".ts", ".m2ts", ".wmv", ".iso":
-			return false, "Browser cannot play " + ext + " files as they are", 0
+		switch strings.ToLower(path.Ext(strings.TrimSpace(n))) {
 		case ".mp4", ".m4v", ".mov":
 			bonus += 80
-		}
-		if ext != "" && len(ext) <= 5 {
-			break // the first real file name decides
 		}
 	}
 	if m := badVideo.FindString(title); m != "" {
@@ -80,19 +75,20 @@ func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64
 	return true, "", bonus
 }
 
-var (
-	browserContainers = map[string]bool{"mp4": true, "m4v": true, "mov": true}
-	browserAudio      = map[string]bool{"aac": true, "mp3": true, "opus": true}
-)
+var browserAudio = map[string]bool{"aac": true, "mp3": true, "opus": true}
 
-// Playable checks a probed file: what the class can play without any
-// conversion (no remux either).
+// DirectPlayable is Playable in a container the browser opens itself.
+func DirectPlayable(c Class, mi *catalog.MediaInfo) bool {
+	ok, _ := Playable(c, mi)
+	return ok && (c != Browser || mi == nil || map[string]bool{"mp4": true, "m4v": true, "mov": true}[strings.ToLower(mi.Container)])
+}
+
+// Playable checks a probed file: whether the class can play its video and
+// audio as they are. For a browser the container does not matter: MP4
+// plays directly, anything else is repackaged into MP4 (streams copied).
 func Playable(c Class, mi *catalog.MediaInfo) (bool, string) {
 	if c != Browser || mi == nil || mi.Placeholder {
 		return true, ""
-	}
-	if !browserContainers[strings.ToLower(mi.Container)] {
-		return false, "container " + mi.Container + " (a browser needs MP4)"
 	}
 	if v := mi.Video(); v != nil && (v.Codec != "h264" || v.BitDepth > 8) {
 		return false, "video " + v.Codec

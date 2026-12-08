@@ -48,31 +48,32 @@ func TestNameAllows(t *testing.T) {
 
 func TestPlayable(t *testing.T) {
 	ok := &catalog.MediaInfo{Container: "mp4", Streams: []catalog.Stream{{Type: 1, Codec: "h264", BitDepth: 8}, {Type: 2, Codec: "aac"}}}
-	if p, why := Playable(Browser, ok); !p {
+	if p, why := Playable(Browser, ok); !p || !DirectPlayable(Browser, ok) {
 		t.Fatalf("mp4/h264/aac refused: %s", why)
 	}
 	mkv := &catalog.MediaInfo{Container: "mkv", Streams: ok.Streams}
-	if p, _ := Playable(Browser, mkv); p {
-		t.Error("mkv needs a remux in a browser")
+	if p, _ := Playable(Browser, mkv); !p {
+		t.Error("an mkv with h264/aac plays in a browser once repackaged")
 	}
-	eac3 := &catalog.MediaInfo{Container: "mp4", Streams: []catalog.Stream{{Type: 1, Codec: "h264", BitDepth: 8}, {Type: 2, Codec: "eac3"}}}
+	if DirectPlayable(Browser, mkv) {
+		t.Error("but not directly")
+	}
+	eac3 := &catalog.MediaInfo{Container: "mkv", Streams: []catalog.Stream{{Type: 1, Codec: "h264", BitDepth: 8}, {Type: 2, Codec: "eac3"}}}
 	if p, _ := Playable(Browser, eac3); p {
 		t.Error("eac3 audio cannot play in a browser")
 	}
-	if p, _ := Playable(Native, mkv); !p {
-		t.Error("native apps play mkv")
+	if p, _ := Playable(Native, eac3); !p {
+		t.Error("native apps play anything")
 	}
 }
 
-func TestFileNameDecidesContainer(t *testing.T) {
-	if ok, _, _ := NameAllows(Browser, "Spider-Man Brand New Day (2026) - 1080p - AAC - 12.7GB - HD", "Spider-Man.2026.1080p.AAC.mkv"); ok {
-		t.Error("an .mkv file must be skipped before any debrid add")
+func TestMP4FilesGoFirst(t *testing.T) {
+	ok, _, mkv := NameAllows(Browser, "Spider-Man Brand New Day (2026) - 1080p - AAC - 12.7GB - HD", "Spider-Man.2026.1080p.AAC.mkv")
+	if !ok {
+		t.Error("an AAC mkv plays in a browser once repackaged")
 	}
-	if ok, _, _ := NameAllows(Browser, "Spider-Man Brand New Day (2026) - 1080p - AAC {imdb-tt22084616}.mkv", ""); ok {
-		t.Error("a title ending in .mkv is an mkv")
-	}
-	ok, _, b := NameAllows(Browser, "Movie 2026 1080p WEBRip AAC", "Movie.2026.1080p.WEBRip.x264.AAC.mp4")
-	if !ok || b < 80 {
-		t.Errorf("an mp4 file should go first: ok=%v bonus=%v", ok, b)
+	ok, _, mp4 := NameAllows(Browser, "Movie 2026 1080p WEBRip AAC", "Movie.2026.1080p.WEBRip.x264.AAC.mp4")
+	if !ok || mp4 <= mkv {
+		t.Errorf("an mp4 file should go first: %v vs %v", mp4, mkv)
 	}
 }

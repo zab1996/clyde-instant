@@ -77,3 +77,50 @@ func TestImageSubtitlesHiddenWithDirectPlayOnly(t *testing.T) {
 		t.Fatalf("direct play only: PGS must be hidden, SRT kept:\n%s", body)
 	}
 }
+
+func decide(s *Server, product, platform string) string {
+	req := httptest.NewRequest("GET", "/video/:/transcode/universal/decision?path=%2Flibrary%2Fmetadata%2F1&directPlay=0&directStream=1&protocol=dash&X-Plex-Product="+product+"&X-Plex-Platform="+platform, nil)
+	req.Header.Set("X-Plex-Token", "t")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	return rec.Body.String()
+}
+
+func TestBrowsersMayBeRepackagedOnly(t *testing.T) {
+	cat := remoteMKV()
+	m := cat.Movie(1)
+	info := *m.Info()
+	info.Streams = append([]catalog.Stream(nil), info.Streams...)
+	info.Streams[1].Codec = "aac" // H.264 + AAC in MKV: a container change is enough
+	m.SetStream(m.StreamURL(), &info)
+	s := testServer()
+	s.Catalog = cat
+	s.DirectPlayOnly = func() bool { return true }
+	s.Resolve = func(context.Context, *catalog.Movie) error { return nil }
+
+	if body := decide(s, "Plex+Web", "Firefox"); !strings.Contains(body, `generalDecisionCode="1001"`) || strings.Contains(body, `decision="transcode"`) && !strings.Contains(body, `decision="copy"`) {
+		t.Fatalf("browser, h264/aac mkv: want a copy-only conversion:\n%s", body)
+	}
+	if body := decide(s, "Plex+for+Windows", "Windows"); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
+		t.Fatalf("app: direct play only must refuse:\n%s", body)
+	}
+	info.Streams[1].Codec = "eac3"
+	m.SetStream(m.StreamURL(), &info)
+	if body := decide(s, "Plex+Web", "Firefox"); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
+		t.Fatalf("browser, eac3: would need a real transcode, must refuse:\n%s", body)
+	}
+
+	root := func(product, platform string) string {
+		req := httptest.NewRequest("GET", "/?X-Plex-Product="+product+"&X-Plex-Platform="+platform, nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	if b := root("Plex+Web", "Chrome"); !strings.Contains(b, `transcoderVideo="1"`) || !strings.Contains(b, `transcoderVideoRemuxOnly="1"`) {
+		t.Errorf("browsers should see a remux-only transcoder:\n%s", b)
+	}
+	if b := root("Plex+for+Windows", "Windows"); strings.Contains(b, `transcoderVideo="1"`) {
+		t.Errorf("apps should see no transcoder")
+	}
+}

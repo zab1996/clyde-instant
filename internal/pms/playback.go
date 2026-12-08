@@ -215,7 +215,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
-	if q.Get("directPlay") != "1" && s.directPlayOnly() {
+	if q.Get("directPlay") != "1" && s.conversionRefused(r, m) {
 		// What PMS answers when its transcoder is unavailable.
 		c.Set("generalDecisionCode", 2000).Set("generalDecisionText", "Neither direct play nor conversion is available.").
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
@@ -297,7 +297,7 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logPlaybackParams("start.mpd", q)
-	if s.directPlayOnly() {
+	if s.conversionRefused(r, m) {
 		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
@@ -420,11 +420,11 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing path or session", http.StatusBadRequest)
 		return
 	}
-	if s.directPlayOnly() {
-		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+	if !s.ensureResolved(w, r, m) {
 		return
 	}
-	if !s.ensureResolved(w, r, m) {
+	if s.conversionRefused(r, m) {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
 		return
 	}
 	vs, as := m.Info().Video(), m.Info().Audio()

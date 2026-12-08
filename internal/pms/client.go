@@ -55,3 +55,21 @@ func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
 	}
 	return true
 }
+
+// browserRemux reports a browser request: with direct play only, browsers
+// alone may get a file repackaged (container only, nothing re-encoded).
+func browserRemux(r *http.Request) bool { return ClientClass(r.Context()) == compat.Browser }
+
+// conversionRefused: direct play only refuses any repackaging, except for a
+// browser playing a file whose video and audio it decodes, where only the
+// container changes.
+func (s *Server) conversionRefused(r *http.Request, m *catalog.Movie) bool {
+	if !s.directPlayOnly() {
+		return false
+	}
+	if browserRemux(r) {
+		ok, _ := compat.Playable(compat.Browser, m.Info())
+		return !ok
+	}
+	return true
+}
