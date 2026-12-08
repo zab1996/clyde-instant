@@ -8,6 +8,7 @@ package webui
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/library"
+	"github.com/zab1996/clyde-instant/internal/logbuf"
 	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/resolve"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
@@ -116,7 +118,15 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 		app.lib = library.New(catalog.New(), tmdb.New(key))
 		app.lib.Load([]int{603, 27205}, nil)
 	}
-	s := &Server{App: app, Config: store, MachineID: "4f0c2b7e9d1a", Claimed: func() bool { return true },
+	ring := logbuf.New(500)
+	log := slog.New(slog.NewTextHandler(ring, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	log.Info("clyde-instant listening", "addr", "0.0.0.0:32450")
+	log.Debug("request", "method", "GET", "path", "/hubs/sections/1", "status", 200)
+	log.Info("ranked releases", "movie", "The Simpsons", "version", "1080p", "scraped", 2074, "kept", 28)
+	log.Warn("scraper failed", "scraper", "Comet_1", "err", "HTTP 503")
+	log.Info("playing", "movie", "Simpsons Roasting on an Open Fire", "provider", "torbox", "client", "browser")
+	log.Error("hls open failed", "err", "signal: killed")
+	s := &Server{App: app, Config: store, MachineID: "4f0c2b7e9d1a", Claimed: func() bool { return true }, Logs: ring,
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	h := s.Handler()
 	const id = "preview"

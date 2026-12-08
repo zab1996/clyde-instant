@@ -3,6 +3,8 @@ package webui
 import (
 	"context"
 	"encoding/json"
+	"github.com/zab1996/clyde-instant/internal/logbuf"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -380,5 +382,22 @@ func TestSignInSurvivesRestart(t *testing.T) {
 	req.AddCookie(cookie)
 	if !b.signedIn(req) {
 		t.Fatal("signed out by a restart")
+	}
+}
+
+// The Logs page's script reads lower-case keys; the JSON must have them.
+func TestLogsJSONMatchesThePage(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	s.Logs = logbuf.New(10)
+	slog.New(slog.NewTextHandler(s.Logs, nil)).Warn("scraper failed", "scraper", "Comet_1")
+	body := get200(t, h, cookie, "/instant/logs?format=json&level=info")
+	for _, k := range []string{`"level":"WARN"`, `"msg":"scraper failed"`, `"text":"scraper=Comet_1"`} {
+		if !strings.Contains(body, k) {
+			t.Errorf("JSON lacks %s: %s", k, body)
+		}
+	}
+	page := get200(t, h, cookie, "/instant/logs")
+	if !strings.Contains(page, "l.level") || strings.Contains(page, "l.Level") {
+		t.Error("the page script must read the JSON's lower-case keys")
 	}
 }

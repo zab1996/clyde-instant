@@ -19,9 +19,10 @@
   const esc = s => s.replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
   function row(l) {
     const d = document.createElement("div");
-    d.className = "log-line lv-" + l.Level.toLowerCase() + (l.Msg === "request" ? " req" : "");
+    const level = l.level || "INFO", msg = l.msg || "", text = l.text || "";
+    d.className = "log-line lv-" + level.toLowerCase() + (msg === "request" ? " req" : "");
     const t = new Date(l.time).toLocaleTimeString([], {hour12: false});
-    d.innerHTML = '<span class="lt">' + t + '</span><span class="ll">' + l.Level + '</span><span class="lm">' + esc(l.Msg) + '</span> <span class="lx">' + esc(l.Text) + '</span>';
+    d.innerHTML = '<span class="lt">' + t + '</span><span class="ll">' + level + '</span><span class="lm">' + esc(msg) + '</span> <span class="lx">' + esc(text) + '</span>';
     return d;
   }
   async function poll(reset) {
