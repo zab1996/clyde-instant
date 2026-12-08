@@ -29,6 +29,7 @@ var groupHelp = map[string]string{
 	"Matching": "How closely a release name must match the title (0 to 1).",
 	"Weights":  "How much each quality counts when releases are scored. Higher counts more.",
 	"Filters":  "Words or regular expressions that drop, require or prefer releases.",
+	"Fallback": "What to play when this Version has nothing, as in Clyde.",
 }
 
 var versionFields = []field{
@@ -55,6 +56,8 @@ var versionFields = []field{
 	{Key: "foreign_language_penalty", Label: "Foreign language penalty", Kind: kindNumber, Group: "Weights", Default: "30"},
 	{Key: "audio_description_penalty", Label: "Audio description penalty", Kind: kindNumber, Group: "Weights", Default: "10000",
 		Help: "Negative values prefer audio-description releases."},
+	{Key: "fallback_version", Label: "Fallback Version", Kind: kindSelect, Group: "Fallback",
+		Help: "When this Version finds nothing playable (nothing passes its filters, or none of its releases works), the title plays with this one instead. Fallbacks can chain."},
 	{Key: "filter_in", Label: "Filter in", Kind: kindPatterns, Group: "Filters",
 		Help: "One per line. A release must match one. Regex, or \"quoted\" for a literal. End a line with @realdebrid, @torbox, @debrid or @nzb to limit where it applies."},
 	{Key: "filter_out", Label: "Filter out", Kind: kindPatterns, Group: "Filters",

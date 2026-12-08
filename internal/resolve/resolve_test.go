@@ -156,3 +156,32 @@ func TestAcceptRefusalSkipsSameTorrent(t *testing.T) {
 		t.Fatalf("Accept saw release names %v (the name must be set before Accept)", tried)
 	}
 }
+
+// A Version that plays nothing hands over to its fallback, as in Clyde;
+// chains are followed and loops end.
+func TestFallbackVersion(t *testing.T) {
+	u := &fakeUsenet{results: []scrape.Result{
+		{Title: "Inception.2010.720p.BluRay.x264-SPARKS", SizeGB: 4, Source: "Newznab - Geek", NZBURL: "u"},
+	}}
+	r := New(scrape.NewTorrentio(), nil, rank.Settings{FilterTrash: true, ExactTitlePasses: true})
+	r.Usenet = u
+	m := Movie{IMDbID: "tt1375666", Title: "Inception", Year: 2010, Runtime: 148}
+	versions := map[string]rank.Version{
+		"1080p":         {"max_resolution": "1080p", "resolution_wanted": "==", "fallback_version": "720 and below"},
+		"720 and below": {"max_resolution": "720p", "resolution_wanted": "<=", "fallback_version": "None"},
+		"loop A":        {"max_resolution": "2160p", "resolution_wanted": "==", "fallback_version": "loop B"},
+		"loop B":        {"max_resolution": "2160p", "resolution_wanted": "==", "fallback_version": "loop A"},
+	}
+	lookup := func(n string) (rank.Version, bool) { v, ok := versions[n]; return v, ok }
+	got, used, err := r.ResolveFallback(context.Background(), m, "1080p", versions["1080p"], lookup, Options{})
+	if err != nil || used != "720 and below" || got.Release != "Inception.2010.720p.BluRay.x264-SPARKS" {
+		t.Fatalf("got %+v via %q, %v", got, used, err)
+	}
+	rec := r.Records()[0]
+	if rec.Version != "720 and below" || rec.FallbackFrom != "1080p" || rec.FallbackWhy == "" {
+		t.Fatalf("record should name the fallback and why: %+v", rec)
+	}
+	if _, _, err := r.ResolveFallback(context.Background(), m, "loop A", versions["loop A"], lookup, Options{}); err == nil {
+		t.Fatal("a loop of Versions with nothing playable must end in an error")
+	}
+}

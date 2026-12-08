@@ -30,6 +30,10 @@ type Record struct {
 	TopPick    string
 	TopPickWhy string
 
+	// FallbackFrom is the Version that played nothing, when this resolve
+	// used its fallback Version; FallbackWhy says why.
+	FallbackFrom, FallbackWhy string
+
 	mu *sync.Mutex
 }
 

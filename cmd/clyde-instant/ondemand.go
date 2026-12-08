@@ -240,12 +240,15 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 				return nil
 			}}
 	}
-	res, err := od.resolver.ResolveWith(ctx, target(m), name, v, opts)
+	res, used, err := od.resolveWithFallback(ctx, target(m), name, v, opts)
 	if err != nil {
 		if browser {
 			return fmt.Errorf("no release this browser can play directly (direct play only): %w", err)
 		}
 		return err
+	}
+	if used != name {
+		slog.Info("played with the fallback Version", "title", m.Title, "version", name, "fallback", used)
 	}
 	info := probed
 	if info == nil {
@@ -258,6 +261,18 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
 		"container", info.Container, "size", info.Size, "client", map[bool]string{true: "browser", false: "app"}[browser])
 	return nil
+}
+
+// resolveWithFallback resolves with a Version and, when it plays nothing,
+// with its fallback Versions (see resolve.Resolver.ResolveFallback).
+func (od *onDemand) resolveWithFallback(ctx context.Context, m resolve.Movie, name string, v rank.Version, opts resolve.Options) (*resolve.Resolution, string, error) {
+	lookup := func(n string) (rank.Version, bool) {
+		od.mu.Lock()
+		defer od.mu.Unlock()
+		x, ok := od.versions[n]
+		return x, ok
+	}
+	return od.resolver.ResolveFallback(ctx, m, name, v, lookup, opts)
 }
 
 // refresh is same-release failover: a fresh link for the release already

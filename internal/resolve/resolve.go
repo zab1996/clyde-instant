@@ -245,6 +245,9 @@ type Options struct {
 	MaxAccept int
 	// DryRun stops after ranking: nothing is added to a debrid account.
 	DryRun bool
+	// FallbackFrom names the Version this one is the fallback of (for the
+	// record); FallbackWhy is why that Version played nothing.
+	FallbackFrom, FallbackWhy string
 	// Exclude are releases already found unplayable for this client.
 	Exclude map[string]bool
 }
@@ -323,6 +326,51 @@ func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options) ([]*rank.Candi
 	return out, bonus
 }
 
+// MaxFallbacks bounds a chain of fallback Versions (A -> B -> C -> D).
+const MaxFallbacks = 3
+
+// FallbackOf is a Version's fallback Version as Clyde stores it ("None" or
+// missing: none).
+func FallbackOf(v rank.Version) string {
+	fb := strings.TrimSpace(v.String("fallback_version", ""))
+	if strings.EqualFold(fb, "none") {
+		return ""
+	}
+	return fb
+}
+
+// ResolveFallback resolves with a Version and, when it plays nothing (no
+// release passes its filters, or none of its releases works), with its
+// fallback Version, following the chain as Clyde does when an item fails;
+// loops and missing Versions end it. The search is cached, so a fallback
+// costs no new scraping. It returns the Version that played.
+func (r *Resolver) ResolveFallback(ctx context.Context, m Movie, name string, v rank.Version,
+	lookup func(string) (rank.Version, bool), opts Options) (*Resolution, string, error) {
+	tried := map[string]bool{}
+	var firstErr error
+	for step := 0; ; step++ {
+		tried[name] = true
+		res, err := r.ResolveWith(ctx, m, name, v, opts)
+		if err == nil {
+			return res, name, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		next := FallbackOf(v)
+		if ctx.Err() != nil || next == "" || tried[next] || step >= MaxFallbacks {
+			return nil, name, firstErr
+		}
+		nv, ok := lookup(next)
+		if !ok {
+			slog.Warn("fallback Version does not exist", "version", name, "fallback", next)
+			return nil, name, firstErr
+		}
+		opts.FallbackFrom, opts.FallbackWhy = name, err.Error()
+		name, v = next, nv
+	}
+}
+
 // Again finds a fresh link for one release (failover when its link stops
 // working): the same search and ranking, but only that release is tried, on
 // every account and Usenet. The result replaces the cached resolution.
@@ -346,7 +394,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		name = fmt.Sprintf("%s S%02dE%02d", m.Title, m.Season, m.Episode)
 	}
 	rec := &Record{Movie: name, Year: m.Year, Version: versionName, At: start, mu: &sync.Mutex{},
-		Client: strings.Trim(opts.Key, " ()")}
+		Client: strings.Trim(opts.Key, " ()"), FallbackFrom: opts.FallbackFrom, FallbackWhy: opts.FallbackWhy}
 	if only != "" {
 		rec.Version += " (failover)"
 	}

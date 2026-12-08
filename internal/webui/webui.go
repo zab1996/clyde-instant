@@ -755,6 +755,9 @@ func versionChips(v rank.Version) []chip {
 	if v.Bool("enable_scraper_priorities", false) {
 		out = append(out, chip{"scraper priorities", ""})
 	}
+	if fb := resolve.FallbackOf(v); fb != "" {
+		out = append(out, chip{"falls back to " + fb, ""})
+	}
 	return out
 }
 
@@ -861,7 +864,17 @@ func (s *Server) versionEditPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var groups []string
 	byGroup := map[string][]formField{}
+	others := []string{"None"}
+	for n := range versions {
+		if n != name {
+			others = append(others, n)
+		}
+	}
+	sort.Strings(others[1:])
 	for _, f := range versionFields {
+		if f.Key == "fallback_version" {
+			f.Options = others
+		}
 		ff := formField{field: f}
 		switch f.Kind {
 		case kindBool:
