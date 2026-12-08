@@ -237,6 +237,13 @@ func (w *statusWriter) WriteHeader(code int) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// notifications are the live channels Plex apps keep asking for and do
+// without. Their 404 is expected, so it is not a warning.
+var notifications = map[string]bool{
+	"/:/websockets/notifications":  true,
+	"/:/eventsource/notifications": true,
+}
+
 // logRequests logs path and status only; the query carries the client token.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +251,7 @@ func logRequests(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
 		level := slog.LevelDebug
-		if sw.status >= 400 {
+		if sw.status >= 400 && !(sw.status == http.StatusNotFound && notifications[r.URL.Path]) {
 			level = slog.LevelWarn
 		}
 		client := r.Header.Get("X-Plex-Product")

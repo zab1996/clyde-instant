@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -540,9 +541,18 @@ func partFileName(m *catalog.Movie, mi *catalog.MediaInfo) string {
 	return fmt.Sprintf("%s (%d).%s", m.Title, m.Year, mi.Container)
 }
 
-// photoTranscode serves the original image; resizing comes later.
+// plexAvatar is a Plex account's picture.
+var plexAvatar = regexp.MustCompile(`^https://plex\.tv/users/[0-9a-zA-Z]+/avatar(\?[0-9a-z=&]*)?$`)
+
+// photoTranscode serves the original image; resizing comes later. Account
+// pictures are on plex.tv, and only those are sent elsewhere.
 func (s *Server) photoTranscode(w http.ResponseWriter, r *http.Request) {
 	u := r.URL.Query().Get("url")
+	if plexAvatar.MatchString(u) {
+		w.Header().Set("Cache-Control", "max-age=86400")
+		http.Redirect(w, r, u, http.StatusFound)
+		return
+	}
 	if i := strings.Index(u, "/library/metadata/"); i >= 0 {
 		parts := strings.Split(strings.Trim(u[i+len("/library/metadata/"):], "/"), "/")
 		if len(parts) >= 2 {
