@@ -146,7 +146,11 @@ func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 	if vs := mi.Video(); vs != nil && vs.Profile != "" {
 		part.Set("videoProfile", vs.Profile)
 	}
-	if detail {
+	// Track details only once the release is known. A placeholder's made-up
+	// tracks looked complete to apps that cache the details page and play from
+	// it (Plezy): they played without the real tracks and subtitles. Without
+	// them they ask again at Play, which waits for the release (metadata).
+	if detail && !mi.Placeholder {
 		part.Set("accessible", true).Set("exists", true)
 		audioSelected := false
 		for i, st := range mi.Streams {

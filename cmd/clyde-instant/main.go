@@ -195,6 +195,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		HLS:          hls,
 		Resolve:      od.resolve,
 		PlayStarting: od.subs.playStarting,
+		SubtitleOn:   od.subs.subtitleOn,
 		Watchlist:    wl.For,
 		LibraryRows:  od.libraryRows(wl, watched, own.viewer),
 		Images:       od.images,

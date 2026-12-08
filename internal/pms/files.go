@@ -1,6 +1,7 @@
 package pms
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,6 +30,10 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 		if !s.ensureResolved(w, r, m) {
 			return
 		}
+		// Apps that read the file straight away (Plezy) make no play queue or
+		// decision, where Play otherwise starts (subtitle downloads). Once per
+		// play; the stream does not wait for it.
+		go s.playStarting(context.WithoutCancel(r.Context()), m, true)
 		s.sessions.touch(r, m, nil) // pick up the resolved release
 		err := proxyRange(w, r, m.StreamURL())
 		if err != nil && s.Refresh != nil && r.Context().Err() == nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,9 +112,13 @@ func (h *subtitleHooks) playStarting(ctx context.Context, m *catalog.Movie) {
 // settings: only for audio in another language (default), always, never.
 func (h *subtitleHooks) apply(m *catalog.Movie, scs []subtitles.Sidecar) {
 	c := h.od.cfg.Get().Subs
+	// The track that plays (in the Version's language, else the original), not
+	// the file's first one: MULTi releases often start with another dub.
 	audio := ""
 	if mi := m.Info(); mi != nil {
-		if a := mi.Audio(); a != nil {
+		_, v, _ := h.od.activeVersion()
+		want, _, _ := strings.Cut(v.String("language_code", ""), ",")
+		if a := mi.AudioFor(strings.TrimSpace(want), m.OriginalLanguage); a != nil {
 			audio = a.Language
 		}
 	}
@@ -135,4 +140,25 @@ func (h *subtitleHooks) apply(m *catalog.Movie, scs []subtitles.Sidecar) {
 		out = append(out, cs)
 	}
 	m.SetSidecars(out)
+}
+
+// subtitleOn is the subtitle language the settings turn on for audio in
+// audio: the first wanted language, always, never, or (by default) only when
+// the audio is in another language.
+func (h *subtitleHooks) subtitleOn(_ context.Context, audio string) string {
+	c := h.od.cfg.Get().Subs
+	if len(c.Languages) == 0 {
+		return ""
+	}
+	want := c.Languages[0]
+	switch c.Select {
+	case "always":
+		return want
+	case "never":
+		return ""
+	}
+	if audio != "" && audio != "und" && !lang.Same(audio, want) {
+		return want
+	}
+	return ""
 }

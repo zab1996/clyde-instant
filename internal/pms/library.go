@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 )
@@ -106,26 +107,41 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The details (summary, cast) are answered at once; the release is got
-	// ready meanwhile, so Play, which waits for it, usually finds it done.
+	// ready meanwhile, so Play, which waits for it, usually finds it done. A
+	// request while it is being got ready waits for it (Plezy asks again at
+	// Play and plays what it gets): then it has the real tracks and subtitles.
 	if s.needsResolve(r, m) {
-		s.prepare(r, m)
+		if done := s.prepare(r, m); done != nil {
+			select {
+			case <-done:
+			case <-time.After(prepareWait):
+			case <-r.Context().Done():
+			}
+		}
 	}
 	writeNode(w, r, s.itemContainer(m).Add(s.withMarkers(r, s.movieNode(r.Context(), m, true), m)))
 }
 
+// prepareWait bounds how long a details request waits for a release being got
+// ready by an earlier one.
+const prepareWait = 20 * time.Second
+
 // prepare resolves m in the background for the viewer and kind of client of
-// r, once at a time per title and kind of client.
-func (s *Server) prepare(r *http.Request, m *catalog.Movie) {
-	key := strconv.Itoa(m.ID) + "|" + string(ClientClass(r.Context()))
+// r, once at a time per title, Version view and kind of client: two viewers
+// with different Versions each get theirs ready. It returns the channel of
+// one already running (closed when it is done), nil when it started one.
+func (s *Server) prepare(r *http.Request, m *catalog.Movie) <-chan struct{} {
+	key := strconv.Itoa(m.ID) + "|" + s.tagOf(r.Context(), m) + "|" + string(ClientClass(r.Context()))
 	s.mu.Lock()
 	if s.preparing == nil {
-		s.preparing = map[string]bool{}
+		s.preparing = map[string]chan struct{}{}
 	}
-	if s.preparing[key] {
+	if done, running := s.preparing[key]; running {
 		s.mu.Unlock()
-		return
+		return done
 	}
-	s.preparing[key] = true
+	done := make(chan struct{})
+	s.preparing[key] = done
 	s.mu.Unlock()
 	ctx := context.WithoutCancel(r.Context()) // the details answer does not wait for it
 	s.prepWG.Add(1)
@@ -135,9 +151,15 @@ func (s *Server) prepare(r *http.Request, m *catalog.Movie) {
 			s.mu.Lock()
 			delete(s.preparing, key)
 			s.mu.Unlock()
+			close(done)
 		}()
 		if err := s.Resolve(ctx, m); err != nil {
 			slog.Warn("getting the release ready failed; Play tries again", "movie", m.Title, "err", err)
 		}
 	}()
+	return nil
 }
+
+// WaitPrepared waits for the releases being got ready after details were
+// opened (tests, and anything that must see their outcome).
+func (s *Server) WaitPrepared() { s.prepWG.Wait() }

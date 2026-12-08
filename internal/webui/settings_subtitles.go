@@ -54,9 +54,18 @@ func subsFromForm(r *http.Request) config.Subtitles {
 		Gestdown: r.FormValue("gestdown") == "on", TVsubtitles: r.FormValue("tvsubtitles") == "on", Select: selectMode(r)}
 }
 
-// selectMode reads the two switches: always on, else on for audio in
-// another language (""), else never (only listed).
+// selectMode reads the "Turn subtitles on" choice: always, only for audio in
+// another language (""), or never (only listed). Forms from before it was one
+// choice sent two switches; those are still read.
 func selectMode(r *http.Request) string {
+	switch r.FormValue("subs_on") {
+	case "always":
+		return "always"
+	case "foreign":
+		return ""
+	case "never":
+		return "never"
+	}
 	switch {
 	case r.FormValue("always_on") == "on":
 		return "always"

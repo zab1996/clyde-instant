@@ -2,9 +2,11 @@ package pms
 
 import (
 	"context"
+	"github.com/zab1996/clyde-instant/internal/lang"
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
@@ -54,11 +56,13 @@ func (s *Server) subChoice(ctx context.Context, m *catalog.Movie) (id int, ok bo
 	return id, ok
 }
 
-// withSubChoice marks the subtitle the viewer picked as the selected one.
+// withSubChoice marks the subtitle the viewer picked as the selected one;
+// without a pick, a downloaded subtitle the settings turned on stays on, else
+// the file's own track in the language the settings turn on (see embeddedSub).
 func (s *Server) withSubChoice(ctx context.Context, m *catalog.Movie, media *Node) *Node {
 	id, ok := s.subChoice(ctx, m)
 	if !ok {
-		return media
+		return s.withEmbeddedSub(ctx, m, media)
 	}
 	for _, part := range media.Children {
 		for _, st := range part.Children {
@@ -116,3 +120,51 @@ func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(subtitles.ToASS(string(srt))))
 }
+
+// withEmbeddedSub turns on the file's own subtitle track when no downloaded
+// one is on and the settings want subtitles for this audio (SubtitleOn): the
+// first track in that language that is not just a "forced" one. Before, only
+// downloaded subtitles were ever turned on, so a file with English subtitles
+// of its own (and nothing downloaded) played without any.
+func (s *Server) withEmbeddedSub(ctx context.Context, m *catalog.Movie, media *Node) *Node {
+	mi := m.Info()
+	if s.SubtitleOn == nil || mi == nil {
+		return media
+	}
+	for _, part := range media.Children {
+		for _, st := range part.Children {
+			if attr(st, "streamType") == 3 && attr(st, "selected") == true {
+				return media // a downloaded subtitle is on already
+			}
+		}
+	}
+	audio := ""
+	if as := s.audioTrack(ctx, m); as != nil {
+		audio = as.Language
+	}
+	want := s.SubtitleOn(ctx, audio)
+	if want == "" {
+		return media
+	}
+	index := -1
+	for _, st := range mi.Streams {
+		if st.Type == 3 && lang.Same(st.Language, want) && !forcedTrack.MatchString(st.Title) {
+			index = st.Index
+			break
+		}
+	}
+	if index < 0 {
+		return media
+	}
+	for _, part := range media.Children {
+		for _, st := range part.Children {
+			if attr(st, "streamType") == 3 && attr(st, "index") == index {
+				st.Set("selected", true)
+				return media
+			}
+		}
+	}
+	return media
+}
+
+var forcedTrack = regexp.MustCompile(`(?i)forced`)

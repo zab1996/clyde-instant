@@ -3,11 +3,14 @@ package pms
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 )
@@ -112,5 +115,85 @@ func TestPlexWebGetsTheChosenSubtitle(t *testing.T) {
 	ask("PUT", "/library/parts/1?subtitleStreamID=0", "a")
 	if l := selected("a"); l != "" {
 		t.Errorf("still selected after None: %s", l)
+	}
+}
+
+// The Odyssey on Plezy: English subtitles of its own (PGS), nothing downloaded,
+// subtitles set to always. The file's English track is turned on, not its
+// "forced" one; a downloaded subtitle that is on wins; "never" leaves all off.
+func TestEmbeddedSubtitleTurnedOn(t *testing.T) {
+	odyssey := func() *catalog.Movie {
+		m := &catalog.Movie{ID: 1, Title: "The Odyssey", Year: 2026, OriginalLanguage: "en"}
+		m.SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Streams: []catalog.Stream{
+			{Index: 0, Type: 1, Codec: "h264"},
+			{Index: 1, Type: 2, Codec: "dts", Language: "eng"},
+			{Index: 2, Type: 3, Codec: "hdmv_pgs_subtitle", Language: "eng", Title: "Forced"},
+			{Index: 3, Type: 3, Codec: "hdmv_pgs_subtitle", Language: "eng"},
+			{Index: 4, Type: 3, Codec: "hdmv_pgs_subtitle", Language: "tur"},
+		}})
+		return m
+	}
+	selectedSub := func(s *Server) string {
+		req := httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Product=Plezy", nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		for _, l := range regexp.MustCompile(`<Stream [^>]*streamType="3"[^>]*>`).FindAllString(rec.Body.String(), -1) {
+			if strings.Contains(l, `selected="1"`) {
+				if m := regexp.MustCompile(`index="(\d+)"`).FindStringSubmatch(l); m != nil {
+					return m[1]
+				}
+				return "downloaded"
+			}
+		}
+		return ""
+	}
+	setup := func(on string) (*Server, *catalog.Movie) {
+		s := testServer()
+		m := odyssey()
+		s.Catalog = catalog.New(m)
+		s.SubtitleOn = func(context.Context, string) string { return on }
+		return s, m
+	}
+	s, _ := setup("en")
+	if got := selectedSub(s); got != "3" {
+		t.Errorf("always + English: subtitle %q on, want the full English track (3)", got)
+	}
+	s, _ = setup("")
+	if got := selectedSub(s); got != "" {
+		t.Errorf("never: subtitle %q on", got)
+	}
+	s, m := setup("en")
+	m.SetSidecars([]catalog.Sidecar{{Language: "en", Code2: "eng", Name: "English", Provider: "OpenSubtitles", Selected: true}})
+	if got := selectedSub(s); got != "downloaded" {
+		t.Errorf("with a downloaded subtitle on: %q on, want the downloaded one", got)
+	}
+}
+
+// Apps that read the file straight away (Plezy) start Play there: subtitles
+// are fetched then, once.
+func TestReadingTheFileStartsPlay(t *testing.T) {
+	s := testServer()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("data")) }))
+	defer srv.Close()
+	m := &catalog.Movie{ID: 1, Title: "The Odyssey", Year: 2026}
+	m.SetStream(srv.URL, &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Size: 4})
+	s.Catalog = catalog.New(m)
+	started := make(chan struct{}, 4)
+	s.PlayStarting = func(context.Context, *catalog.Movie) { started <- struct{}{} }
+	for range 2 {
+		req := httptest.NewRequest("GET", fmt.Sprintf("/library/parts/1/%s/file.mkv", s.tagOf(context.Background(), m)), nil)
+		req.Header.Set("X-Plex-Token", "t")
+		s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reading the file did not start Play")
+	}
+	select {
+	case <-started:
+		t.Error("Play started twice for one play")
+	case <-time.After(200 * time.Millisecond):
 	}
 }

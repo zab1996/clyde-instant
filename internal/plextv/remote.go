@@ -28,7 +28,6 @@ import (
 // names Plex apps use for secure connections (1-2-3-4.<hash>.plex.direct
 // resolves to 1.2.3.4).
 
-
 // ErrRateLimited: plex.tv limits certificate requests per server.
 var ErrRateLimited = errors.New("plex.tv: too many certificate requests; try later")
 

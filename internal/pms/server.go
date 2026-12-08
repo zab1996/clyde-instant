@@ -49,6 +49,10 @@ type Server struct {
 	// the client went on to the next episode): subtitles are fetched here. It may wait briefly so
 	// the answer already lists them.
 	PlayStarting func(ctx context.Context, m *catalog.Movie)
+	// SubtitleOn is the subtitle language to turn on for a viewer hearing
+	// audio (a language code, "" unknown), or "" for none, per the subtitle
+	// settings. Optional.
+	SubtitleOn func(ctx context.Context, audio string) string
 	// Watchlist is the viewer's own Plex watchlist (by the token their app
 	// sends), for the "Your Watchlist" rows of Movies and TV Shows.
 	Watchlist func(ctx context.Context, token string) ([]*catalog.Movie, []*catalog.Show)
@@ -94,9 +98,9 @@ type Server struct {
 	mu         sync.Mutex
 	playQueues map[int]*playQueue
 	nextPQ     int
-	prepared   recent          // episodes whose next one was got ready
-	preparing  map[string]bool // titles being got ready after their details were opened
-	prepWG     sync.WaitGroup  // those, for tests to wait on
+	prepared   recent                   // episodes whose next one was got ready
+	preparing  map[string]chan struct{} // titles being got ready after their details were opened; closed when done
+	prepWG     sync.WaitGroup           // those, for tests to wait on
 	subChoices map[choiceKey]int
 	audChoices map[choiceKey]int
 	started    recent // titles PlayStarting ran for

@@ -334,6 +334,9 @@ func TestSubtitleSwitchesAndLanguages(t *testing.T) {
 		form url.Values
 		want string
 	}{
+		{url.Values{"subs_on": {"always"}}, "always"},
+		{url.Values{"subs_on": {"foreign"}}, ""},
+		{url.Values{"subs_on": {"never"}}, "never"},
 		{url.Values{"always_on": {"on"}, "foreign_on": {"on"}}, "always"},
 		{url.Values{"foreign_on": {"on"}}, ""},
 		{url.Values{}, "never"},
@@ -349,7 +352,7 @@ func TestSubtitleSwitchesAndLanguages(t *testing.T) {
 			t.Errorf("languages = %v, want fr,en (deduped, unknown dropped)", c.Languages)
 		}
 	}
-	if body := get200(t, h, cookie, ret); !strings.Contains(body, `<option value="nl">Dutch</option>`) || !strings.Contains(body, "Always turn subtitles on") {
+	if body := get200(t, h, cookie, ret); !strings.Contains(body, `<option value="nl">Dutch</option>`) || !strings.Contains(body, `name="subs_on" value="foreign"`) {
 		t.Error("subtitles page lacks the language picker or the switch")
 	}
 }

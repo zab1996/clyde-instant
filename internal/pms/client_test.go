@@ -205,8 +205,9 @@ func TestSoundIsConvertedForBrowsersOnly(t *testing.T) {
 	}
 }
 
-// Opening a title's details answers at once (summary, cast); its release is
-// got ready meanwhile, and a second open does not start another.
+// Opening a title's details answers at once (summary, cast), without made-up
+// track details; its release is got ready meanwhile. A second request while
+// that runs (Plezy asking again at Play) waits for it and gets the real tracks.
 func TestDetailsDoNotWaitForTheRelease(t *testing.T) {
 	s := testServer()
 	cat := remoteMKV()
@@ -215,34 +216,51 @@ func TestDetailsDoNotWaitForTheRelease(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex
 	resolves := 0
-	s.Resolve = func(context.Context, *catalog.Movie) error {
+	s.Resolve = func(_ context.Context, m *catalog.Movie) error {
 		mu.Lock()
 		resolves++
 		mu.Unlock()
 		<-release
+		m.SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Streams: []catalog.Stream{
+			{Index: 0, Type: 1, Codec: "h264"}, {Index: 1, Type: 2, Codec: "eac3", Language: "eng"}}})
 		return nil
 	}
-	done := make(chan *httptest.ResponseRecorder, 2)
-	for range 2 {
-		go func() {
-			req := httptest.NewRequest("GET", "/library/metadata/1", nil)
-			req.Header.Set("X-Plex-Token", "t")
-			rec := httptest.NewRecorder()
-			s.Handler().ServeHTTP(rec, req)
-			done <- rec
-		}()
+	open := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/library/metadata/1", nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec
 	}
-	for range 2 {
-		select {
-		case rec := <-done:
-			if rec.Code != 200 || !strings.Contains(rec.Body.String(), `title="`) {
-				t.Fatalf("details: %d", rec.Code)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatal("the details waited for the release")
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() { first <- open() }()
+	select {
+	case rec := <-first:
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `title="`) {
+			t.Fatalf("details: %d", rec.Code)
 		}
+		if strings.Contains(rec.Body.String(), "<Stream") || strings.Contains(rec.Body.String(), `exists="1"`) {
+			t.Error("the first answer carries made-up track details")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the first details answer waited for the release")
+	}
+	second := make(chan *httptest.ResponseRecorder, 1)
+	go func() { second <- open() }()
+	select {
+	case <-second:
+		t.Fatal("the second request did not wait for the release being got ready")
+	case <-time.After(200 * time.Millisecond):
 	}
 	close(release)
+	select {
+	case rec := <-second:
+		if !strings.Contains(rec.Body.String(), `codec="eac3"`) {
+			t.Errorf("the second answer lacks the real tracks:\n%s", rec.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the second request never answered")
+	}
 	s.prepWG.Wait()
 	if resolves != 1 {
 		t.Errorf("%d releases got ready for two opens, want 1", resolves)

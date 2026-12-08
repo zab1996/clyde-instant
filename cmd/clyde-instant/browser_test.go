@@ -71,6 +71,7 @@ func openInBrowser(t *testing.T, od *onDemand) string {
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	req := httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Token=t&X-Plex-Product=Plex+Web&X-Plex-Platform=Firefox", nil)
 	s.Handler().ServeHTTP(httptest.NewRecorder(), req)
+	s.WaitPrepared() // the details answer; the release is got ready meanwhile
 	return release
 }
 
@@ -180,6 +181,7 @@ func TestViewersShareTheSearchNotThePick(t *testing.T) {
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	for _, token := range []string{"a", "b", "c", "a", "b"} {
 		s.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/library/metadata/1?X-Plex-Token="+token, nil))
+		s.WaitPrepared()
 	}
 	if got[1] != c.order[0] || got[2] != c.order[1] {
 		t.Errorf("picks: %v", got)
@@ -189,5 +191,27 @@ func TestViewersShareTheSearchNotThePick(t *testing.T) {
 	}
 	if c.searches != 1 || len(c.opened) != 2 {
 		t.Errorf("%d searches, opened %v; want one search and one file each", c.searches, c.opened)
+	}
+}
+
+// Which subtitle language the settings turn on for the audio that plays.
+func TestSubtitleOnFollowsTheSettings(t *testing.T) {
+	od := testApp(t)
+	for _, tc := range []struct {
+		mode, audio, want string
+	}{
+		{"always", "eng", "en"},
+		{"never", "fre", ""},
+		{"", "fre", "en"}, // default: only when the audio is in another language
+		{"", "eng", ""},
+		{"", "", ""}, // unknown audio: leave them off
+	} {
+		must(t, od.cfg.Update(func(c *config.Config) error {
+			c.Subs.Languages, c.Subs.Select = []string{"en"}, tc.mode
+			return nil
+		}))
+		if got := od.subs.subtitleOn(context.Background(), tc.audio); got != tc.want {
+			t.Errorf("select %q, audio %q: %q, want %q", tc.mode, tc.audio, got, tc.want)
+		}
 	}
 }

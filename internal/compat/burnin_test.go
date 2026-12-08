@@ -20,7 +20,7 @@ func TestBurnedSubs(t *testing.T) {
 		{"Movie.2004.1080p.BluRay.x264.Swesub-GRP", none, "en", true},
 		{"Movie.2004.1080p.HC.HDRip.x264", none, "en", true},
 		{"Movie.2004.KORSUB.1080p.WEB", none, "en", true},
-		{"Movie.2004.NL.Subs.1080p", none, "nl", false},       // the viewer's own language
+		{"Movie.2004.NL.Subs.1080p", none, "nl", false}, // the viewer's own language
 		{"Movie.2004.1080p.BluRay.x264-SPARKS", none, "en", false},
 		{"Movie.2004.1080p.WEB.Multi.Subs", none, "en", false}, // not a language
 		{"Movie.2004.1080p.WEB.ENG.Subs", none, "en", false},
