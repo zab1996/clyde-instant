@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/logbuf"
 	"github.com/zab1996/clyde-instant/internal/markers"
 	"github.com/zab1996/clyde-instant/internal/plextv"
 	"github.com/zab1996/clyde-instant/internal/pms"
@@ -74,6 +76,9 @@ func saveState(path string, st *state) error {
 // settings page owns these values.
 var seedFlags = []string{"listen", "publish", "name", "plex-product"}
 
+// logRing keeps recent log lines for the web UI's Logs page.
+var logRing = logbuf.New(5000)
+
 func main() {
 	dataDir := flag.String("data", "data", "directory for state, settings and stream segments")
 	catalogPath := flag.String("catalog", "catalog.json", "optional file of local movies shown beside the TMDB catalogue")
@@ -90,7 +95,7 @@ func main() {
 	if *debug {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(os.Stderr, logRing), &slog.HandlerOptions{Level: level})))
 
 	seed := func() config.Config {
 		c := config.Defaults(*dataDir)
@@ -435,6 +440,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 
 	ui := &webui.Server{App: od, Authorize: own.ownerOnly, MachineID: st.MachineID, Config: cfgStore,
 		SessionsPath: filepath.Join(dataDir, "ui_sessions.json"),
+		Logs:         logRing,
 		Claimed:      own.claimed,
 		Claim: func(ctx context.Context, userToken string) error {
 			tok, err := own.tv.ClaimToken(ctx, userToken)

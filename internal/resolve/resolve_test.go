@@ -102,7 +102,7 @@ func TestOptionsNarrowTheRanking(t *testing.T) {
 	m := Movie{IMDbID: "tt1375666", Title: "Inception", Year: 2010, Runtime: 148}
 	v := rank.Version{"max_resolution": "1080p", "resolution_wanted": "<=", "language_code": "en"}
 	opts := Options{Key: " (browser)", Exclude: map[string]bool{},
-		Allow: func(title string) (bool, string, float64) {
+		Allow: func(title, _ string) (bool, string, float64) {
 			if strings.Contains(title, "DTS") {
 				return false, "Browser cannot play the audio (DTS)", 0
 			}

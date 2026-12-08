@@ -1,0 +1,48 @@
+{{define "content"}}
+<div class="page-head"><h1>Logs</h1>
+<p class="page-sub">What Clyde Instant is doing, newest at the bottom. The last 5,000 lines are kept in memory; tokens and API keys are hidden.</p></div>
+<div class="log-bar">
+  <select id="lv"><option value="debug">Everything (debug)</option><option value="info">Info and up</option><option value="warn">Warnings and errors</option><option value="error">Errors</option></select>
+  <input type="search" id="lq" placeholder="Filter… (e.g. a title, Comet, torbox)" value="{{.Query}}">
+  <label class="check" style="margin:0"><input type="checkbox" id="follow" checked> <span>Follow</span></label>
+  <label class="check" style="margin:0"><input type="checkbox" id="hideReq" checked> <span>Hide request lines</span></label>
+  <span class="muted" id="count" style="margin-left:auto;font-size:12px"></span>
+  <a class="btn small" href="/instant/logs?download=1">Download</a>
+</div>
+<div class="log-view" id="log"></div>
+<script>
+(() => {
+  const view = document.getElementById("log"), lv = document.getElementById("lv"), lq = document.getElementById("lq");
+  const follow = document.getElementById("follow"), hideReq = document.getElementById("hideReq"), count = document.getElementById("count");
+  lv.value = "{{.Level}}" || "info";
+  let last = 0, shown = 0, timer;
+  const esc = s => s.replace(/[&<>]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+  function row(l) {
+    const d = document.createElement("div");
+    d.className = "log-line lv-" + l.Level.toLowerCase() + (l.Msg === "request" ? " req" : "");
+    const t = new Date(l.time).toLocaleTimeString([], {hour12: false});
+    d.innerHTML = '<span class="lt">' + t + '</span><span class="ll">' + l.Level + '</span><span class="lm">' + esc(l.Msg) + '</span> <span class="lx">' + esc(l.Text) + '</span>';
+    return d;
+  }
+  async function poll(reset) {
+    if (reset) { last = 0; shown = 0; view.innerHTML = ""; }
+    try {
+      const r = await fetch("/instant/logs?format=json&after=" + last + "&level=" + lv.value + "&q=" + encodeURIComponent(lq.value), {cache: "no-store"});
+      const j = await r.json();
+      const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
+      for (const l of j.lines) { view.appendChild(row(l)); shown++; }
+      while (view.childElementCount > 3000) { view.firstChild.remove(); shown--; }
+      last = j.last;
+      count.textContent = shown + " lines";
+      if (follow.checked && (atBottom || reset)) view.scrollTop = view.scrollHeight;
+    } catch (e) {}
+  }
+  function apply() { view.classList.toggle("hide-req", hideReq.checked); }
+  lv.onchange = () => poll(true);
+  let deb; lq.oninput = () => { clearTimeout(deb); deb = setTimeout(() => poll(true), 300); };
+  hideReq.onchange = apply; apply();
+  poll(true);
+  timer = setInterval(() => { if (!document.hidden) poll(false); }, 2000);
+})();
+</script>
+{{end}}

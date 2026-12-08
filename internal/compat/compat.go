@@ -4,6 +4,7 @@
 package compat
 
 import (
+	"path"
 	"regexp"
 	"strings"
 
@@ -44,9 +45,22 @@ var (
 // rejects what a browser surely cannot play (HEVC, AV1, 10-bit, Dolby
 // Vision; Dolby/DTS/lossless audio) and gives a bonus to names that are
 // usually MP4 with AAC (YTS/YIFY, AAC, mp4), so those are tried first.
-func NameAllows(c Class, title string) (ok bool, why string, bonus float64) {
+func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64) {
 	if c != Browser {
 		return true, "", 0
+	}
+	// The file name (or a title ending in one) tells the container.
+	for _, n := range []string{file, title} {
+		ext := strings.ToLower(path.Ext(strings.TrimSpace(n)))
+		switch ext {
+		case ".mkv", ".avi", ".ts", ".m2ts", ".wmv", ".iso":
+			return false, "Browser cannot play " + ext + " files as they are", 0
+		case ".mp4", ".m4v", ".mov":
+			bonus += 80
+		}
+		if ext != "" && len(ext) <= 5 {
+			break // the first real file name decides
+		}
 	}
 	if m := badVideo.FindString(title); m != "" {
 		return false, "Browser cannot play the video (" + m + ")", 0

@@ -29,6 +29,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/library"
+	"github.com/zab1996/clyde-instant/internal/logbuf"
 	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/resolve"
 )
@@ -119,6 +120,8 @@ type Server struct {
 	Claim   func(ctx context.Context, userToken string) error
 	// SessionsPath keeps web sign-ins across restarts (hashes only).
 	SessionsPath string
+	// Logs is the recent log, for the Logs page (nil: no page content).
+	Logs *logbuf.Ring
 
 	HTTP *http.Client
 
@@ -276,6 +279,7 @@ func (s *Server) Handler() http.Handler {
 	page("POST "+prefix+"/versions/edit", s.versionSave)
 	page("GET "+prefix+"/log", s.logPage)
 	page("GET "+prefix+"/log/{id}", s.logDetailPage)
+	page("GET "+prefix+"/logs", s.logsPage)
 	page("GET "+prefix+"/settings", s.settingsPage)
 	page("POST "+prefix+"/settings/{section}", s.settingsSave)
 	page("POST "+prefix+"/test", s.testAction)
@@ -1049,4 +1053,38 @@ func toInt64(v any) int64 {
 		return int64(n)
 	}
 	return 0
+}
+
+// logsPage shows the recent log; ?format=json&after=N polls for new lines,
+// ?download=1 saves it as text.
+func (s *Server) logsPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if s.Logs == nil {
+		s.render(w, r, "logs", map[string]any{})
+		return
+	}
+	after, _ := strconv.Atoi(q.Get("after"))
+	level := q.Get("level")
+	if level == "" {
+		level = "info"
+	}
+	switch {
+	case q.Get("download") == "1":
+		lines, _ := s.Logs.Query(0, "debug", "", 0)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="clyde-instant.log"`)
+		for _, l := range lines {
+			fmt.Fprintf(w, "%s %-5s %s %s\n", l.Time.Format(time.RFC3339), l.Level, l.Msg, l.Text)
+		}
+	case q.Get("format") == "json":
+		lines, last := s.Logs.Query(after, level, q.Get("q"), 500)
+		if lines == nil {
+			lines = []logbuf.Line{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(map[string]any{"lines": lines, "last": last})
+	default:
+		s.render(w, r, "logs", map[string]any{"Level": level, "Query": q.Get("q")})
+	}
 }

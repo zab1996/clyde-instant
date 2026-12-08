@@ -222,9 +222,14 @@ func (r *Resolver) Forget(m Movie, versionName string) {
 type Options struct {
 	// Key separates its cached resolutions from the default ones.
 	Key string
-	// Allow judges a release by name: not allowed is dropped (with why),
-	// a bonus moves it up the ranking.
-	Allow func(title string) (ok bool, why string, bonus float64)
+	// Allow judges a release by name and, when the scraper gave one, the
+	// file name: not allowed is dropped (with why), a bonus moves it up.
+	Allow func(title, file string) (ok bool, why string, bonus float64)
+	// Accept checks a working link before it is chosen (e.g. probes the
+	// file); an error moves on to the next release without ranking again.
+	Accept func(ctx context.Context, res *Resolution) error
+	// MaxAccept bounds how many links Accept may turn down (0: no bound).
+	MaxAccept int
 	// Exclude are releases already found unplayable for this client.
 	Exclude map[string]bool
 }
@@ -282,7 +287,7 @@ func (r *Resolver) narrow(ranked []*rank.Candidate, opts Options, cands *[]*rank
 		}
 		bonus := 0.0
 		if opts.Allow != nil {
-			ok, why, b := opts.Allow(c.Title)
+			ok, why, b := opts.Allow(c.Title, c.File)
 			if !ok {
 				c.Reason = why
 				continue
@@ -428,6 +433,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		ranked = kept
 	}
 	var errs []string
+	refused := 0
 	for _, c := range ranked {
 		var eligible []debrid.Provider
 		res, isTorrent := byTitle[c.Title]
@@ -456,6 +462,17 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		}
 		if out == nil {
 			continue
+		}
+		if opts.Accept != nil {
+			if aerr := opts.Accept(ctx, out); aerr != nil {
+				rec.attempt(c.Title, out.Provider, "not playable here: "+aerr.Error())
+				errs = append(errs, fmt.Sprintf("%s: %v", c.Title, aerr))
+				refused++
+				if opts.MaxAccept > 0 && refused >= opts.MaxAccept {
+					return nil, fmt.Errorf("none of the %d releases tried plays here: %s", refused, aerr)
+				}
+				continue
+			}
 		}
 		rec.attempt(c.Title, out.Provider, "")
 		out.Release, out.Score, out.At = c.Title, c.Score.Total, time.Now()

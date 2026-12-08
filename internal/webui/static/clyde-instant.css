@@ -297,3 +297,17 @@ main.wide { max-width: none; padding: 0; }
 .ver-card .vf { display: flex; gap: 6px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--line); }
 .ver-card .vf form { display: inline-flex; gap: 6px; }
 .save-bar { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 12px 16px; margin-top: 4px; background: rgba(22,22,22,.96); border: 1px solid var(--line); border-radius: 8px; backdrop-filter: blur(6px); }
+
+/* --- logs ----------------------------------------------------------------- */
+.log-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.log-bar select { width: auto; } .log-bar input[type=search] { width: 320px; }
+.log-view { height: calc(100vh - 260px); min-height: 320px; overflow: auto; background: #111; border: 1px solid var(--line); border-radius: 7px; padding: 8px 0; font: 12px/1.55 var(--mono); }
+.log-line { padding: 1px 12px; white-space: pre-wrap; word-break: break-all; }
+.log-line:hover { background: #1b1b1b; }
+.log-line .lt { color: var(--faint); margin-right: 10px; }
+.log-line .ll { display: inline-block; width: 48px; font-weight: 600; }
+.log-line .lm { color: var(--text-hi); }
+.log-line .lx { color: #9a9a9a; }
+.lv-debug .ll { color: #6b7280; } .lv-info .ll { color: #60a5fa; } .lv-warn .ll { color: var(--amber); } .lv-error .ll { color: var(--bad); }
+.lv-warn .lm { color: #f5d38a; } .lv-error .lm { color: #fca5a5; }
+.hide-req .log-line.req { display: none; }

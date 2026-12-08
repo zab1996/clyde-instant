@@ -210,46 +210,54 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 	defer cancel()
 	class := pms.ClientClass(ctx)
-	opts := resolve.Options{}
-	if class == compat.Browser && od.cfg.Get().Playback.DirectPlayOnly {
-		opts = resolve.Options{Key: " (browser)", Exclude: map[string]bool{},
-			Allow: func(title string) (bool, string, float64) { return compat.NameAllows(class, title) }}
-	}
-	for try := 1; ; try++ {
-		res, err := od.resolver.ResolveWith(ctx, target(m), name, v, opts)
-		if err != nil {
-			if opts.Allow != nil {
-				return fmt.Errorf("no release this browser can play directly (direct play only): %w", err)
-			}
-			return err
-		}
+	browser := class == compat.Browser && od.cfg.Get().Playback.DirectPlayOnly
+	probe := func(ctx context.Context, res *resolve.Resolution) *catalog.MediaInfo {
 		info, err := catalog.Probe(ctx, res.URL)
 		if err != nil {
 			slog.Warn("probe of resolved stream failed; using placeholder media", "movie", m.Title, "err", err)
 			info = catalog.Placeholder(m.Runtime)
 			info.Placeholder = false
-			info.Size = res.Size
 		}
 		if info.Size == 0 {
 			info.Size = res.Size
 		}
-		if ok, why := compat.Playable(class, info); !ok && opts.Allow != nil {
-			slog.Info("release not playable in a browser as it is; trying the next", "movie", m.Title, "release", res.Release, "why", why)
-			od.resolver.Forget(target(m), name+opts.Key)
-			opts.Exclude[res.Release] = true
-			if try >= browserTries {
-				return fmt.Errorf("none of %d releases tried plays in a browser as it is (last: %s)", try, why)
-			}
-			continue
-		}
-		m.SetStream(res.URL, info)
-		m.SetOrigin(res.Release, res.Provider)
-		m.SetPickedFor(map[bool]string{true: string(compat.Browser), false: ""}[opts.Allow != nil])
-		od.subs.resolved(m)
-		slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
-			"container", info.Container, "size", info.Size, "client", map[bool]string{true: "browser", false: "app"}[class == compat.Browser])
-		return nil
+		return info
 	}
+	opts := resolve.Options{}
+	var probed *catalog.MediaInfo
+	if browser {
+		// The Version's ranking narrowed to what a browser plays as it is,
+		// each working link probed before it is taken.
+		opts = resolve.Options{Key: " (browser)", MaxAccept: browserTries,
+			Allow: func(title, file string) (bool, string, float64) { return compat.NameAllows(class, title, file) },
+			Accept: func(ctx context.Context, res *resolve.Resolution) error {
+				info := probe(ctx, res)
+				if ok, why := compat.Playable(class, info); !ok {
+					slog.Info("release not playable in a browser as it is; trying the next", "movie", m.Title, "release", res.Release, "why", why)
+					return errors.New(why)
+				}
+				probed = info
+				return nil
+			}}
+	}
+	res, err := od.resolver.ResolveWith(ctx, target(m), name, v, opts)
+	if err != nil {
+		if browser {
+			return fmt.Errorf("no release this browser can play directly (direct play only): %w", err)
+		}
+		return err
+	}
+	info := probed
+	if info == nil {
+		info = probe(ctx, res)
+	}
+	m.SetStream(res.URL, info)
+	m.SetOrigin(res.Release, res.Provider)
+	m.SetPickedFor(map[bool]string{true: string(compat.Browser), false: ""}[browser])
+	od.subs.resolved(m)
+	slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
+		"container", info.Container, "size", info.Size, "client", map[bool]string{true: "browser", false: "app"}[browser])
+	return nil
 }
 
 // refresh is same-release failover: a fresh link for the release already

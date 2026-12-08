@@ -32,15 +32,15 @@ func TestNameAllows(t *testing.T) {
 		{"Movie.2026.1080p.BluRay.DTS-HD.MA.5.1.x264-GRP", false},
 		{"Movie.2026.1080p.WEB-DL.AAC2.0.H.264-GRP", true},
 	} {
-		if ok, why, _ := NameAllows(Browser, tc.title); ok != tc.ok {
+		if ok, why, _ := NameAllows(Browser, tc.title, ""); ok != tc.ok {
 			t.Errorf("%s: ok=%v (%s), want %v", tc.title, ok, why, tc.ok)
 		}
 	}
-	if ok, _, _ := NameAllows(Native, "Movie.2160p.x265.TrueHD.Atmos"); !ok {
+	if ok, _, _ := NameAllows(Native, "Movie.2160p.x265.TrueHD.Atmos", ""); !ok {
 		t.Error("native apps take anything")
 	}
-	_, _, yts := NameAllows(Browser, "Movie.2026.1080p.WEBRip.x264.AAC-[YTS.MX]")
-	_, _, plain := NameAllows(Browser, "Movie.2026.1080p.WEB-DL.H.264-GRP")
+	_, _, yts := NameAllows(Browser, "Movie.2026.1080p.WEBRip.x264.AAC-[YTS.MX]", "")
+	_, _, plain := NameAllows(Browser, "Movie.2026.1080p.WEB-DL.H.264-GRP", "")
 	if yts <= plain {
 		t.Error("YTS/AAC names should be tried first")
 	}
@@ -61,5 +61,18 @@ func TestPlayable(t *testing.T) {
 	}
 	if p, _ := Playable(Native, mkv); !p {
 		t.Error("native apps play mkv")
+	}
+}
+
+func TestFileNameDecidesContainer(t *testing.T) {
+	if ok, _, _ := NameAllows(Browser, "Spider-Man Brand New Day (2026) - 1080p - AAC - 12.7GB - HD", "Spider-Man.2026.1080p.AAC.mkv"); ok {
+		t.Error("an .mkv file must be skipped before any debrid add")
+	}
+	if ok, _, _ := NameAllows(Browser, "Spider-Man Brand New Day (2026) - 1080p - AAC {imdb-tt22084616}.mkv", ""); ok {
+		t.Error("a title ending in .mkv is an mkv")
+	}
+	ok, _, b := NameAllows(Browser, "Movie 2026 1080p WEBRip AAC", "Movie.2026.1080p.WEBRip.x264.AAC.mp4")
+	if !ok || b < 80 {
+		t.Errorf("an mp4 file should go first: ok=%v bonus=%v", ok, b)
 	}
 }
