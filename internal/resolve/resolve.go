@@ -218,6 +218,19 @@ func (r *Resolver) Forget(m Movie, versionName string) {
 	r.mu.Unlock()
 }
 
+var errDryRun = errors.New("dry run: ranked only")
+
+// Rank searches, filters and ranks like a resolve, without trying any
+// release; the record says what would be tried, in order.
+func (r *Resolver) Rank(ctx context.Context, m Movie, versionName string, v rank.Version) Record {
+	_, _ = r.resolve(ctx, m, versionName, v, "", Options{DryRun: true})
+	recs := r.Records()
+	if len(recs) == 0 {
+		return Record{}
+	}
+	return recs[0]
+}
+
 // Options narrow a resolve to what one kind of client can play.
 type Options struct {
 	// Key separates its cached resolutions from the default ones.
@@ -230,6 +243,8 @@ type Options struct {
 	Accept func(ctx context.Context, res *Resolution) error
 	// MaxAccept bounds how many links Accept may turn down (0: no bound).
 	MaxAccept int
+	// DryRun stops after ranking: nothing is added to a debrid account.
+	DryRun bool
 	// Exclude are releases already found unplayable for this client.
 	Exclude map[string]bool
 }
@@ -409,6 +424,9 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	}
 	if len(ranked) == 0 {
 		return nil, errors.New("no release passes the Version's filters")
+	}
+	if opts.DryRun {
+		return nil, errDryRun
 	}
 	if len(ranked) > MaxCandidates {
 		ranked = ranked[:MaxCandidates]

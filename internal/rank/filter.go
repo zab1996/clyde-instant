@@ -670,6 +670,9 @@ func filterOne(c *Candidate, q FilterQuery, v Version, s Settings, st filterStat
 	}
 
 	if q.Episode != nil {
+		if reason := otherShowYear(c.Title, q.Title, q.Year); reason != "" {
+			return reason
+		}
 		if reason := episodeGate(c, *q.Episode); reason != "" {
 			return reason
 		}
@@ -1050,4 +1053,35 @@ func AccountAllows(title, filename string, v Version, account string) (bool, str
 		return false, "no filter_in for " + account + " matches"
 	}
 	return true, ""
+}
+
+var wordRe = regexp.MustCompile(`[\p{L}\p{N}]+`)
+
+// otherShowYear rejects a release of another show with the same name: the
+// title followed by a year that is not this show's ("Doctor Who 2023" for
+// the 2005 show). Clyde does not check this; picking the wrong series plays
+// a wrong episode, so here it is an error, not a preference.
+func otherShowYear(release, title string, year int) string {
+	if year == 0 {
+		return ""
+	}
+	rel := wordRe.FindAllString(strings.ToLower(release), -1)
+	want := wordRe.FindAllString(strings.ToLower(title), -1)
+	if len(want) == 0 || len(rel) <= len(want) {
+		return ""
+	}
+	for i, w := range want {
+		if rel[i] != w {
+			return ""
+		}
+	}
+	next := rel[len(want)]
+	if len(next) != 4 || (next[:2] != "19" && next[:2] != "20") {
+		return ""
+	}
+	y, err := strconv.Atoi(next)
+	if err != nil || y == year || y == year-1 || y == year+1 {
+		return ""
+	}
+	return fmt.Sprintf("Another show with this name (%d, wanted %d)", y, year)
 }

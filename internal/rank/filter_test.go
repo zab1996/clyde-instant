@@ -120,3 +120,24 @@ func TestAccountScopedFilters(t *testing.T) {
 		t.Errorf("shared filter dropped it: %s", c.Reason)
 	}
 }
+
+func TestOtherShowYear(t *testing.T) {
+	for _, tc := range []struct {
+		release string
+		reject  bool
+	}{
+		{"Doctor Who 2023 S01E01 1080p BluRay x264-GATWA mkv", true},
+		{"Doctor.Who.2005.s01e01.Rose.1080p.BluRay.mkv", false},
+		{"Doctor Who (2005) - S01E01 - Rose (1080p BluRay x265 Panda).mkv", false},
+		{"Doctor.Who.S01E01.1080p-Jaskier.mp4", false},
+		{"Doctor Who 1963 S01E01 The Unearthly Child", true},
+		{"Doctor Who 2006 S02E01", false}, // a year off: often the season's year
+	} {
+		if got := otherShowYear(tc.release, "Doctor Who", 2005) != ""; got != tc.reject {
+			t.Errorf("%s: rejected=%v, want %v", tc.release, got, tc.reject)
+		}
+	}
+	if otherShowYear("Blade Runner 2049 2017 1080p", "Blade Runner 2049", 2017) != "" {
+		t.Error("a year that is part of the title is not another show")
+	}
+}
