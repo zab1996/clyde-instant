@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -146,7 +147,7 @@ func (s *Server) init() {
 			"shortURL":    shortURL,
 			"icon":        icon,
 			"join":        strings.Join,
-			"machineZone": func() string { return time.Local.String() },
+			"machineZone": machineZone,
 			"dict": func(kv ...any) map[string]any {
 				m := map[string]any{}
 				for i := 0; i+1 < len(kv); i += 2 {
@@ -268,4 +269,16 @@ func (s *Server) statusPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, "status", map[string]any{"S": s.App.Status(r.Context()), "Streams": s.App.Streams(),
 		"Recent": firstN(s.App.Records(), 5)})
+}
+
+// machineZone names this machine's time zone for people: TZ, else the zone's
+// abbreviation and offset.
+func machineZone() string {
+	if tz := os.Getenv("TZ"); tz != "" {
+		return tz
+	}
+	if name := time.Local.String(); name != "Local" {
+		return name
+	}
+	return time.Now().Format("MST, UTC-07:00")
 }
