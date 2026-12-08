@@ -126,3 +126,30 @@ func TestOptionsNarrowTheRanking(t *testing.T) {
 		t.Fatalf("apps: %+v, %v; want the Version's own pick", got, err)
 	}
 }
+
+// A torrent turned down by Accept is not tried again under another name.
+func TestAcceptRefusalSkipsSameTorrent(t *testing.T) {
+	r := New(scrape.NewTorrentio(), nil, rank.Settings{FilterTrash: true, ExactTitlePasses: true})
+	tried := map[string]int{}
+	u := &fakeUsenet{results: []scrape.Result{
+		{Title: "Inception.2010.1080p.BluRay.x264-AAA", SizeGB: 9, Source: "Newznab - Geek", NZBURL: "1"},
+		{Title: "Inception.2010.1080p.WEB-DL.x264-BBB", SizeGB: 5, Source: "Newznab - Geek", NZBURL: "2"},
+	}}
+	r.Usenet = u
+	m := Movie{IMDbID: "tt1375666", Title: "Inception", Year: 2010, Runtime: 148}
+	v := rank.Version{"max_resolution": "1080p", "resolution_wanted": "<=", "language_code": "en"}
+	got, err := r.ResolveWith(context.Background(), m, "1080p", v, Options{MaxAccept: 4,
+		Accept: func(_ context.Context, res *Resolution) error {
+			tried[res.Release]++
+			if strings.Contains(res.Release, "AAA") {
+				return errors.New("audio ac3")
+			}
+			return nil
+		}})
+	if err != nil || got.Release != "Inception.2010.1080p.WEB-DL.x264-BBB" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if tried["Inception.2010.1080p.BluRay.x264-AAA"] != 1 {
+		t.Fatalf("Accept saw release names %v (the name must be set before Accept)", tried)
+	}
+}

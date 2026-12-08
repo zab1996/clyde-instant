@@ -434,7 +434,14 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	}
 	var errs []string
 	refused := 0
+	refusedHash := map[string]bool{} // torrents Accept turned down, under any name
 	for _, c := range ranked {
+		if res, ok := byTitle[c.Title]; ok && refusedHash[strings.ToLower(res.InfoHash)] {
+			if _, alsoNZB := nzbByTitle[c.Title]; !alsoNZB {
+				rec.attempt(c.Title, "", "skipped: same torrent as a release already turned down")
+				continue
+			}
+		}
 		var eligible []debrid.Provider
 		res, isTorrent := byTitle[c.Title]
 		if isTorrent {
@@ -464,7 +471,11 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 			continue
 		}
 		if opts.Accept != nil {
+			out.Release = c.Title
 			if aerr := opts.Accept(ctx, out); aerr != nil {
+				if res, ok := byTitle[c.Title]; ok && res.InfoHash != "" {
+					refusedHash[strings.ToLower(res.InfoHash)] = true
+				}
 				rec.attempt(c.Title, out.Provider, "not playable here: "+aerr.Error())
 				errs = append(errs, fmt.Sprintf("%s: %v", c.Title, aerr))
 				refused++
