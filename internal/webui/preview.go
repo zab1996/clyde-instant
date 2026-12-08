@@ -61,7 +61,7 @@ func (p *previewApp) Records() []resolve.Record {
 			Scraped: 31, Chosen: "Severance.S02E03.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb", Provider: "usenet"},
 		{ID: 4, Movie: "Spider-Man: Brand New Day", Year: 2026, Version: "1080p", At: now.Add(-3 * time.Minute), Took: 3600 * time.Millisecond,
 			Scraped: 2074, Chosen: "Spider-Man Brand New Day.2026.1080p-CJH.mp4", Provider: "Real-Debrid", Client: "browser",
-			TopPick: "Spider-Man.Brand.New.Day.2026.1080p.BluRay.DD+7.1.Atmos.x264-playHD",
+			TopPick:    "Spider-Man.Brand.New.Day.2026.1080p.BluRay.DD+7.1.Atmos.x264-playHD",
 			TopPickWhy: "Browser cannot play the audio (DD+)",
 			Ranked: []resolve.Ranked{{Title: "Spider-Man Brand New Day.2026.1080p-CJH.mp4", SizeGB: 3.47, Score: rank.Breakdown{Total: 380}, Bonus: 80},
 				{Title: "Spider-Man Brand New Day (2026) - 1080p - AAC - 12.7GB - HD", SizeGB: 12.7, Score: rank.Breakdown{Total: 416}, Bonus: 25}},
