@@ -5,8 +5,6 @@
   <div class="card"><h3>plex.tv</h3>
     {{if .S.TokenOK}}<div class="big ok">Registered</div>{{else}}<div class="big bad">Token not accepted</div>{{end}}
     <div class="muted">Owner: {{.S.Owner}}</div></div>
-  <div class="card"><h3>Active Version</h3><div class="big">{{.S.ActiveVersion}}</div>
-    <div><a href="/instant/versions">Change</a></div></div>
   <div class="card"><h3>Sources</h3>
     {{range .S.Providers}}<div>{{if .Configured}}<span class="ok">●</span>{{else}}<span class="muted">○</span>{{end}} {{.Name}}</div>{{end}}
     <div class="help">No preferred source: each release is tried on every account and Usenet at once.</div></div>

@@ -117,7 +117,7 @@ func (od *onDemand) DeleteVersion(name string) error {
 	od.mu.Lock()
 	defer od.mu.Unlock()
 	if name == od.settings.ActiveVersion {
-		return errors.New("the active Version cannot be deleted")
+		return errors.New("everyone plays with this Version: choose another for everyone first")
 	}
 	err := od.changeVersions(func(vs map[string]rank.Version) {
 		delete(vs, name)

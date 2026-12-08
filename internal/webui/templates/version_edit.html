@@ -1,12 +1,12 @@
 {{define "content"}}
-<div class="page-head"><h1>{{.Name}}{{if .Active}} <span class="pill accent" style="vertical-align:middle">active</span>{{end}}</h1>
+<div class="page-head"><h1>{{.Name}}{{if .Active}} <span class="pill accent" style="vertical-align:middle">everyone</span>{{end}}</h1>
 <p class="page-sub"><a href="/instant/versions">← Versions</a> · Clyde's Version settings: empty fields use the default shown in them.</p></div>
 <div class="chips" style="display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 18px">{{range .Chips}}<span class="chip {{.Kind}}">{{.Text}}</span>{{end}}</div>
 <form method="post" action="/instant/versions/edit">
 <input type="hidden" name="name" value="{{.Name}}">
 <div class="panel"><div class="panel-head"><h2>Name</h2></div>
 <div class="panel-body"><div class="fields"><div><input type="text" name="new_name" value="{{.Name}}">
-  <div class="help">Renaming keeps it active if it is.</div></div></div></div></div>
+  <div class="help">Whoever uses it keeps it after a rename.</div></div></div></div></div>
 {{range .Groups}}<div class="panel"><div class="panel-head"><h2>{{.Name}}</h2></div>
 <div class="panel-body">{{if .Help}}<p class="panel-desc">{{.Help}}</p>{{end}}<div class="fields">
 {{range .Fields}}

@@ -1,14 +1,14 @@
 {{define "versions_table"}}
 <div class="ver-grid">
 {{range .Rows}}<div class="ver-card{{if .Active}} active{{end}}">
-  <div class="vh"><h3>{{.Name}}</h3>{{if .Active}}<span class="pill accent">active</span>{{end}}</div>
+  <div class="vh"><h3>{{.Name}}</h3>{{if .Active}}<span class="pill accent">everyone</span>{{end}}{{range .People}}<span class="pill">{{.}}</span>{{end}}</div>
   <div class="chips">{{range .Chips}}<span class="chip {{.Kind}}">{{.Text}}</span>{{end}}</div>
   <div class="vf">
     <a class="btn small" href="/instant/versions/edit?name={{.Name}}">Edit</a>
     <form method="post" action="/instant/versions"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="return" value="{{$.Return}}">
-      {{if not .Active}}<button class="small primary" name="action" value="activate">Make active</button>{{end}}
+      {{if not .Active}}<button class="small" name="action" value="activate" title="For everyone without a Version of their own">Use for everyone</button>{{end}}
       <button class="small" name="action" value="duplicate">Duplicate</button>
-      {{if not .Active}}<button class="small danger" name="action" value="delete" onclick="return confirm('Delete {{.Name}}?')">Delete</button>{{end}}
+      {{if not .Active}}<button class="small danger" name="action" value="delete" onclick="return confirm('Delete {{.Name}}?{{if .People}} Its people go back to everyone\'s Version.{{end}}')">Delete</button>{{end}}
     </form>
   </div>
 </div>{{end}}

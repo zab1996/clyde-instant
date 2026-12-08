@@ -52,7 +52,7 @@ func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
 	case "metadata":
 		data["Keys"] = s.keyRows("tmdb", "tvdb")
 	case "versions":
-		data["Rows"] = s.versionRows()
+		data["Rows"] = s.versionRows(r.Context())
 		data["Return"] = prefix + "/setup?step=versions"
 	case "review":
 		data["Checks"] = s.setupChecks()

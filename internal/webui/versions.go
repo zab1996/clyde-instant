@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"net/http"
@@ -15,7 +16,8 @@ import (
 
 type versionRow struct {
 	Name, Summary string
-	Active        bool
+	Active        bool     // everyone's
+	People        []string // who has it as their own
 	Chips         []chip
 }
 
@@ -67,8 +69,16 @@ func versionChips(v rank.Version) []chip {
 	return out
 }
 
-func (s *Server) versionRows() []versionRow {
+func (s *Server) versionRows(ctx context.Context) []versionRow {
 	versions, active := s.App.Versions()
+	people := map[string][]string{}
+	if own := s.Config.Get().UserVersions; len(own) > 0 {
+		for _, v := range s.rowViewers(ctx) {
+			if name := own[v.ID]; name != "" {
+				people[name] = append(people[name], v.Name)
+			}
+		}
+	}
 	var names []string
 	for n := range versions {
 		names = append(names, n)
@@ -76,13 +86,13 @@ func (s *Server) versionRows() []versionRow {
 	sort.Strings(names)
 	var rows []versionRow
 	for _, n := range names {
-		rows = append(rows, versionRow{n, summary(versions[n]), n == active, versionChips(versions[n])})
+		rows = append(rows, versionRow{n, summary(versions[n]), n == active, people[n], versionChips(versions[n])})
 	}
 	return rows
 }
 
 func (s *Server) versionsPage(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, "versions", map[string]any{"Rows": s.versionRows(), "Return": prefix + "/versions"})
+	s.render(w, r, "versions", map[string]any{"Rows": s.versionRows(r.Context()), "Return": prefix + "/versions"})
 }
 
 // versionsReturn is where a Versions action goes back to: the Versions page
@@ -123,7 +133,7 @@ func (s *Server) versionsAction(w http.ResponseWriter, r *http.Request) {
 			back(w, r, versionsReturn(r), err.Error())
 			return
 		}
-		back(w, r, versionsReturn(r), "Now playing with "+name)
+		back(w, r, versionsReturn(r), "Everyone now plays with "+name)
 	case "delete":
 		if err := s.App.DeleteVersion(name); err != nil {
 			back(w, r, versionsReturn(r), err.Error())
