@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/newznab"
+	"github.com/zab1996/clyde-instant/internal/resolve"
+	"github.com/zab1996/clyde-instant/internal/scrape"
+	"github.com/zab1996/clyde-instant/internal/usenet"
+)
+
+// articleCacheBytes is the in-memory article cache shared by all streams.
+const articleCacheBytes = 256 << 20
+
+// openTimeout bounds opening one Usenet release: NZB download, first
+// articles, archive headers and the health check.
+const openTimeout = 45 * time.Second
+
+// usenetSource is the resolver's view of Usenet: Newznab search, then
+// NZB → seekable media served on a loopback URL.
+type usenetSource struct {
+	cfg  *config.Store
+	pool *usenet.Pool
+	srv  *usenet.Server
+}
+
+func newUsenetSource(ctx context.Context, cfg *config.Store) (*usenetSource, error) {
+	srv, err := usenet.NewServer()
+	if err != nil {
+		return nil, err
+	}
+	u := &usenetSource{cfg: cfg, pool: usenet.NewPool(articleCacheBytes), srv: srv}
+	if err := u.pool.Configure(ctx, cfg.Get().Usenet); err != nil {
+		return nil, err
+	}
+	st := cfg.Get().Storage
+	if err := u.pool.ConfigureCache(st.CacheDir, st.CacheMaxGB); err != nil {
+		slogWarn("usenet disk cache", err)
+	}
+	cfg.OnChange(func(old, cur config.Config) {
+		if old.Storage.CacheDir != cur.Storage.CacheDir || old.Storage.CacheMaxGB != cur.Storage.CacheMaxGB {
+			if err := u.pool.ConfigureCache(cur.Storage.CacheDir, cur.Storage.CacheMaxGB); err != nil {
+				slogWarn("usenet disk cache", err)
+			}
+		}
+		if fmt.Sprint(old.Usenet) != fmt.Sprint(cur.Usenet) {
+			if err := u.pool.Configure(ctx, cur.Usenet); err != nil {
+				slogWarn("usenet providers", err)
+			}
+		}
+	})
+	return u, nil
+}
+
+func (u *usenetSource) indexers() []config.Indexer {
+	var out []config.Indexer
+	for _, ix := range u.cfg.Get().Indexers {
+		if ix.Enabled {
+			out = append(out, ix)
+		}
+	}
+	return out
+}
+
+func (u *usenetSource) Ready() bool { return u.pool.Ready() && len(u.indexers()) > 0 }
+
+// Search asks every enabled indexer at once (an episode: the episode and
+// its season, for packs); it fails only when every search does.
+func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Result, error) {
+	type query func(config.Indexer) ([]newznab.Result, error)
+	var queries []query
+	if m.IsEpisode() {
+		queries = []query{
+			func(ix config.Indexer) ([]newznab.Result, error) {
+				return newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, m.Episode)
+			},
+			func(ix config.Indexer) ([]newznab.Result, error) {
+				return newznab.Episode(ctx, ix, m.IMDbID, m.TVDBID, m.Season, 0)
+			},
+		}
+		if m.Anime && m.Absolute > 0 {
+			// Anime is posted with absolute numbers, which id searches
+			// often miss: "Dragon Ball 001".
+			q := fmt.Sprintf("%s %02d", m.Title, m.Absolute)
+			if total(m.SeasonCounts) > 99 {
+				q = fmt.Sprintf("%s %03d", m.Title, m.Absolute)
+			}
+			queries = append(queries, func(ix config.Indexer) ([]newznab.Result, error) {
+				return newznab.Search(ctx, ix, q)
+			})
+		}
+	} else {
+		queries = []query{func(ix config.Indexer) ([]newznab.Result, error) { return newznab.Movie(ctx, ix, m.IMDbID) }}
+	}
+	ixs := u.indexers()
+	var mu sync.Mutex
+	var out []scrape.Result
+	seen := map[string]bool{}
+	var errs []error
+	var wg sync.WaitGroup
+	for _, ix := range ixs {
+		for _, q := range queries {
+			wg.Add(1)
+			go func(ix config.Indexer, q query) {
+				defer wg.Done()
+				rs, err := q(ix)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					errs = append(errs, err)
+					return
+				}
+				for _, r := range rs {
+					if seen[r.Indexer+"|"+r.Title] {
+						continue
+					}
+					seen[r.Indexer+"|"+r.Title] = true
+					out = append(out, scrape.Result{Title: r.Title, SizeGB: math.Round(float64(r.Size)/(1<<30)*100) / 100,
+						Source: "Newznab - " + r.Indexer, Indexer: r.Indexer, NZBURL: r.NZBURL})
+				}
+			}(ix, q)
+		}
+	}
+	wg.Wait()
+	if len(out) == 0 && len(errs) == len(ixs)*len(queries) && len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return out, nil
+}
+
+func total(counts map[int]int) int {
+	n := 0
+	for s, c := range counts {
+		if s > 0 {
+			n += c
+		}
+	}
+	return n
+}
+
+// Open downloads the NZB, finds the video, checks it really downloads and
+// serves it.
+func (u *usenetSource) Open(ctx context.Context, res scrape.Result) (*resolve.Resolution, error) {
+	ctx, cancel := context.WithTimeout(ctx, openTimeout)
+	defer cancel()
+	nzb, err := newznab.NZB(ctx, newznab.Result{Title: res.Title, NZBURL: res.NZBURL, Indexer: res.Indexer})
+	if err != nil {
+		return nil, err
+	}
+	m, err := usenet.Open(ctx, u.pool, nzb, usenet.Target{Season: res.Season, Episode: res.Episode, Absolute: res.Absolute})
+	if err != nil {
+		return nil, err
+	}
+	if err := m.Check(ctx); err != nil {
+		return nil, fmt.Errorf("health check: %w", err)
+	}
+	return &resolve.Resolution{URL: u.srv.Add(m), Filename: m.Name, Size: m.Size, Provider: "usenet"}, nil
+}

@@ -1,0 +1,18 @@
+{{define "content"}}
+<h1>Edit Version</h1>
+<p class="sub"><a href="/instant/versions">← Versions</a></p>
+<form method="post" action="/instant/versions/edit">
+<input type="hidden" name="name" value="{{.Name}}">
+<fieldset><legend>Name</legend><div class="fields"><div><input type="text" name="new_name" value="{{.Name}}"></div></div></fieldset>
+{{range .Groups}}<fieldset><legend>{{.Name}}</legend><div class="fields">
+{{range .Fields}}
+  {{if eq .Kind 2}}<div class="check"><input type="checkbox" id="{{.Key}}" name="{{.Key}}" {{if .Checked}}checked{{end}}><label for="{{.Key}}" style="margin:0">{{.Label}}</label></div>
+  {{else if eq .Kind 1}}<div><label for="{{.Key}}">{{.Label}}</label><select id="{{.Key}}" name="{{.Key}}">{{$v := .Value}}{{range .Options}}<option {{if eq . $v}}selected{{end}}>{{.}}</option>{{end}}</select>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
+  {{else if eq .Kind 3}}<div><label for="{{.Key}}">{{.Label}}</label><input type="number" step="any" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
+  {{else if or (eq .Kind 4) (eq .Kind 5)}}<div class="wide"><label for="{{.Key}}">{{.Label}}</label><textarea id="{{.Key}}" name="{{.Key}}" spellcheck="false">{{.Value}}</textarea>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
+  {{else}}<div><label for="{{.Key}}">{{.Label}}</label><input type="text" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>{{end}}
+{{end}}
+</div></fieldset>{{end}}
+<button class="primary">Save</button>
+</form>
+{{end}}

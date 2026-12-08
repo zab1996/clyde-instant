@@ -1,0 +1,249 @@
+package pms
+
+import (
+	"context"
+	"crypto/sha1"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/markers"
+	"github.com/zab1996/clyde-instant/internal/stream"
+	"github.com/zab1996/clyde-instant/internal/watch"
+)
+
+// Version is the PMS protocol version Clyde Instant reports. Clients gate features
+// on it, so it tracks the real PMS release the fixtures were recorded from.
+const Version = "1.43.5.11079-clydeinstant"
+
+// Library is what the server browses: a fixed catalogue, or the whole TMDB
+// catalogue with movies created on first use.
+type Library interface {
+	Get(ctx context.Context, id int) *catalog.Movie
+	All(ctx context.Context) []*catalog.Movie
+	// Row returns a home row: "recent", "trending", "popular", "mylist".
+	Row(ctx context.Context, name string) []*catalog.Movie
+	Search(ctx context.Context, query string) []*catalog.Movie
+}
+
+// Authorizer reports whether a client token may use this server.
+type Authorizer func(ctx context.Context, token string) (bool, error)
+
+type Server struct {
+	MachineID    string
+	FriendlyName string
+	OwnerName    string
+	Catalog      Library
+	TV           TVLibrary    // optional
+	Watch        *watch.Store // resume points and watched state (optional)
+	Streams      *stream.Manager
+	HLS          *stream.HLS
+
+	// Resolve finds a stream for a remote movie and records it on the movie
+	// (catalog.Movie.SetStream). Images serves remote artwork.
+	Resolve func(ctx context.Context, m *catalog.Movie) error
+	Images  func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
+	// Refresh replaces a remote movie's failing link with a fresh one for
+	// the same file (same release, same size); optional.
+	Refresh func(ctx context.Context, m *catalog.Movie) error
+	// Markers returns skip ranges for a resolved movie (optional).
+	Markers   func(ctx context.Context, m *catalog.Movie) []markers.Marker
+	Authorize Authorizer
+	// Viewer maps an authorised token to its plex.tv account id, whose
+	// watch history requests use (optional).
+	Viewer func(ctx context.Context, token string) int64
+	// DirectPlayOnly, when it reports true, refuses every conversion,
+	// even a copy remux.
+	DirectPlayOnly func() bool
+
+	mu         sync.Mutex
+	playQueues map[int]*playQueue
+	nextPQ     int
+
+	sessions sessions
+}
+
+func (s *Server) directPlayOnly() bool { return s.DirectPlayOnly != nil && s.DirectPlayOnly() }
+
+// SetIdentity changes the name and owner shown to clients (settings, claim).
+func (s *Server) SetIdentity(name, owner string) {
+	s.mu.Lock()
+	s.FriendlyName, s.OwnerName = name, owner
+	s.mu.Unlock()
+}
+
+func (s *Server) identityNames() (name, owner string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.FriendlyName, s.OwnerName
+}
+
+// Sessions lists what clients are playing now.
+func (s *Server) Sessions() []Session { return s.sessions.list() }
+
+func (s *Server) sectionUUID() string {
+	sum := sha1.Sum([]byte(s.MachineID + "/movies"))
+	h := fmt.Sprintf("%x", sum)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	get := func(pattern string, h http.HandlerFunc) { mux.HandleFunc("GET "+pattern, h) }
+
+	get("/identity", s.identity)
+	get("/{$}", s.root)
+	get("/media/providers", s.providers)
+	get("/library/sections", s.sections)
+	get("/library/sections/{id}", s.section)
+	get("/library/sections/{id}/all", s.sectionAll)
+	get("/library/metadata/{id}", s.metadata)
+	get("/library/metadata/{id}/{kind}/{ts}", s.metadataImage)
+	get("/library/metadata/{id}/children", s.children)
+	get("/library/metadata/{id}/related", s.related)
+	get("/hubs/home/continueWatching", s.continueList)
+	get("/hubs/home/onDeck", s.continueList)
+	get("/library/onDeck", s.continueList)
+	get("/library/sections/{id}/onDeck", s.continueList)
+	get("/:/scrobble", s.scrobble)
+	get("/:/unscrobble", s.unscrobble)
+	get("/:/progress", s.progress)
+	mux.HandleFunc("PUT /actions/removeFromContinueWatching", s.removeFromContinue)
+	get("/library/metadata/{id}/allLeaves", s.allLeaves)
+	get("/hubs/home/tvrow/{row}", s.tvRowItems)
+	get("/photo/:/transcode", s.photoTranscode)
+	get("/library/parts/{id}/{ts}/{file}", s.partFile)
+	get("/hubs", s.homeHubs)
+	get("/hubs/sections/{id}", s.sectionHubs)
+	get("/hubs/home/recentlyAdded", s.recentlyAddedHub)
+	get("/hubs/home/row/{row}", s.rowItems)
+	get("/hubs/search", s.search)
+	get("/library/recentlyAdded", s.recentlyAdded)
+
+	mux.HandleFunc("POST /playQueues", s.createPlayQueue)
+	get("/playQueues/{id}", s.getPlayQueue)
+	get("/:/timeline", s.timeline)
+
+	get("/video/:/transcode/universal/decision", s.decision)
+	get("/video/:/transcode/universal/start.mpd", s.startMPD)
+	get("/video/:/transcode/universal/start.m3u8", s.startM3U8)
+	get("/video/:/transcode/universal/session/{session}/{rep}/{seg}", s.segment)
+	get("/video/:/transcode/universal/stop", s.stopTranscode)
+	get("/video/:/transcode/universal/ping", empty)
+
+	// Endpoints Plex Web polls whose real content Clyde Instant does not have yet.
+	for _, p := range []string{
+		"/library/sections/{id}/prefs", "/status/sessions", "/activities",
+		"/:/prefs", "/updater/status", "/playlists/all",
+	} {
+		get(p, empty)
+	}
+	mux.HandleFunc("PUT /updater/check", empty)
+
+	return s.cors(s.auth(logRequests(mux)))
+}
+
+func empty(w http.ResponseWriter, r *http.Request) {
+	writeNode(w, r, Container(A("size", 0), A("totalSize", 0), A("offset", 0)))
+}
+
+func token(r *http.Request) string {
+	if t := r.Header.Get("X-Plex-Token"); t != "" {
+		return t
+	}
+	return r.URL.Query().Get("X-Plex-Token")
+}
+
+// auth allows only the owner account. /identity is public, as on PMS.
+func (s *Server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions || r.URL.Path == "/identity" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		t := token(r)
+		if t == "" {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		ok, err := s.Authorize(r.Context(), t)
+		if err != nil {
+			slog.Warn("token check failed", "err", err)
+			http.Error(w, "token check failed", http.StatusServiceUnavailable)
+			return
+		}
+		if !ok {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if s.Viewer != nil {
+			r = r.WithContext(withViewer(r.Context(), s.Viewer(r.Context(), t)))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// cors lets Plex Web, served from app.plex.tv or another server's /web, call
+// Clyde Instant from the browser.
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if origin := r.Header.Get("Origin"); origin != "" {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Add("Vary", "Origin")
+			h.Set("Access-Control-Expose-Headers", "Location, Date")
+			if r.Method == http.MethodOptions {
+				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD")
+				if req := r.Header.Get("Access-Control-Request-Headers"); req != "" {
+					h.Set("Access-Control-Allow-Headers", req)
+				}
+				h.Set("Access-Control-Allow-Private-Network", "true")
+				h.Set("Access-Control-Max-Age", "86400")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// logRequests logs path and status only; the query carries the client token.
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		level := slog.LevelDebug
+		if sw.status >= 400 {
+			level = slog.LevelWarn
+		}
+		client := r.Header.Get("X-Plex-Product")
+		if client == "" {
+			client = r.URL.Query().Get("X-Plex-Product")
+		}
+		args := []any{"method", r.Method, "path", r.URL.Path, "status", sw.status,
+			"ms", time.Since(start).Milliseconds(), "client", client}
+		if sw.status >= 400 || slog.Default().Enabled(r.Context(), slog.LevelDebug) {
+			// What was asked, minus the token, to diagnose clients.
+			q := r.URL.Query()
+			q.Del("X-Plex-Token")
+			args = append(args, "query", q.Encode())
+		}
+		slog.Log(r.Context(), level, "request", args...)
+	})
+}

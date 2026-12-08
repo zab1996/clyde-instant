@@ -1,0 +1,128 @@
+// Package sources are content sources (cli_debrid's term) that put titles
+// on Clyde Instant's "My List": watchlists and lists, as TMDB movie ids.
+package sources
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const discover = "https://discover.provider.plex.tv"
+
+// PlexWatchlist reads a Plex account's watchlist.
+type PlexWatchlist struct {
+	Token    string // a token for the account (Clyde Instant's server token works)
+	ClientID string
+	HTTP     *http.Client
+
+	mu   sync.Mutex
+	tmdb map[string]int // Plex ratingKey -> TMDB id (0: none)
+}
+
+func NewPlexWatchlist(token, clientID string) *PlexWatchlist {
+	return &PlexWatchlist{Token: token, ClientID: clientID, HTTP: &http.Client{Timeout: 20 * time.Second}, tmdb: map[string]int{}}
+}
+
+func (p *PlexWatchlist) Name() string { return "Plex watchlist" }
+
+type plexItem struct {
+	RatingKey string `json:"ratingKey"`
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Guid      []struct {
+		ID string `json:"id"`
+	} `json:"Guid"`
+}
+
+func (p *PlexWatchlist) get(ctx context.Context, path string, q url.Values, v any) error {
+	q.Set("X-Plex-Token", p.Token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discover+path+"?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Plex-Client-Identifier", p.ClientID)
+	resp, err := p.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("plex discover %s: HTTP %d", path, resp.StatusCode)
+	}
+	return json.NewDecoder(resp.Body).Decode(v)
+}
+
+func tmdbFromGuids(item plexItem) int {
+	for _, g := range item.Guid {
+		if id, ok := strings.CutPrefix(g.ID, "tmdb://"); ok {
+			n, _ := strconv.Atoi(id)
+			return n
+		}
+	}
+	return 0
+}
+
+// Movies returns the watchlist's movies as TMDB ids, newest first.
+func (p *PlexWatchlist) Movies(ctx context.Context) ([]int, error) {
+	var ids []int
+	for start := 0; ; start += 100 {
+		var page struct {
+			MediaContainer struct {
+				TotalSize int        `json:"totalSize"`
+				Metadata  []plexItem `json:"Metadata"`
+			} `json:"MediaContainer"`
+		}
+		q := url.Values{"includeGuids": {"1"}, "X-Plex-Container-Start": {strconv.Itoa(start)}, "X-Plex-Container-Size": {"100"}}
+		if err := p.get(ctx, "/library/sections/watchlist/all", q, &page); err != nil {
+			return nil, err
+		}
+		for _, it := range page.MediaContainer.Metadata {
+			if it.Type != "movie" {
+				continue
+			}
+			if id := p.tmdbID(ctx, it); id != 0 {
+				ids = append(ids, id)
+			}
+		}
+		if len(page.MediaContainer.Metadata) == 0 || start+100 >= page.MediaContainer.TotalSize {
+			return ids, nil
+		}
+	}
+}
+
+// tmdbID maps a watchlist item to TMDB, asking Plex for the item's GUIDs
+// when the list did not include them. Answers are cached.
+func (p *PlexWatchlist) tmdbID(ctx context.Context, it plexItem) int {
+	if id := tmdbFromGuids(it); id != 0 {
+		return id
+	}
+	p.mu.Lock()
+	id, ok := p.tmdb[it.RatingKey]
+	p.mu.Unlock()
+	if ok {
+		return id
+	}
+	var meta struct {
+		MediaContainer struct {
+			Metadata []plexItem `json:"Metadata"`
+		} `json:"MediaContainer"`
+	}
+	if err := p.get(ctx, "/library/metadata/"+url.PathEscape(it.RatingKey), url.Values{"includeGuids": {"1"}}, &meta); err != nil {
+		return 0 // not cached: try again next refresh
+	}
+	if len(meta.MediaContainer.Metadata) > 0 {
+		id = tmdbFromGuids(meta.MediaContainer.Metadata[0])
+	}
+	p.mu.Lock()
+	p.tmdb[it.RatingKey] = id
+	p.mu.Unlock()
+	return id
+}

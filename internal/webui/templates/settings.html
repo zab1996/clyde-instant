@@ -1,0 +1,17 @@
+{{define "content"}}
+<h1>Settings</h1>
+<p class="sub">Saved to config.json in Clyde Instant's data folder (owner-only). Changes apply right away; keys and passwords are never shown again.</p>
+{{template "sec_server" .}}
+{{template "sec_storage" .}}
+{{template "sec_keys" .}}
+{{template "sec_usenet" .}}
+{{template "sec_indexers" .}}
+{{template "sec_subtitles" .}}
+<h2>plex.tv</h2>
+<div class="grid">
+  <div class="card"><h3>Registration</h3>{{if .S.TokenOK}}<span class="ok">Registered</span>{{else}}<span class="bad">Token not accepted</span>{{end}} · owner {{.S.Owner}}</div>
+  <div class="card"><h3>Machine id</h3><span class="mono">{{.S.MachineID}}</span></div>
+</div>
+<p style="margin-top:14px"><a href="/instant/setup">Run the setup wizard again →</a></p>
+{{template "test_script"}}
+{{end}}

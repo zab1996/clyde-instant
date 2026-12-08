@@ -1,0 +1,207 @@
+{{/* Settings sections shared by the Settings page and the setup wizard.
+     Each is its own form; "return" brings the save back to the same page. */}}
+
+{{define "sec_server"}}
+<form method="post" action="/instant/settings/server">
+<input type="hidden" name="return" value="{{.Return}}">
+<fieldset><legend>Server</legend><div class="fields">
+  <div><label for="name">Name in Plex apps</label>
+    <input type="text" id="name" name="name" value="{{.C.Server.Name}}"></div>
+  <div><label for="listen">Listen address</label>
+    <input type="text" id="listen" name="listen" value="{{.C.Server.Listen}}" class="mono">
+    <div class="help">host:port. 0.0.0.0 means every network interface. A new address takes over within a second; open the web UI there.</div></div>
+  <div class="wide"><label for="publish">Addresses Plex apps connect to</label>
+    <textarea id="publish" name="publish" style="min-height:70px">{{range .C.Server.Publish}}{{.}}
+{{end}}</textarea>
+    <div class="help">One URL per line, published to plex.tv. Use this machine's LAN address for other devices at home, and a public address or domain for outside.</div></div>
+</div></fieldset>
+<button class="primary">Save server settings</button>
+</form>
+{{end}}
+
+{{define "sec_storage"}}
+<form method="post" action="/instant/settings/storage">
+<input type="hidden" name="return" value="{{.Return}}">
+<fieldset><legend>Playback</legend>
+  <div class="check"><input type="checkbox" id="direct_play_only" name="direct_play_only" {{if .C.Playback.DirectPlayOnly}}checked{{end}}>
+    <label for="direct_play_only" style="margin:0">Direct play only</label></div>
+  <div class="help">Clyde Instant never re-encodes video. Without this, apps that cannot play a file as it is (mainly Plex in a web browser) get the same video and audio repackaged, at full quality.
+    With it on, Plex apps are told this server cannot convert video, so they play the original whatever their quality setting, and browsers show Plex's "cannot play" message instead.</div>
+</fieldset>
+<fieldset><legend>Storage</legend><div class="fields">
+  <div class="wide"><label for="cache_dir">Cache folder</label>
+    <input type="text" id="cache_dir" name="cache_dir" value="{{.C.Storage.CacheDir}}" class="mono">
+    <div class="help">Holds media already fetched from Usenet, so rewinds and repeat plays don't fetch it again. A fast local disk is best.</div></div>
+  <div><label for="cache_max_gb">Cache size (GB)</label>
+    <input type="number" id="cache_max_gb" name="cache_max_gb" min="0" value="{{.C.Storage.CacheMaxGB}}">
+    <div class="help">Oldest media is removed past this. 0 keeps nothing on disk.</div></div>
+  <div class="wide"><label for="segments_dir">Repackaging folder</label>
+    <input type="text" id="segments_dir" name="segments_dir" value="{{.C.Storage.SegmentsDir}}" class="mono">
+    <div class="help">Short-lived pieces written while a browser plays (unused with direct play only). Deleted when playback stops.</div></div>
+</div></fieldset>
+<button class="primary">Save storage and playback</button>
+</form>
+{{end}}
+
+{{define "sec_keys"}}
+<form method="post" action="/instant/settings/keys">
+<input type="hidden" name="return" value="{{.Return}}">
+<fieldset><legend>Keys</legend><div class="fields">
+{{range .Keys}}<div>
+  <label for="{{.Key}}">{{.Label}} {{if .Set}}<span class="pill accent">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
+  <input type="password" id="{{.Key}}" name="{{.Key}}" placeholder="{{if .Set}}Leave empty to keep{{else}}Paste key{{end}}" autocomplete="off">
+  <div class="help">{{.Help}}</div>
+  <div class="actions" style="margin-top:6px;align-items:center">
+    <button type="button" class="small" data-test="key" data-name="{{.Key}}">Test</button>
+    {{if .Set}}<span class="check"><input type="checkbox" id="clear_{{.Key}}" name="clear_{{.Key}}"><label for="clear_{{.Key}}" style="margin:0;font-weight:400">Remove</label></span>{{end}}
+  </div>
+  <div class="help test-result"></div>
+</div>{{end}}
+</div></fieldset>
+<button class="primary">Save keys</button>
+</form>
+{{end}}
+
+{{define "sec_usenet"}}
+<fieldset><legend>Usenet providers</legend>
+{{if .C.Usenet}}<div class="table-wrap" style="margin-bottom:12px"><table>
+<tr><th>Provider</th><th>Role</th><th class="num">Connections</th><th></th></tr>
+{{range .C.Usenet}}<tr>
+  <td>{{.Name}}{{if not .Enabled}} <span class="pill">off</span>{{end}}<div class="muted mono">{{.Host}}:{{.Port}}{{if .TLS}} TLS{{end}}</div></td>
+  <td>{{if .Backfill}}Backfill{{else}}Main · priority {{.Priority}}{{end}}</td>
+  <td class="num">{{.Connections}}</td>
+  <td><div class="actions">
+    <a class="btn small" href="?{{if $.StepKey}}step={{$.StepKey}}&{{end}}usenet={{.ID}}">Edit</a>
+    <form method="post" action="/instant/settings/usenet"><input type="hidden" name="return" value="{{$.Return}}">
+      <input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="delete">
+      <button class="small danger">Remove</button></form>
+  </div></td>
+</tr>{{end}}
+</table></div>{{else}}<p class="muted">No Usenet provider yet.</p>{{end}}
+{{with .EditUsenet}}
+<form method="post" action="/instant/settings/usenet">
+<input type="hidden" name="return" value="{{$.Return}}"><input type="hidden" name="id" value="{{.ID}}">
+<div class="fields">
+  <div><label>Name</label><input type="text" name="name" value="{{.Name}}" placeholder="e.g. Newshosting"></div>
+  <div><label>Host</label><input type="text" name="host" value="{{.Host}}" placeholder="news.example.com" class="mono"></div>
+  <div><label>Port</label><input type="number" name="port" value="{{.Port}}"></div>
+  <div><label>Username</label><input type="text" name="username" value="{{.Username}}" autocomplete="off"></div>
+  <div><label>Password</label><input type="password" name="password" placeholder="{{if .Password}}Leave empty to keep{{end}}" autocomplete="off"></div>
+  <div><label>Connections</label><input type="number" name="connections" min="1" value="{{.Connections}}">
+    <div class="help">At most what your plan allows.</div></div>
+  <div><label>Priority</label><input type="number" name="priority" value="{{.Priority}}">
+    <div class="help">Lower is tried first. Equal priorities share the load.</div></div>
+  <div class="wide">
+    <div class="check"><input type="checkbox" id="u_tls" name="tls" {{if .TLS}}checked{{end}}><label for="u_tls" style="margin:0">TLS (usually port 563)</label></div>
+    <div class="check"><input type="checkbox" id="u_backfill" name="backfill" {{if .Backfill}}checked{{end}}><label for="u_backfill" style="margin:0">Backfill (block account)</label></div>
+    <div class="help">A backfill provider is only asked for articles every main provider is missing, so a block account lasts.</div>
+    <div class="check"><input type="checkbox" id="u_enabled" name="enabled" {{if .Enabled}}checked{{end}}><label for="u_enabled" style="margin:0">Enabled</label></div>
+  </div>
+</div>
+<div class="actions" style="margin-top:12px;align-items:center">
+  <button class="primary">{{if .ID}}Save provider{{else}}Add provider{{end}}</button>
+  <button type="button" data-test="usenet">Test</button>
+  <a class="btn" href="{{$.Return}}">Cancel</a>
+</div>
+<div class="help test-result"></div>
+</form>
+{{else}}
+<a class="btn" href="?{{if .StepKey}}step={{.StepKey}}&{{end}}usenet=new">Add Usenet provider</a>
+{{end}}
+</fieldset>
+{{end}}
+
+{{define "sec_indexers"}}
+<fieldset><legend>Newznab indexers (Usenet)</legend>
+{{if .C.Indexers}}<div class="table-wrap" style="margin-bottom:12px"><table>
+<tr><th>Indexer</th><th class="num">Priority</th><th></th></tr>
+{{range .C.Indexers}}<tr>
+  <td>{{.Name}}{{if not .Enabled}} <span class="pill">off</span>{{end}}<div class="muted mono">{{.URL}}</div></td>
+  <td class="num">{{.Priority}}</td>
+  <td><div class="actions">
+    <a class="btn small" href="?{{if $.StepKey}}step={{$.StepKey}}&{{end}}indexer={{.ID}}">Edit</a>
+    <form method="post" action="/instant/settings/indexers"><input type="hidden" name="return" value="{{$.Return}}">
+      <input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="delete">
+      <button class="small danger">Remove</button></form>
+  </div></td>
+</tr>{{end}}
+</table></div>{{else}}<p class="muted">No indexer yet. Torrents come from Torrentio, which needs no setup.</p>{{end}}
+{{with .EditIndexer}}
+<form method="post" action="/instant/settings/indexers">
+<input type="hidden" name="return" value="{{$.Return}}"><input type="hidden" name="id" value="{{.ID}}">
+<div class="fields">
+  <div><label>Name</label><input type="text" name="name" value="{{.Name}}" placeholder="e.g. NZBGeek"></div>
+  <div class="wide"><label>URL</label><input type="text" name="url" value="{{.URL}}" placeholder="https://api.nzbgeek.info" class="mono">
+    <div class="help">The indexer's address, without /api.</div></div>
+  <div><label>API key</label><input type="password" name="api_key" placeholder="{{if .APIKey}}Leave empty to keep{{end}}" autocomplete="off"></div>
+  <div><label>Priority</label><input type="number" name="priority" value="{{.Priority}}"></div>
+  <div class="wide"><div class="check"><input type="checkbox" id="i_enabled" name="enabled" {{if .Enabled}}checked{{end}}><label for="i_enabled" style="margin:0">Enabled</label></div></div>
+</div>
+<div class="actions" style="margin-top:12px;align-items:center">
+  <button class="primary">{{if .ID}}Save indexer{{else}}Add indexer{{end}}</button>
+  <button type="button" data-test="indexer">Test</button>
+  <a class="btn" href="{{$.Return}}">Cancel</a>
+</div>
+<div class="help test-result"></div>
+</form>
+{{else}}
+<a class="btn" href="?{{if .StepKey}}step={{.StepKey}}&{{end}}indexer=new">Add indexer</a>
+{{end}}
+</fieldset>
+{{end}}
+
+{{define "sec_subtitles"}}
+<form method="post" action="/instant/settings/subtitles">
+<input type="hidden" name="return" value="{{.Return}}">
+<fieldset><legend>OpenSubtitles</legend><div class="fields">
+  <div><label>API key {{if .C.Subs.APIKey}}<span class="pill accent">set</span>{{else}}<span class="pill">not set</span>{{end}}</label>
+    <input type="password" name="api_key" placeholder="{{if .C.Subs.APIKey}}Leave empty to keep{{else}}Paste key{{end}}" autocomplete="off">
+    <div class="help">Create one at opensubtitles.com/consumers.</div></div>
+  <div><label>Username</label><input type="text" name="username" value="{{.C.Subs.Username}}" autocomplete="off"></div>
+  <div><label>Password</label><input type="password" name="password" placeholder="{{if .C.Subs.Password}}Leave empty to keep{{end}}" autocomplete="off">
+    <div class="help">Signing in raises the daily download limit.</div></div>
+  <div><label>Languages</label><input type="text" name="languages" value="{{range $i, $l := .C.Subs.Languages}}{{if $i}}, {{end}}{{$l}}{{end}}" placeholder="en, fr">
+    <div class="help">Two-letter codes, in order of preference. Subtitles in these are added when a release has none.</div></div>
+</div>
+<div class="actions" style="margin-top:12px;align-items:center">
+  <button class="primary">Save OpenSubtitles</button>
+  <button type="button" data-test="subtitles">Test</button>
+  {{if .C.Subs.APIKey}}<span class="check"><input type="checkbox" id="subs_clear" name="clear"><label for="subs_clear" style="margin:0;font-weight:400">Remove login</label></span>{{end}}
+</div>
+<div class="help test-result"></div>
+</fieldset>
+</form>
+{{end}}
+
+{{define "test_script"}}
+<script>
+// Test buttons send their form's current values; the answer appears below.
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-test]");
+  if (!btn) return;
+  const form = btn.closest("form");
+  const holder = btn.closest("div:has(.test-result)") || form;
+  const out = holder.querySelector(".test-result") || form.querySelector(".test-result");
+  const body = new URLSearchParams();
+  const kind = btn.dataset.test;
+  body.set("kind", kind);
+  if (kind === "key") {
+    body.set("name", btn.dataset.name);
+    body.set("value", form.querySelector("#" + btn.dataset.name).value);
+  } else {
+    for (const [k, v] of new FormData(form)) body.set(k, v);
+    body.set("kind", kind);
+  }
+  out.className = "help test-result"; out.textContent = "Testing…";
+  btn.disabled = true;
+  try {
+    const r = await fetch("/instant/test", {method: "POST", body});
+    const j = await r.json();
+    out.className = "help test-result " + (j.ok ? "ok" : "bad");
+    out.textContent = (j.ok ? "✓ " : "✗ ") + j.message;
+  } catch (e) {
+    out.className = "help test-result bad"; out.textContent = "✗ " + e;
+  } finally { btn.disabled = false; }
+});
+</script>
+{{end}}

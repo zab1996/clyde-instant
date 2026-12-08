@@ -1,0 +1,20 @@
+{{define "content"}}
+<h1>Resolve log</h1>
+<p class="sub">Every time a title is opened or played, Clyde Instant scrapes, filters and ranks releases with the active Version, then asks the debrid accounts. The last 50 are kept.</p>
+{{template "records" .Records}}
+{{end}}
+{{define "records"}}
+{{if .}}<div class="table-wrap"><table>
+<tr><th>When</th><th>Movie</th><th>Version</th><th class="num">Found</th><th class="num">Kept</th><th>Release</th><th>Account</th><th class="num">Took</th></tr>
+{{range .}}<tr>
+  <td class="muted">{{ago .At}}</td>
+  <td><a href="/instant/log/{{.ID}}">{{.Movie}} ({{.Year}})</a></td>
+  <td>{{.Version}}</td>
+  <td class="num">{{.Scraped}}</td>
+  <td class="num">{{len .Ranked}}</td>
+  <td>{{if .Chosen}}{{.Chosen}}{{else}}<span class="bad">{{.Err}}</span>{{end}}</td>
+  <td>{{.Provider}}</td>
+  <td class="num">{{dur .Took}}</td>
+</tr>{{end}}
+</table></div>{{else}}<p class="muted">Nothing played yet.</p>{{end}}
+{{end}}

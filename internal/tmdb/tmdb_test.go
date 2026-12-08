@@ -1,0 +1,27 @@
+package tmdb
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestAvailableFrom(t *testing.T) {
+	cases := []struct {
+		name, body, want string
+	}{
+		{"theatrical only falls back 120 days", `{"release_date":"2026-10-19","release_dates":{"results":[{"iso_3166_1":"US","release_dates":[{"type":3,"release_date":"2026-10-21T00:00:00.000Z"}]}]}}`, "2027-02-16"},
+		{"earliest digital or physical, any country", `{"release_date":"2026-07-15","release_dates":{"results":[
+			{"iso_3166_1":"US","release_dates":[{"type":3,"release_date":"2026-07-15T00:00:00.000Z"},{"type":5,"release_date":"2026-11-17T00:00:00.000Z"}]},
+			{"iso_3166_1":"GB","release_dates":[{"type":4,"release_date":"2026-11-10T00:00:00.000Z"}]}]}}`, "2026-11-10"},
+		{"no dates", `{}`, ""},
+	}
+	for _, c := range cases {
+		var m Movie
+		if err := json.Unmarshal([]byte(c.body), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.AvailableFrom(); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}

@@ -1,0 +1,502 @@
+package pms
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/stream"
+)
+
+// playQueue is what a client plays in order: one movie, or episodes for
+// continuous play. Item ids are the queue id * 1000 + position.
+type playQueue struct {
+	id       int
+	items    []int // ratingKeys
+	selected int   // index into items
+}
+
+func (pq *playQueue) itemID(i int) int { return pq.id*1000 + i + 1 }
+
+var metadataRef = regexp.MustCompile(`/library/metadata/(\d+)`)
+
+func (s *Server) movieFromRef(ref string) *catalog.Movie {
+	m := metadataRef.FindStringSubmatch(ref)
+	if m == nil {
+		return nil
+	}
+	id, _ := strconv.Atoi(m[1])
+	return s.item(context.Background(), id)
+}
+
+func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
+	uri := r.URL.Query().Get("uri")
+	items, selected := s.queueItems(r.Context(), uri)
+	if len(items) == 0 {
+		slog.Warn("play queue for an unknown item", "uri", uri)
+		http.Error(w, "unknown item", http.StatusBadRequest)
+		return
+	}
+	m := items[selected]
+	// Play is starting: resolve now so the queue carries real media info
+	// and skip markers. Later episodes resolve when they come up.
+	if !s.ensureResolved(w, r, m) {
+		return
+	}
+	s.mu.Lock()
+	if s.playQueues == nil {
+		s.playQueues = map[int]*playQueue{}
+	}
+	s.nextPQ++
+	pq := &playQueue{id: s.nextPQ, selected: selected}
+	for _, it := range items {
+		pq.items = append(pq.items, it.ID)
+	}
+	s.playQueues[pq.id] = pq
+	s.mu.Unlock()
+	writeNode(w, r, s.playQueueNode(r, pq, items))
+}
+
+// queueItems turns a play queue uri into what to play: a movie or episode
+// (with the rest of its season after an episode), a season's episodes, or
+// a show from its first episode (first season queued).
+func (s *Server) queueItems(ctx context.Context, uri string) ([]*catalog.Movie, int) {
+	mm := metadataRef.FindStringSubmatch(uri)
+	if mm == nil {
+		return nil, 0
+	}
+	id, _ := strconv.Atoi(mm[1])
+	if sh, se := s.tvItem(ctx, id); sh != nil {
+		if se == nil {
+			if len(sh.Seasons) == 0 {
+				return nil, 0
+			}
+			se = sh.Seasons[0]
+		}
+		return s.TV.Episodes(ctx, sh, se.Number), 0
+	}
+	m := s.item(ctx, id)
+	if m == nil {
+		return nil, 0
+	}
+	if m.IsEpisode() && s.TV != nil {
+		eps := s.TV.Episodes(ctx, m.Show, m.Season)
+		for i, e := range eps {
+			if e.ID == m.ID {
+				return eps[i:], 0
+			}
+		}
+	}
+	return []*catalog.Movie{m}, 0
+}
+
+func (s *Server) getPlayQueue(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.Atoi(r.PathValue("id"))
+	s.mu.Lock()
+	pq := s.playQueues[id]
+	s.mu.Unlock()
+	if pq == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var items []*catalog.Movie
+	for _, key := range pq.items {
+		if m := s.item(r.Context(), key); m != nil {
+			items = append(items, m)
+		}
+	}
+	if len(items) == 0 {
+		http.NotFound(w, r)
+		return
+	}
+	writeNode(w, r, s.playQueueNode(r, pq, items))
+}
+
+func (s *Server) playQueueNode(r *http.Request, pq *playQueue, items []*catalog.Movie) *Node {
+	sel := min(pq.selected, len(items)-1)
+	m := items[sel]
+	c := Container(A("size", len(items)), A("identifier", libraryProvider), A("mediaTagPrefix", mediaTagPrefix),
+		A("mediaTagVersion", mediaTagVersion), A("playQueueID", pq.id), A("playQueueSelectedItemID", pq.itemID(sel)),
+		A("playQueueSelectedItemOffset", 0), A("playQueueSelectedMetadataItemID", strconv.Itoa(m.ID)),
+		A("playQueueShuffled", false), A("playQueueSourceURI", fmt.Sprintf("library://x/item/%%2Flibrary%%2Fmetadata%%2F%d", m.ID)),
+		A("playQueueTotalCount", len(items)), A("playQueueVersion", 1))
+	for i, it := range items {
+		node := s.movieNode(r.Context(), it, true)
+		if i == sel {
+			node = s.withMarkers(r, node, it)
+		}
+		node.Attrs = append([]Attr{A("playQueueItemID", pq.itemID(i))}, node.Attrs...)
+		c.Add(node)
+	}
+	return c
+}
+
+func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	slog.Debug("timeline", "ratingKey", q.Get("ratingKey"), "state", q.Get("state"), "time", q.Get("time"))
+	if id, err := strconv.Atoi(q.Get("ratingKey")); err == nil {
+		if m := s.item(r.Context(), id); m != nil {
+			s.sessions.timeline(r, m)
+			if s.Watch != nil {
+				t, _ := strconv.ParseInt(q.Get("time"), 10, 64)
+				d, _ := strconv.ParseInt(q.Get("duration"), 10, 64)
+				if d == 0 && m.Info() != nil {
+					d = m.Info().DurationMs
+				}
+				s.Watch.Progress(viewer(r.Context()), id, t, d, q.Get("state"))
+			}
+		}
+	}
+	writeNode(w, r, Container(A("size", 0)))
+}
+
+// decision answers how a client should play an item. Direct play when the
+// client can take the file as is; otherwise a DASH direct stream (copy, no
+// re-encode). Clyde Instant has no encoder, so a full-transcode request is answered
+// with the direct stream too.
+func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	logPlaybackParams("decision", q)
+	m := s.movieFromRef(q.Get("path"))
+	if m == nil {
+		http.Error(w, "unknown item", http.StatusBadRequest)
+		return
+	}
+	if !s.ensureResolved(w, r, m) {
+		return
+	}
+	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", moviesSectionID),
+		A("librarySectionTitle", "Movies"), A("librarySectionUUID", s.sectionUUID()),
+		A("mediaTagPrefix", mediaTagPrefix), A("mediaTagVersion", mediaTagVersion))
+	rs := q.Get("X-Plex-Session-Identifier")
+	if rs == "" {
+		rs = q.Get("session")
+	}
+	if rs != "" {
+		c.Set("resourceSession", rs)
+	}
+	// Replace the list-view Media with the decided one; keep tags and images.
+	video := s.movieNode(r.Context(), m, false)
+	kept := video.Children[:0]
+	for _, ch := range video.Children {
+		if ch.Tag != "Media" {
+			kept = append(kept, ch)
+		}
+	}
+	video.Children = kept
+	media := mediaNode(m, true)
+	media.Set("selected", true)
+	part := media.Children[0]
+	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)
+	if vs := m.Info().Video(); vs != nil {
+		part.Set("width", vs.Width).Set("height", vs.Height)
+	}
+	for _, st := range part.Children {
+		if xmlValue(attr(st, "streamType")) == "2" {
+			st.Set("bitrateMode", "cbr")
+		}
+	}
+
+	mode := ModeDASH
+	if q.Get("directPlay") == "1" {
+		mode = ModeDirectPlay
+	} else if q.Get("protocol") == "hls" {
+		mode = ModeHLS
+	}
+	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
+
+	if q.Get("directPlay") != "1" && s.directPlayOnly() {
+		// What PMS answers when its transcoder is unavailable.
+		c.Set("generalDecisionCode", 2000).Set("generalDecisionText", "Neither direct play nor conversion is available.").
+			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
+			Set("transcodeDecisionCode", 4005).Set("transcodeDecisionText", "This server is set to direct play only.")
+		writeNode(w, r, c)
+		return
+	}
+	if q.Get("directPlay") == "1" {
+		c.Set("generalDecisionCode", 1000).Set("generalDecisionText", "Direct play OK.").
+			Set("directPlayDecisionCode", 1000).Set("directPlayDecisionText", "Direct play OK.")
+		part.Set("decision", "directplay")
+	} else {
+		c.Set("generalDecisionCode", 1001).Set("generalDecisionText", "Direct play not available; Conversion OK.").
+			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
+			Set("transcodeDecisionCode", 1001).Set("transcodeDecisionText", "Direct play not available; Conversion OK.")
+		protocol, container, location := "dash", "mp4", "segments-"
+		if q.Get("protocol") == "hls" {
+			protocol, container, location = "hls", "mpegts", "segments-av"
+		}
+		media.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true)
+		part.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true).Set("decision", "transcode")
+		for _, st := range part.Children {
+			st.Set("decision", "copy")
+			if protocol == "hls" {
+				st.Set("location", location)
+				continue
+			}
+			switch xmlValue(attr(st, "streamType")) {
+			case "1":
+				st.Set("location", location+"video")
+			case "2":
+				st.Set("location", location+"audio")
+			}
+		}
+	}
+	writeNode(w, r, c.Add(video.Add(media)))
+}
+
+func attr(n *Node, key string) any {
+	for _, a := range n.Attrs {
+		if a.Key == key {
+			return a.Value
+		}
+	}
+	return nil
+}
+
+// codecsString builds the RFC 6381 codecs string DASH players need, e.g.
+// avc1.64001f for H.264 High level 3.1.
+func codecsString(st *catalog.Stream) string {
+	switch st.Codec {
+	case "h264":
+		profile := map[string]string{"high": "64", "main": "4d", "baseline": "42", "constrained baseline": "42"}[st.Profile]
+		if profile == "" {
+			profile = "64"
+		}
+		return fmt.Sprintf("avc1.%s00%02x", profile, st.Level)
+	case "hevc":
+		return "hvc1.1.6.L120.90"
+	case "aac":
+		return "mp4a.40.2"
+	case "ac3":
+		return "ac-3"
+	case "eac3":
+		return "ec-3"
+	}
+	return st.Codec
+}
+
+func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	m := s.movieFromRef(q.Get("path"))
+	session := q.Get("session")
+	if m == nil || session == "" {
+		http.Error(w, "missing path or session", http.StatusBadRequest)
+		return
+	}
+	if !s.ensureResolved(w, r, m) {
+		return
+	}
+	logPlaybackParams("start.mpd", q)
+	if s.directPlayOnly() {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+		return
+	}
+	vs, as := m.Info().Video(), m.Info().Audio()
+	if vs == nil || as == nil {
+		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
+		return
+	}
+	offset, _ := strconv.ParseFloat(q.Get("offset"), 64)
+	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = ModeDASH })
+	s.sessions.bindTranscode(r, session)
+	if err := s.Streams.Start(session, m.Source(), offset); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	dur := fmt.Sprintf("PT%.3fS", float64(m.Info().DurationMs)/1000)
+	tmpl := fmt.Sprintf(`<SegmentTemplate timescale="1" duration="%d" initialization="session/%s/$RepresentationID$/header" media="session/%s/$RepresentationID$/$Number$.m4s" startNumber="%d"></SegmentTemplate>`,
+		stream.SegmentSeconds, session, session, int(offset)/stream.SegmentSeconds)
+	var b strings.Builder
+	fmt.Fprintf(&b, `<?xml version="1.0" encoding="utf-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" mediaPresentationDuration="%s" maxSegmentDuration="PT%dS" minBufferTime="PT%dS">
+	<Period start="PT0S" id="0" duration="%s">
+		<AdaptationSet segmentAlignment="true">
+			%s
+			<Representation id="0" mimeType="video/mp4" codecs="%s" bandwidth="%d" width="%d" height="%d"></Representation>
+		</AdaptationSet>
+		<AdaptationSet segmentAlignment="true">
+			%s
+			<Representation id="1" mimeType="audio/mp4" codecs="%s" bandwidth="0" audioSamplingRate="%d">
+				<AudioChannelConfiguration schemeIdUri="urn:mpeg:dash:23003:3:audio_channel_configuration:2011" value="%d"/>
+			</Representation>
+		</AdaptationSet>
+	</Period>
+</MPD>
+`, dur, stream.SegmentSeconds, stream.SegmentSeconds, dur, tmpl, codecsString(vs), m.Info().BitrateK*1000,
+		vs.Width, vs.Height, tmpl, codecsString(as), as.SampleRate, as.Channels)
+	w.Header().Set("Content-Type", "application/dash+xml")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Write([]byte(b.String()))
+}
+
+func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
+	session := r.PathValue("session")
+	if r.PathValue("rep") == "base" {
+		s.hlsPath(w, r, session, r.PathValue("seg"))
+		return
+	}
+	rep, err := strconv.Atoi(r.PathValue("rep"))
+	if err != nil || rep < 0 || rep > 1 {
+		http.NotFound(w, r)
+		return
+	}
+	seg := r.PathValue("seg")
+	var path string
+	if seg == "header" {
+		path, err = s.Streams.Header(r.Context(), session, rep)
+	} else {
+		n, convErr := strconv.Atoi(strings.TrimSuffix(seg, ".m4s"))
+		if convErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		path, err = s.Streams.Segment(r.Context(), session, rep, n)
+	}
+	if errors.Is(err, stream.ErrNoSession) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		slog.Warn("segment unavailable", "session", session, "rep", rep, "seg", seg, "err", err)
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if rep == 0 {
+		w.Header().Set("Content-Type", "video/mp4")
+	} else {
+		w.Header().Set("Content-Type", "audio/mp4")
+	}
+	http.ServeFile(s.countSegment(w, session), r, path)
+}
+
+func (s *Server) stopTranscode(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get("session"); id != "" {
+		s.Streams.Stop(id)
+		s.HLS.Close(id)
+		s.sessions.stopTranscode(id)
+	}
+	writeNode(w, r, Container(A("size", 0)))
+}
+
+// logPlaybackParams logs what a client asked for, minus identity and token.
+func logPlaybackParams(endpoint string, q map[string][]string) {
+	var parts []string
+	for _, k := range []string{"protocol", "directPlay", "directStream", "directStreamAudio", "offset", "videoQuality", "maxVideoBitrate", "videoResolution", "subtitles"} {
+		if v, ok := q[k]; ok {
+			parts = append(parts, k+"="+v[0])
+		}
+	}
+	slog.Debug("playback request", "endpoint", endpoint, "params", strings.Join(parts, " "))
+}
+
+// tokenQuery carries the viewer's token into playlist URLs. hls.js requests
+// child playlists and segments by relative URL, which drops the query string
+// the token arrived in, so without it every segment would be refused.
+func tokenQuery(r *http.Request) string {
+	if t := token(r); t != "" {
+		return "?X-Plex-Token=" + url.QueryEscape(t)
+	}
+	return ""
+}
+
+// startM3U8 opens an HLS session and returns the master playlist.
+func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	logPlaybackParams("start.m3u8", q)
+	m := s.movieFromRef(q.Get("path"))
+	session := q.Get("session")
+	if m == nil || session == "" {
+		http.Error(w, "missing path or session", http.StatusBadRequest)
+		return
+	}
+	if s.directPlayOnly() {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+		return
+	}
+	if !s.ensureResolved(w, r, m) {
+		return
+	}
+	vs, as := m.Info().Video(), m.Info().Audio()
+	if vs == nil || as == nil {
+		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
+		return
+	}
+	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = ModeHLS })
+	s.sessions.bindTranscode(r, session)
+	if err := s.HLS.Open(r.Context(), session, m.Source(), float64(m.Info().DurationMs)/1000); err != nil {
+		slog.Warn("hls open failed", "session", session, "err", err)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-cache")
+	fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"\nsession/%s/base/index.m3u8%s\n",
+		m.Info().BitrateK*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), url.PathEscape(session), tokenQuery(r))
+}
+
+// hlsPath serves session/<id>/base/index.m3u8 and session/<id>/base/<n>.ts.
+func (s *Server) hlsPath(w http.ResponseWriter, r *http.Request, session, name string) {
+	if name == "index.m3u8" {
+		segs, err := s.HLS.SessionSegments(session)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		playlist := stream.Playlist(segs)
+		if tq := tokenQuery(r); tq != "" {
+			playlist = strings.ReplaceAll(playlist, ".ts\n", ".ts"+tq+"\n")
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write([]byte(playlist))
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimSuffix(name, ".ts"))
+	if err != nil || !strings.HasSuffix(name, ".ts") {
+		http.NotFound(w, r)
+		return
+	}
+	path, err := s.HLS.Segment(r.Context(), session, n)
+	if errors.Is(err, stream.ErrNoSession) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		slog.Warn("hls segment unavailable", "session", session, "segment", n, "err", err)
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	http.ServeFile(s.countSegment(w, session), r, path)
+}
+
+// countSegment counts a segment's bytes towards its transcode session.
+func (s *Server) countSegment(w http.ResponseWriter, session string) http.ResponseWriter {
+	return &countingWriter{ResponseWriter: w, add: func(n int64) { s.sessions.addBytes("", session, n) }}
+}
+
+// ensureResolved resolves a remote movie that has no stream yet; on failure
+// it answers the request and returns false.
+func (s *Server) ensureResolved(w http.ResponseWriter, r *http.Request, m *catalog.Movie) bool {
+	if !m.Remote() || m.StreamURL() != "" {
+		return true
+	}
+	if s.Resolve == nil {
+		http.Error(w, "no resolver configured", http.StatusServiceUnavailable)
+		return false
+	}
+	if err := s.Resolve(r.Context(), m); err != nil {
+		slog.Warn("resolve failed", "movie", m.Title, "err", err)
+		http.Error(w, "no playable release: "+err.Error(), http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}

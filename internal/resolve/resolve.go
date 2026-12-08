@@ -1,0 +1,713 @@
+// Package resolve turns "play this movie in this Version" into a stream URL:
+// scrape releases, filter and rank them the way cli_debrid does, then find
+// the best one a debrid account has cached.
+package resolve
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/debrid"
+	"github.com/zab1996/clyde-instant/internal/epmatch"
+	"github.com/zab1996/clyde-instant/internal/rank"
+	"github.com/zab1996/clyde-instant/internal/scrape"
+)
+
+// MaxCandidates is how many ranked releases are tried before giving up.
+const MaxCandidates = 8
+
+// ttl is how long a resolved link is reused. Debrid links stay valid for
+// hours; a failed read re-resolves sooner.
+const ttl = 3 * time.Hour
+
+// Movie is what the resolver needs to know about the title.
+type Movie struct {
+	IMDbID           string
+	Title            string
+	Year             int
+	Runtime          int
+	Genres           []string
+	OriginalLanguage string
+
+	// Episodes: Title is the show, Runtime the episode's length.
+	Season, Episode int
+	SeasonCounts    map[int]int // episodes per season, for pack sizes
+	TVDBID          int
+	Anime           bool
+	Absolute        int // anime: episode counted from the start of the show
+}
+
+// IsEpisode reports whether m is a TV episode.
+func (m Movie) IsEpisode() bool { return m.Season > 0 || m.Episode > 0 }
+
+// Resolution is a playable release.
+type Resolution struct {
+	URL       string
+	Filename  string
+	Size      int64
+	Release   string // release name
+	Provider  string
+	TorrentID string
+	Score     float64
+	At        time.Time
+}
+
+// Usenet finds and opens Usenet releases. Results carry NZBURL.
+type Usenet interface {
+	Ready() bool
+	Search(ctx context.Context, m Movie) ([]scrape.Result, error)
+	Open(ctx context.Context, res scrape.Result) (*Resolution, error)
+}
+
+type Resolver struct {
+	Scraper   *scrape.Client
+	Providers []debrid.Provider // tried in order
+	Settings  rank.Settings
+	Usenet    Usenet // optional
+	// KitsuID finds an anime's Kitsu id (Torrentio lists anime by it).
+	KitsuID func(ctx context.Context, title string, year int) (int, error)
+
+	mu      sync.Mutex
+	cache   map[string]*Resolution
+	group   map[string]*call
+	records records
+}
+
+type call struct {
+	done chan struct{}
+	res  *Resolution
+	err  error
+}
+
+func New(s *scrape.Client, providers []debrid.Provider, settings rank.Settings) *Resolver {
+	return &Resolver{Scraper: s, Providers: providers, Settings: settings,
+		cache: map[string]*Resolution{}, group: map[string]*call{}}
+}
+
+// SetProviders replaces the debrid accounts (e.g. after a key change).
+func (r *Resolver) SetProviders(ps []debrid.Provider) {
+	r.mu.Lock()
+	r.Providers = ps
+	r.mu.Unlock()
+}
+
+func (r *Resolver) providers() []debrid.Provider {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]debrid.Provider(nil), r.Providers...)
+}
+
+// Record returns one resolve record by id.
+func (r *Resolver) Record(id int) (Record, bool) {
+	for _, rec := range r.Records() {
+		if rec.ID == id {
+			return rec, true
+		}
+	}
+	return Record{}, false
+}
+
+func key(m Movie, versionName string) string {
+	return fmt.Sprintf("%s|%d|%d|%s", m.IMDbID, m.Season, m.Episode, versionName)
+}
+
+// Cached returns a still-valid resolution without resolving.
+func (r *Resolver) Cached(m Movie, versionName string) *Resolution {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if res := r.cache[key(m, versionName)]; res != nil && time.Since(res.At) < ttl {
+		return res
+	}
+	return nil
+}
+
+// Forget drops a resolution, e.g. after its link stopped working.
+func (r *Resolver) Forget(m Movie, versionName string) {
+	r.mu.Lock()
+	delete(r.cache, key(m, versionName))
+	r.mu.Unlock()
+}
+
+// Resolve returns a playable release, resolving at most once at a time per
+// movie and Version.
+func (r *Resolver) Resolve(ctx context.Context, m Movie, versionName string, v rank.Version) (*Resolution, error) {
+	k := key(m, versionName)
+	r.mu.Lock()
+	if res := r.cache[k]; res != nil && time.Since(res.At) < ttl {
+		r.mu.Unlock()
+		return res, nil
+	}
+	if c, ok := r.group[k]; ok {
+		r.mu.Unlock()
+		select {
+		case <-c.done:
+			return c.res, c.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	c := &call{done: make(chan struct{})}
+	r.group[k] = c
+	r.mu.Unlock()
+
+	c.res, c.err = r.resolve(ctx, m, versionName, v, "")
+	r.mu.Lock()
+	delete(r.group, k)
+	if c.err == nil {
+		r.cache[k] = c.res
+	}
+	r.mu.Unlock()
+	close(c.done)
+	return c.res, c.err
+}
+
+// Again finds a fresh link for one release (failover when its link stops
+// working): the same search and ranking, but only that release is tried, on
+// every account and Usenet. The result replaces the cached resolution.
+func (r *Resolver) Again(ctx context.Context, m Movie, versionName string, v rank.Version, release string) (*Resolution, error) {
+	res, err := r.resolve(ctx, m, versionName, v, release)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	r.cache[key(m, versionName)] = res
+	r.mu.Unlock()
+	return res, nil
+}
+
+// resolve searches, ranks and tries releases best first; only, when set,
+// limits the attempt to that one release.
+func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v rank.Version, only string) (out *Resolution, err error) {
+	start := time.Now()
+	name := m.Title
+	if m.IsEpisode() {
+		name = fmt.Sprintf("%s S%02dE%02d", m.Title, m.Season, m.Episode)
+	}
+	rec := &Record{Movie: name, Year: m.Year, Version: versionName, At: start, mu: &sync.Mutex{}}
+	if only != "" {
+		rec.Version += " (failover)"
+	}
+	defer func() {
+		rec.Took = time.Since(start)
+		if err != nil {
+			rec.Err = err.Error()
+		}
+		r.records.add(rec)
+	}()
+	torrents, nzbs, err := r.search(ctx, m)
+	if err != nil {
+		return nil, err
+	}
+	results := append(append([]scrape.Result(nil), torrents...), nzbs...)
+	rec.Scraped = len(results)
+	if len(results) == 0 {
+		return nil, errors.New("no releases found yet")
+	}
+	cands := make([]*rank.Candidate, 0, len(results))
+	byTitle := map[string]scrape.Result{}    // torrent per title
+	nzbByTitle := map[string]scrape.Result{} // Usenet release per title
+	torrents = dedupeTorrents(torrents)
+	for _, res := range torrents {
+		// Filename/BingeGroup stay out of ranking: cli_debrid never sees
+		// them for Torrentio results.
+		cands = append(cands, &rank.Candidate{
+			Release:   &rank.Release{Title: res.Title, Source: res.Source, Scraper: scraperOf(res)},
+			RawSizeGB: res.SizeGB, ScraperType: scraperTypeOf(res), SizePerFile: m.IsEpisode() && res.FileIdx != nil,
+			File: res.Filename,
+		})
+		if _, ok := byTitle[res.Title]; !ok {
+			byTitle[res.Title] = res
+		}
+	}
+	for _, res := range nzbs {
+		cands = append(cands, &rank.Candidate{
+			Release:   &rank.Release{Title: res.Title, Source: res.Source, Scraper: "newznab"},
+			RawSizeGB: res.SizeGB, ScraperType: "Newznab", Protocol: "nzb",
+		})
+		if _, ok := nzbByTitle[res.Title]; !ok {
+			nzbByTitle[res.Title] = res
+		}
+	}
+	lang := preferredLanguage(v)
+	q := rank.FilterQuery{Title: m.Title, Year: m.Year, Runtime: m.Runtime, Genres: m.Genres, IMDbID: m.IMDbID}
+	if m.IsEpisode() {
+		q.Episode = &rank.EpisodeTarget{Season: m.Season, Episode: m.Episode, SeasonCounts: m.SeasonCounts,
+			Anime: m.Anime, Absolute: m.Absolute}
+	}
+	ranked := rank.Pick(cands, q, v, r.Settings, lang, m.OriginalLanguage)
+	slog.Info("ranked releases", "movie", m.Title, "version", versionName, "scraped", len(results), "kept", len(ranked))
+	kept := map[*rank.Candidate]bool{}
+	for _, c := range ranked {
+		kept[c] = true
+		rec.Ranked = append(rec.Ranked, Ranked{Title: c.Title, SizeGB: c.SizeGB, Score: c.Score})
+	}
+	for _, c := range cands {
+		switch {
+		case c.Reason != "":
+			rec.Rejected = append(rec.Rejected, Rejected{c.Title, c.Reason})
+		case !kept[c]:
+			rec.Rejected = append(rec.Rejected, Rejected{c.Title, "Same title as a kept release"})
+		}
+	}
+	if len(ranked) == 0 {
+		return nil, errors.New("no release passes the Version's filters")
+	}
+	if len(ranked) > MaxCandidates {
+		ranked = ranked[:MaxCandidates]
+	}
+
+	var hashes []string
+	for _, c := range ranked {
+		if t, ok := byTitle[c.Title]; ok {
+			hashes = append(hashes, t.InfoHash)
+		}
+	}
+	providers := r.providers()
+	cachedOn := map[string]map[string]bool{} // provider -> hash -> cached
+	for _, p := range providers {
+		if bulk, ok := p.(debrid.InstantAvailabilityBulkProvider); ok {
+			if m, err := bulk.CheckInstantAvailabilityBulk(ctx, hashes); err == nil {
+				cachedOn[p.Name()] = lowerKeys(m)
+			} else {
+				slog.Warn("cache check failed", "provider", p.Name(), "err", err)
+			}
+		}
+	}
+
+	if only != "" {
+		var kept []*rank.Candidate
+		for _, c := range ranked {
+			if c.Title == only {
+				kept = append(kept, c)
+			}
+		}
+		if len(kept) == 0 {
+			return nil, fmt.Errorf("release %q is no longer offered", only)
+		}
+		ranked = kept
+	}
+	var errs []string
+	for _, c := range ranked {
+		var eligible []debrid.Provider
+		res, isTorrent := byTitle[c.Title]
+		if isTorrent {
+			for _, p := range providers {
+				if ok, why := rank.AccountAllows(res.Title, res.Filename, v, p.Name()); !ok {
+					rec.attempt(c.Title, p.Name(), "skipped: "+why)
+					continue
+				}
+				if known, ok := cachedOn[p.Name()]; ok && !known[strings.ToLower(res.InfoHash)] {
+					rec.attempt(c.Title, p.Name(), "not cached (cache check)")
+					continue
+				}
+				eligible = append(eligible, p)
+			}
+		}
+		var nzb *scrape.Result
+		if n, ok := nzbByTitle[c.Title]; ok && r.Usenet != nil {
+			nzb = &n
+		}
+		out, attemptErrs := r.tryRelease(ctx, eligible, res, nzb)
+		for prov, err := range attemptErrs {
+			errs = append(errs, fmt.Sprintf("%s via %s: %v", c.Title, prov, err))
+			rec.attempt(c.Title, prov, err.Error())
+			slog.Info("release not usable", "release", c.Title, "provider", prov, "err", err)
+		}
+		if out == nil {
+			continue
+		}
+		rec.attempt(c.Title, out.Provider, "")
+		out.Release, out.Score, out.At = c.Title, c.Score.Total, time.Now()
+		rec.Chosen, rec.Provider = c.Title, out.Provider
+		slog.Info("resolved", "movie", m.Title, "version", versionName, "release", c.Title,
+			"provider", out.Provider, "score", c.Score.Total, "took", time.Since(start).Round(time.Millisecond))
+		return out, nil
+	}
+	return nil, fmt.Errorf("none of the top %d releases is playable: %s", len(ranked), strings.Join(errs, "; "))
+}
+
+// search asks Torrentio and the Usenet indexers at once. One failing is
+// fine when the other answers.
+func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape.Result, err error) {
+	var terr, nerr error
+	var wg sync.WaitGroup
+	if r.Usenet != nil && r.Usenet.Ready() {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			nzbs, nerr = r.Usenet.Search(ctx, m)
+		}()
+	}
+	if len(r.providers()) > 0 {
+		if m.IsEpisode() {
+			torrents, terr = r.Scraper.Episode(ctx, m.IMDbID, m.Season, m.Episode)
+			if m.Anime && m.Absolute > 0 {
+				if r.KitsuID != nil {
+					torrents = append(torrents, r.kitsuResults(ctx, m)...)
+				}
+				torrents = append(torrents, r.nyaaResults(ctx, m)...)
+				if len(torrents) > 0 {
+					terr = nil
+				}
+			}
+		} else {
+			torrents, terr = r.Scraper.Movie(ctx, m.IMDbID)
+		}
+	}
+	for i := range torrents {
+		torrents[i].Season, torrents[i].Episode, torrents[i].Absolute = m.Season, m.Episode, m.Absolute
+	}
+	for i := range nzbs {
+		nzbs[i].Season, nzbs[i].Episode, nzbs[i].Absolute = m.Season, m.Episode, m.Absolute
+	}
+	wg.Wait()
+	if terr != nil {
+		slog.Warn("torrent search failed", "movie", m.Title, "err", terr)
+	}
+	if nerr != nil {
+		slog.Warn("usenet search failed", "movie", m.Title, "err", nerr)
+	}
+	if len(torrents) == 0 && len(nzbs) == 0 {
+		switch {
+		case terr != nil && nerr != nil:
+			return nil, nil, fmt.Errorf("search failed: torrents: %v; usenet: %v", terr, nerr)
+		case terr != nil:
+			return nil, nil, fmt.Errorf("scrape: %w", terr)
+		case nerr != nil:
+			return nil, nil, fmt.Errorf("usenet search: %w", nerr)
+		case len(r.providers()) == 0 && (r.Usenet == nil || !r.Usenet.Ready()):
+			return nil, nil, errors.New("no debrid account or Usenet provider configured")
+		}
+	}
+	return torrents, nzbs, nil
+}
+
+func scraperOf(r scrape.Result) string {
+	if r.Source == "Nyaa" {
+		return "nyaa"
+	}
+	return "torrentio"
+}
+
+func scraperTypeOf(r scrape.Result) string {
+	if r.Source == "Nyaa" {
+		return "Nyaa"
+	}
+	return "Torrentio"
+}
+
+// dedupeTorrents drops repeats of one torrent file (IMDb and Kitsu lists
+// overlap).
+func dedupeTorrents(rs []scrape.Result) []scrape.Result {
+	seen := map[string]bool{}
+	var out []scrape.Result
+	for _, r := range rs {
+		k := strings.ToLower(r.InfoHash)
+		if r.FileIdx != nil {
+			k += fmt.Sprintf("/%d", *r.FileIdx)
+		}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, r)
+	}
+	return out
+}
+
+// nyaaResults searches nyaa.si for an anime episode: by absolute number
+// ("Dragon Ball 001") and by title (season and series batches).
+func (r *Resolver) nyaaResults(ctx context.Context, m Movie) []scrape.Result {
+	pad := "%s %02d"
+	n := 0
+	for s, c := range m.SeasonCounts {
+		if s > 0 {
+			n += c
+		}
+	}
+	if n > 99 {
+		pad = "%s %03d"
+	}
+	var out []scrape.Result
+	for _, q := range []string{fmt.Sprintf(pad, m.Title, m.Absolute), m.Title} {
+		rs, err := r.Scraper.Nyaa(ctx, q)
+		if err != nil {
+			slog.Warn("nyaa search failed", "query", q, "err", err)
+			continue
+		}
+		out = append(out, rs...)
+	}
+	return out
+}
+
+// kitsuResults asks Torrentio for an anime episode by Kitsu id and
+// absolute number; nothing when Kitsu does not know the show.
+func (r *Resolver) kitsuResults(ctx context.Context, m Movie) []scrape.Result {
+	id, err := r.KitsuID(ctx, m.Title, m.Year)
+	if err != nil || id == 0 {
+		if err != nil {
+			slog.Warn("kitsu lookup failed", "show", m.Title, "err", err)
+		}
+		return nil
+	}
+	rs, err := r.Scraper.Kitsu(ctx, id, m.Absolute)
+	if err != nil {
+		slog.Warn("torrentio kitsu search failed", "show", m.Title, "kitsu", id, "err", err)
+	}
+	return rs
+}
+
+// tryRelease tries one release on every source that has it at once (debrid
+// accounts for the torrent, Usenet for the NZB) and takes the first that
+// works. Late debrid winners have the torrent removed again.
+func (r *Resolver) tryRelease(ctx context.Context, eligible []debrid.Provider, torrent scrape.Result, nzb *scrape.Result) (*Resolution, map[string]error) {
+	if nzb == nil {
+		return race(ctx, eligible, torrent)
+	}
+	if len(eligible) == 0 {
+		out, err := r.Usenet.Open(ctx, *nzb)
+		if err != nil {
+			return nil, map[string]error{"usenet": err}
+		}
+		return out, nil
+	}
+	type result struct {
+		out  *Resolution
+		errs map[string]error
+	}
+	tc, uc := make(chan result, 1), make(chan result, 1)
+	go func() { o, e := race(ctx, eligible, torrent); tc <- result{o, e} }()
+	go func() {
+		o, err := r.Usenet.Open(ctx, *nzb)
+		if err != nil {
+			uc <- result{nil, map[string]error{"usenet": err}}
+			return
+		}
+		uc <- result{o, nil}
+	}()
+	errs := map[string]error{}
+	for pending := 2; pending > 0; pending-- {
+		var got result
+		var fromTorrent bool
+		select {
+		case got = <-tc:
+			fromTorrent = true
+		case got = <-uc:
+		}
+		for k, v := range got.errs {
+			errs[k] = v
+		}
+		if got.out == nil {
+			continue
+		}
+		if !fromTorrent && pending == 2 {
+			// Usenet won: drop the debrid torrent if it also comes through.
+			go func() {
+				if late := <-tc; late.out != nil {
+					for _, p := range eligible {
+						if p.Name() == late.out.Provider {
+							_ = p.DeleteTorrent(context.Background(), late.out.TorrentID)
+						}
+					}
+				}
+			}()
+		}
+		return got.out, errs
+	}
+	return nil, errs
+}
+
+// race tries one release on every eligible provider at once and returns
+// whichever confirms it cached first; there is no preferred provider. A
+// slower provider that also succeeds has the release removed again.
+func race(ctx context.Context, providers []debrid.Provider, res scrape.Result) (*Resolution, map[string]error) {
+	type outcome struct {
+		p   debrid.Provider
+		out *Resolution
+		err error
+	}
+	errs := map[string]error{}
+	if len(providers) == 0 {
+		return nil, errs
+	}
+	ch := make(chan outcome, len(providers))
+	for _, p := range providers {
+		go func(p debrid.Provider) {
+			out, err := tryProvider(ctx, p, res)
+			ch <- outcome{p, out, err}
+		}(p)
+	}
+	var winner *Resolution
+	pending := len(providers)
+	for pending > 0 {
+		o := <-ch
+		pending--
+		switch {
+		case o.err != nil:
+			errs[o.p.Name()] = o.err
+		case winner == nil:
+			winner = o.out
+			if pending > 0 {
+				// Clean up after the others without making the viewer wait.
+				go func(n int) {
+					for ; n > 0; n-- {
+						if late := <-ch; late.err == nil {
+							_ = late.p.DeleteTorrent(context.Background(), late.out.TorrentID)
+						}
+					}
+				}(pending)
+				return winner, errs
+			}
+		default:
+			_ = o.p.DeleteTorrent(context.Background(), o.out.TorrentID)
+		}
+	}
+	return winner, errs
+}
+
+func lowerKeys(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[strings.ToLower(k)] = v
+	}
+	return out
+}
+
+// preferredLanguage is how scrape() picks preferred_language from the
+// Version's language_code.
+func preferredLanguage(v rank.Version) string {
+	var langs, nonEn []string
+	for _, l := range strings.Split(v.String("language_code", ""), ",") {
+		if l = strings.ToLower(strings.TrimSpace(l)); l != "" {
+			langs = append(langs, l)
+			if l != "en" {
+				nonEn = append(nonEn, l)
+			}
+		}
+	}
+	if len(nonEn) > 0 {
+		return nonEn[0]
+	}
+	if len(langs) > 0 {
+		return langs[0]
+	}
+	return ""
+}
+
+var videoExt = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".mov": true, ".ts": true, ".m2ts": true, ".wmv": true, ".webm": true}
+
+// tryProvider adds the release, keeps only its main video file, and returns
+// a direct link if the provider has it cached. Uncached torrents are removed
+// again so nothing is left downloading on the account.
+func tryProvider(ctx context.Context, p debrid.Provider, res scrape.Result) (*Resolution, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	added, err := p.AddMagnet(ctx, res.Magnet)
+	if err != nil {
+		return nil, fmt.Errorf("add: %w", err)
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			_ = p.DeleteTorrent(context.Background(), added.ID)
+		}
+	}()
+	info, err := p.GetTorrentInfo(ctx, added.ID)
+	if err != nil {
+		return nil, fmt.Errorf("info: %w", err)
+	}
+	idx := mainVideo(info.Files, res.FileIdx, res.Season, res.Episode, res.Absolute)
+	if idx < 0 {
+		return nil, errors.New("no video file")
+	}
+	file := info.Files[idx]
+	if err := p.SelectFiles(ctx, added.ID, strconv.Itoa(file.ID)); err != nil {
+		return nil, fmt.Errorf("select: %w", err)
+	}
+	info, err = p.GetTorrentInfo(ctx, added.ID)
+	if err != nil {
+		return nil, fmt.Errorf("info: %w", err)
+	}
+	if strings.ToLower(info.Status) != "downloaded" {
+		return nil, fmt.Errorf("not cached (status %s)", info.Status)
+	}
+	link := ""
+	if p.Name() == "torbox" {
+		// TorBox lists one link per file, in file order.
+		for i, f := range info.Files {
+			if f.ID == file.ID && i < len(info.Links) {
+				link = info.Links[i]
+			}
+		}
+	} else if len(info.Links) > 0 {
+		link = info.Links[0] // only the one file is selected
+	}
+	if link == "" {
+		return nil, errors.New("no link for the video file")
+	}
+	un, err := p.UnrestrictLink(ctx, link)
+	if err != nil {
+		return nil, fmt.Errorf("unrestrict: %w", err)
+	}
+	keep = true
+	name := un.Filename
+	if name == "" {
+		name = path.Base(file.Path)
+	}
+	size := un.Filesize
+	if size == 0 {
+		size = file.Bytes // TorBox's requestdl does not report a size
+	}
+	return &Resolution{URL: un.DownloadURL, Filename: name, Size: size, Provider: p.Name(), TorrentID: added.ID}, nil
+}
+
+// mainVideo picks the file Torrentio pointed at (fileIdx) when it is a video,
+// else the largest video. For an episode (season > 0) inside a pack, fileIdx
+// is only trusted when that file's name is the episode; otherwise the file
+// named for the episode is used, and -1 when no file is.
+func mainVideo(files []debrid.File, fileIdx *int, season, episode, absolute int) int {
+	is := func(name string) bool {
+		return epmatch.Is(name, season, episode) || (absolute > 0 && epmatch.IsAbsolute(name, absolute))
+	}
+	var videos []int
+	for i, f := range files {
+		if videoExt[strings.ToLower(path.Ext(f.Path))] && !strings.Contains(strings.ToLower(f.Path), "sample") {
+			videos = append(videos, i)
+		}
+	}
+	if len(videos) == 0 {
+		return -1
+	}
+	if season > 0 && len(videos) > 1 {
+		if fileIdx != nil && *fileIdx >= 0 && *fileIdx < len(files) && is(files[*fileIdx].Path) {
+			return *fileIdx
+		}
+		var named []int
+		for _, i := range videos {
+			if is(files[i].Path) {
+				named = append(named, i)
+			}
+		}
+		if len(named) == 0 {
+			return -1
+		}
+		videos = named
+	}
+	if fileIdx != nil {
+		for _, i := range videos {
+			if i == *fileIdx {
+				return i
+			}
+		}
+	}
+	sort.Slice(videos, func(a, b int) bool { return files[videos[a]].Bytes > files[videos[b]].Bytes })
+	return videos[0]
+}

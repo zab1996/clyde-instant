@@ -1,0 +1,14 @@
+github.com/MunifTanjim/go-ptt v0.14.1 h1:tDxCr+nQC0VLrMi1V4sdkF3ZltcANY8z3V/YXaqKrq8=
+github.com/MunifTanjim/go-ptt v0.14.1/go.mod h1:RnwErrN3EDZ5Z+i3R30X0a3g76Dt1vvgVfUgpSfvB5o=
+github.com/dlclark/regexp2 v1.11.5 h1:Q/sSnsKerHeCkc/jSTNq1oCm7KiVgUMZRDUoRu0JQZQ=
+github.com/dlclark/regexp2 v1.11.5/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
+github.com/javi11/nntppool/v5 v5.0.0 h1:G1OzwMEXDe9uy9OzJYoZWVCHw0YPRhIfq1naNd3es2g=
+github.com/javi11/nntppool/v5 v5.0.0/go.mod h1:qYVg8lg4FZ43S0V6oH+jFq818zeDOM5wO4oAfoDYMuI=
+github.com/javi11/rardecode/v2 v2.2.4 h1:boqpKHCEJu1UUEXu0UxaHG+10zMwnX/Z1YKukXGOQ5k=
+github.com/javi11/rardecode/v2 v2.2.4/go.mod h1:Bv+b+FzxIO1GhbQB6Rl+um+6nGsfcB+1eug62+8P9OM=
+github.com/mnightingale/rapidyenc v0.0.0-20251128204712-7aafef1eaf1c h1:UFEKx2AsNb8Tx80rlOwUCCz4lDxSsZ1tjq2+QDBNOUA=
+github.com/mnightingale/rapidyenc v0.0.0-20251128204712-7aafef1eaf1c/go.mod h1:7KM6S+qWTq1757nqywpgj5SxykojksJepW+a28MEDdk=
+golang.org/x/sync v0.24.0 h1:iqiDrGoDgyuvAKrhLQthUEzU/R378N78gXbBjxed7oA=
+golang.org/x/sync v0.24.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
+golang.org/x/text v0.43.0 h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=
+golang.org/x/text v0.43.0/go.mod h1:hbSIYA/amXcRXTFSZqh8tWHEoqRvvbKPJ2uz/KU+a+s=

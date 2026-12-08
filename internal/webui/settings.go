@@ -1,0 +1,469 @@
+package webui
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/check"
+	"github.com/zab1996/clyde-instant/internal/config"
+)
+
+var keyNames = []struct{ Key, Label, Help string }{
+	{"tmdb", "TMDB API key", "Catalogue, search and artwork. Free from themoviedb.org/settings/api."},
+	{"tvdb", "TVDB API key", "TV episode lists and orders. From thetvdb.com/dashboard/account/apikey."},
+	{"realdebrid", "Real-Debrid API token", "From real-debrid.com/apitoken."},
+	{"torbox", "TorBox API key", "From torbox.app settings."},
+}
+
+// setupSteps are the wizard's pages, after Plex sign-in (which claims the
+// server) has already happened.
+var setupSteps = []struct{ Key, Title string }{
+	{"plex", "Plex"},
+	{"sources", "Where streams come from"},
+	{"metadata", "Catalogue and indexers"},
+	{"storage", "Storage and playback"},
+}
+
+type keyRow struct {
+	Key, Label, Help string
+	Set              bool
+}
+
+func (s *Server) keyRows(only ...string) []keyRow {
+	set := s.App.Keys()
+	var rows []keyRow
+	for _, k := range keyNames {
+		if len(only) > 0 && !contains(only, k.Key) {
+			continue
+		}
+		rows = append(rows, keyRow{k.Key, k.Label, k.Help, set[k.Key]})
+	}
+	return rows
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// settingsData is what the shared settings sections render from.
+func (s *Server) settingsData(r *http.Request, ret string) map[string]any {
+	c := s.Config.Get()
+	data := map[string]any{"C": c, "Return": ret, "Keys": s.keyRows()}
+	q := r.URL.Query()
+	if id := q.Get("usenet"); id != "" {
+		p := config.UsenetProvider{Port: 563, TLS: true, Connections: 20, Enabled: true}
+		for _, x := range c.Usenet {
+			if x.ID == id {
+				p = x
+			}
+		}
+		data["EditUsenet"] = p
+	}
+	if id := q.Get("indexer"); id != "" {
+		ix := config.Indexer{Enabled: true}
+		for _, x := range c.Indexers {
+			if x.ID == id {
+				ix = x
+			}
+		}
+		data["EditIndexer"] = ix
+	}
+	return data
+}
+
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
+	data := s.settingsData(r, prefix+"/settings")
+	data["S"] = s.App.Status(r.Context())
+	s.render(w, r, "settings", data)
+}
+
+func (s *Server) setupPage(w http.ResponseWriter, r *http.Request) {
+	step := r.URL.Query().Get("step")
+	idx := 0
+	for i, st := range setupSteps {
+		if st.Key == step {
+			idx = i
+		}
+	}
+	data := s.settingsData(r, prefix+"/setup?step="+setupSteps[idx].Key)
+	data["Steps"] = setupSteps
+	data["Step"] = idx
+	data["StepKey"] = setupSteps[idx].Key
+	if idx > 0 {
+		data["Prev"] = setupSteps[idx-1].Key
+	}
+	if idx < len(setupSteps)-1 {
+		data["Next"] = setupSteps[idx+1].Key
+	}
+	switch setupSteps[idx].Key {
+	case "plex":
+		data["S"] = s.App.Status(r.Context())
+	case "sources":
+		data["Keys"] = s.keyRows("realdebrid", "torbox")
+	case "metadata":
+		data["Keys"] = s.keyRows("tmdb", "tvdb")
+	}
+	s.render(w, r, "setup", data)
+}
+
+// setupFinish checks the minimum (a TMDB key and somewhere to stream from)
+// and leaves the wizard.
+func (s *Server) setupFinish(w http.ResponseWriter, r *http.Request) {
+	c := s.Config.Get()
+	keys := s.App.Keys()
+	switch {
+	case !keys["tmdb"]:
+		back(w, r, prefix+"/setup?step=metadata", "Add a TMDB key first: the catalogue comes from TMDB.")
+		return
+	case !keys["realdebrid"] && !keys["torbox"] && !hasEnabledUsenet(c):
+		back(w, r, prefix+"/setup?step=sources", "Add a debrid account or a Usenet provider first.")
+		return
+	case hasEnabledUsenet(c) && !hasEnabledIndexer(c):
+		back(w, r, prefix+"/setup?step=metadata", "Usenet needs at least one Newznab indexer.")
+		return
+	}
+	if err := s.Config.Update(func(c *config.Config) error { c.SetupDone = true; return nil }); err != nil {
+		back(w, r, prefix+"/setup?step=storage", err.Error())
+		return
+	}
+	back(w, r, prefix+"/", "Clyde Instant is set up. Open any Plex app and pick this server.")
+}
+
+func hasEnabledUsenet(c config.Config) bool {
+	for _, p := range c.Usenet {
+		if p.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func hasEnabledIndexer(c config.Config) bool {
+	for _, ix := range c.Indexers {
+		if ix.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// returnTo is where a settings form goes back to: the settings page or a
+// wizard step, never another site.
+func returnTo(r *http.Request) string {
+	ret := r.FormValue("return")
+	if !strings.HasPrefix(ret, prefix+"/") || strings.HasPrefix(ret, "//") {
+		return prefix + "/settings"
+	}
+	return ret
+}
+
+func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
+	ret := returnTo(r)
+	var msg string
+	var err error
+	switch r.PathValue("section") {
+	case "server":
+		err = s.Config.Update(func(c *config.Config) error {
+			c.Server.Name = strings.TrimSpace(r.FormValue("name"))
+			c.Server.Listen = strings.TrimSpace(r.FormValue("listen"))
+			c.Server.Publish = lines(r.FormValue("publish"))
+			return nil
+		})
+		msg = "Server settings saved"
+	case "storage":
+		err = s.saveStorage(r)
+		msg = "Storage and playback saved"
+	case "keys":
+		msg, err = s.saveKeys(r)
+	case "usenet":
+		msg, err = s.saveUsenet(r)
+	case "indexers":
+		msg, err = s.saveIndexer(r)
+	case "subtitles":
+		err = s.Config.Update(func(c *config.Config) error {
+			o := subsFromForm(r)
+			if o.APIKey == "" {
+				o.APIKey = c.Subs.APIKey
+			}
+			if o.Password == "" && o.Username == c.Subs.Username {
+				o.Password = c.Subs.Password
+			}
+			if r.FormValue("clear") == "on" {
+				o = config.OpenSubtitles{Languages: o.Languages}
+			}
+			c.Subs = o
+			return nil
+		})
+		msg = "OpenSubtitles saved"
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		back(w, r, ret, "Not saved: "+err.Error())
+		return
+	}
+	back(w, r, stripEdit(ret), msg)
+}
+
+// stripEdit drops the open editor from a return URL after a save.
+func stripEdit(ret string) string {
+	path, q, ok := strings.Cut(ret, "?")
+	if !ok {
+		return ret
+	}
+	var kept []string
+	for _, kv := range strings.Split(q, "&") {
+		if !strings.HasPrefix(kv, "usenet=") && !strings.HasPrefix(kv, "indexer=") && !strings.HasPrefix(kv, "msg=") {
+			kept = append(kept, kv)
+		}
+	}
+	if len(kept) == 0 {
+		return path
+	}
+	return path + "?" + strings.Join(kept, "&")
+}
+
+func lines(s string) []string {
+	var out []string
+	for _, l := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == ',' }) {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (s *Server) saveStorage(r *http.Request) error {
+	cache := strings.TrimSpace(r.FormValue("cache_dir"))
+	segs := strings.TrimSpace(r.FormValue("segments_dir"))
+	gb, err := strconv.Atoi(strings.TrimSpace(r.FormValue("cache_max_gb")))
+	if err != nil {
+		return errors.New("cache size must be a whole number of GB")
+	}
+	for _, dir := range []string{cache, segs} {
+		if err := writable(dir); err != nil {
+			return err
+		}
+	}
+	return s.Config.Update(func(c *config.Config) error {
+		c.Storage.CacheDir, c.Storage.SegmentsDir, c.Storage.CacheMaxGB = cache, segs, gb
+		c.Playback.DirectPlayOnly = r.FormValue("direct_play_only") == "on"
+		return nil
+	})
+}
+
+// writable makes dir if needed and proves Clyde Instant can write in it.
+func writable(dir string) error {
+	if dir == "" {
+		return errors.New("folder is empty")
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("%s: use a full path", dir)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".clydeinstant-write-test-*")
+	if err != nil {
+		return fmt.Errorf("cannot write in %s: %w", dir, err)
+	}
+	f.Close()
+	return os.Remove(f.Name())
+}
+
+func (s *Server) saveKeys(r *http.Request) (string, error) {
+	changed := 0
+	for _, k := range keyNames {
+		if r.FormValue("clear_"+k.Key) == "on" {
+			if err := s.App.SetKey(k.Key, ""); err != nil {
+				return "", err
+			}
+			changed++
+			continue
+		}
+		if v := strings.TrimSpace(r.FormValue(k.Key)); v != "" {
+			if err := s.App.SetKey(k.Key, v); err != nil {
+				return "", err
+			}
+			changed++
+		}
+	}
+	return fmt.Sprintf("Saved %d key change(s)", changed), nil
+}
+
+func (s *Server) saveUsenet(r *http.Request) (string, error) {
+	id := r.FormValue("id")
+	if r.FormValue("action") == "delete" {
+		return "Provider removed", s.Config.Update(func(c *config.Config) error {
+			c.Usenet = removeUsenet(c.Usenet, id)
+			return nil
+		})
+	}
+	p, err := usenetFromForm(r)
+	if err != nil {
+		return "", err
+	}
+	return "Provider saved", s.Config.Update(func(c *config.Config) error {
+		for i, x := range c.Usenet {
+			if x.ID == id && id != "" {
+				if p.Password == "" {
+					p.Password = x.Password
+				}
+				p.ID = id
+				c.Usenet[i] = p
+				return nil
+			}
+		}
+		p.ID = config.NewID()
+		c.Usenet = append(c.Usenet, p)
+		return nil
+	})
+}
+
+func removeUsenet(list []config.UsenetProvider, id string) []config.UsenetProvider {
+	out := list[:0]
+	for _, x := range list {
+		if x.ID != id {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func usenetFromForm(r *http.Request) (config.UsenetProvider, error) {
+	port, err := strconv.Atoi(strings.TrimSpace(r.FormValue("port")))
+	if err != nil {
+		return config.UsenetProvider{}, errors.New("port must be a number")
+	}
+	conns, err := strconv.Atoi(strings.TrimSpace(r.FormValue("connections")))
+	if err != nil {
+		return config.UsenetProvider{}, errors.New("connections must be a number")
+	}
+	prio, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("priority")))
+	p := config.UsenetProvider{
+		Name: strings.TrimSpace(r.FormValue("name")), Host: strings.TrimSpace(r.FormValue("host")),
+		Port: port, TLS: r.FormValue("tls") == "on", Username: strings.TrimSpace(r.FormValue("username")),
+		Password: r.FormValue("password"), Connections: conns, Priority: prio,
+		Backfill: r.FormValue("backfill") == "on", Enabled: r.FormValue("enabled") == "on",
+	}
+	if p.Name == "" {
+		p.Name = p.Host
+	}
+	return p, nil
+}
+
+func (s *Server) saveIndexer(r *http.Request) (string, error) {
+	id := r.FormValue("id")
+	if r.FormValue("action") == "delete" {
+		return "Indexer removed", s.Config.Update(func(c *config.Config) error {
+			out := c.Indexers[:0]
+			for _, x := range c.Indexers {
+				if x.ID != id {
+					out = append(out, x)
+				}
+			}
+			c.Indexers = out
+			return nil
+		})
+	}
+	ix := indexerFromForm(r)
+	return "Indexer saved", s.Config.Update(func(c *config.Config) error {
+		for i, x := range c.Indexers {
+			if x.ID == id && id != "" {
+				if ix.APIKey == "" {
+					ix.APIKey = x.APIKey
+				}
+				ix.ID = id
+				c.Indexers[i] = ix
+				return nil
+			}
+		}
+		ix.ID = config.NewID()
+		c.Indexers = append(c.Indexers, ix)
+		return nil
+	})
+}
+
+func indexerFromForm(r *http.Request) config.Indexer {
+	prio, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("priority")))
+	ix := config.Indexer{Name: strings.TrimSpace(r.FormValue("name")), URL: strings.TrimSpace(r.FormValue("url")),
+		APIKey: strings.TrimSpace(r.FormValue("api_key")), Priority: prio, Enabled: r.FormValue("enabled") == "on"}
+	if ix.Name == "" {
+		ix.Name = ix.URL
+	}
+	return ix
+}
+
+func subsFromForm(r *http.Request) config.OpenSubtitles {
+	var langs []string
+	for _, l := range strings.FieldsFunc(r.FormValue("languages"), func(r rune) bool { return r == ',' || r == ' ' }) {
+		langs = append(langs, strings.ToLower(strings.TrimSpace(l)))
+	}
+	return config.OpenSubtitles{APIKey: strings.TrimSpace(r.FormValue("api_key")),
+		Username: strings.TrimSpace(r.FormValue("username")), Password: r.FormValue("password"), Languages: langs}
+}
+
+// testAction runs a Test button against the values in its form, falling
+// back to the saved secret when a password or key field was left empty.
+func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := s.Config.Get()
+	var msg string
+	var err error
+	switch r.FormValue("kind") {
+	case "key":
+		name := r.FormValue("name")
+		v := strings.TrimSpace(r.FormValue("value"))
+		if v == "" {
+			v = c.Keys[name]
+		}
+		msg, err = check.Key(ctx, name, v)
+	case "usenet":
+		var p config.UsenetProvider
+		if p, err = usenetFromForm(r); err == nil {
+			for _, x := range c.Usenet {
+				if x.ID == r.FormValue("id") && p.Password == "" {
+					p.Password = x.Password
+				}
+			}
+			msg, err = check.Usenet(ctx, p)
+		}
+	case "subtitles":
+		o := subsFromForm(r)
+		if o.APIKey == "" {
+			o.APIKey = c.Subs.APIKey
+		}
+		if o.Password == "" && o.Username == c.Subs.Username {
+			o.Password = c.Subs.Password
+		}
+		msg, err = check.OpenSubtitles(ctx, o)
+	case "indexer":
+		ix := indexerFromForm(r)
+		for _, x := range c.Indexers {
+			if x.ID == r.FormValue("id") && ix.APIKey == "" {
+				ix.APIKey = x.APIKey
+			}
+		}
+		msg, err = check.Newznab(ctx, ix)
+	default:
+		err = errors.New("unknown test")
+	}
+	out := map[string]any{"ok": err == nil, "message": msg}
+	if err != nil {
+		out["message"] = err.Error()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(out)
+}

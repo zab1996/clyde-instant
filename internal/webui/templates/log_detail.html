@@ -1,0 +1,28 @@
+{{define "content"}}
+<h1>{{.R.Movie}} ({{.R.Year}})</h1>
+<p class="sub"><a href="/instant/log">← Resolve log</a> · {{ago .R.At}} · Version <b>{{.R.Version}}</b> · {{.R.Scraped}} releases found, {{len .R.Ranked}} kept · {{dur .R.Took}}</p>
+{{if .R.Chosen}}<div class="flash">Playing <b>{{.R.Chosen}}</b> from <b>{{.R.Provider}}</b></div>{{else}}<div class="flash">No release: {{.R.Err}}</div>{{end}}
+
+<h2>Ranked releases</h2>
+{{if .R.Ranked}}<div class="table-wrap"><table>
+<tr><th>#</th><th>Release</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th></tr>
+{{$chosen := .R.Chosen}}
+{{range $i, $r := .R.Ranked}}<tr {{if eq $r.Title $chosen}}class="chosen"{{end}}>
+  <td class="muted">{{inc $i}}</td><td>{{$r.Title}}</td><td class="num">{{gb $r.SizeGB}}</td>
+  <td class="num"><b>{{score $r.Score.Total}}</b></td>
+  <td class="num">{{score $r.Score.Resolution}}</td><td class="num">{{score $r.Score.Size}}</td><td class="num">{{score $r.Score.Bitrate}}</td>
+  <td class="num">{{score $r.Score.Similarity}}</td><td class="num">{{score $r.Score.YearMatch}}</td>
+  <td class="num">{{score $r.Score.Language}}</td><td class="num">{{score $r.Score.PreferredFilter}}</td>
+  <td class="num">{{score (other $r.Score)}}</td>
+</tr>{{end}}
+</table></div>{{else}}<p class="muted">Nothing passed the filters.</p>{{end}}
+
+<h2>Debrid attempts</h2>
+{{if .R.Attempts}}<div class="table-wrap"><table>
+<tr><th>Release</th><th>Account</th><th>Result</th></tr>
+{{range .R.Attempts}}<tr><td>{{.Release}}</td><td>{{.Provider}}</td><td>{{if .Result}}<span class="muted">{{.Result}}</span>{{else}}<span class="ok">served</span>{{end}}</td></tr>{{end}}
+</table></div>{{else}}<p class="muted">None.</p>{{end}}
+
+<h2>Rejected ({{len .R.Rejected}})</h2>
+{{range .Groups}}<details><summary>{{.Reason}} <span class="pill">{{len .Titles}}</span></summary><ul>{{range .Titles}}<li>{{.}}</li>{{end}}</ul></details>{{else}}<p class="muted">None.</p>{{end}}
+{{end}}

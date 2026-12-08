@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clyde Instant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/instant/static/clyde-instant.css">
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="/instant/"><span class="dot"></span><span>Clyde Instant</span></a>
+  {{if .SignedIn}}
+  <nav>
+    <a href="/instant/" {{if eq .Page "status"}}class="active"{{end}}>Status</a>
+    <a href="/instant/library" {{if eq .Page "library"}}class="active"{{end}}>Library</a>
+    <a href="/instant/versions" {{if or (eq .Page "versions") (eq .Page "version_edit")}}class="active"{{end}}>Versions</a>
+    <a href="/instant/log" {{if or (eq .Page "log") (eq .Page "log_detail")}}class="active"{{end}}>Resolve log</a>
+    <a href="/instant/settings" {{if eq .Page "settings"}}class="active"{{end}}>Settings</a>
+  </nav>
+  <form method="post" action="/instant/logout"><button class="small">Sign out</button></form>
+  {{end}}
+</div></header>
+<main>
+{{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>

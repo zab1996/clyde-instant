@@ -1,0 +1,212 @@
+package usenet
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeSource serves a file cut into articles of the given sizes.
+type fakeSource struct {
+	name    string
+	data    []byte
+	arts    map[string]*Article
+	missing map[string]bool
+	fetches int
+}
+
+func newFake(name string, data []byte, sizes []int) (*fakeSource, []Segment) {
+	f := &fakeSource{name: name, data: data, arts: map[string]*Article{}, missing: map[string]bool{}}
+	var segs []Segment
+	off := 0
+	for i, n := range sizes {
+		id := fmt.Sprintf("%s-%d@test", name, i)
+		f.arts[id] = &Article{Data: data[off : off+n], FileSize: int64(len(data)), Begin: int64(off), Name: name}
+		segs = append(segs, Segment{Number: i + 1, Bytes: int64(n), ID: id})
+		off += n
+	}
+	return f, segs
+}
+
+func (f *fakeSource) Fetch(_ context.Context, id string, _ bool) (*Article, error) {
+	f.fetches++
+	if f.missing[id] {
+		return nil, ErrMissing
+	}
+	a, ok := f.arts[id]
+	if !ok {
+		return nil, fmt.Errorf("unknown %s", id)
+	}
+	return a, nil
+}
+
+func randomData(n int) []byte {
+	b := make([]byte, n)
+	rand.New(rand.NewSource(1)).Read(b)
+	return b
+}
+
+func TestSegFileReads(t *testing.T) {
+	data := randomData(10*1000 + 337)
+	for name, sizes := range map[string][]int{
+		"uniform": {1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 337},
+		// A poster that changed article size half-way.
+		"uneven": {1000, 1000, 1000, 1500, 1500, 1500, 500, 800, 1000, 537},
+	} {
+		src, segs := newFake("movie.mkv", data, sizes)
+		sf, err := OpenSegFile(context.Background(), src, "movie.mkv", segs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sf.Size() != int64(len(data)) {
+			t.Fatalf("%s: size %d", name, sf.Size())
+		}
+		for _, tc := range []struct{ off, n int }{{0, 10}, {990, 30}, {2999, 2}, {4321, 3000}, {len(data) - 5, 5}, {0, len(data)}} {
+			buf := make([]byte, tc.n)
+			n, err := sf.ReadAt(buf, int64(tc.off))
+			if err != nil || n != tc.n || !bytes.Equal(buf, data[tc.off:tc.off+tc.n]) {
+				t.Errorf("%s: ReadAt(%d, %d) = %d, %v", name, tc.off, tc.n, n, err)
+			}
+		}
+		if n, err := sf.ReadAt(make([]byte, 10), int64(len(data)-3)); n != 3 || err != io.EOF {
+			t.Errorf("%s: read past end = %d, %v", name, n, err)
+		}
+	}
+}
+
+func TestSegFileMissingArticle(t *testing.T) {
+	data := randomData(5000)
+	src, segs := newFake("movie.mkv", data, []int{1000, 1000, 1000, 1000, 1000})
+	src.missing[segs[3].ID] = true
+	sf, err := OpenSegFile(context.Background(), src, "movie.mkv", segs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sf.ReadAt(make([]byte, 10), 3500); !errors.Is(err, ErrMissing) {
+		t.Errorf("read of missing article: %v", err)
+	}
+	if err := sf.Check(context.Background(), 4); !errors.Is(err, ErrMissing) {
+		t.Errorf("check passed a damaged file: %v", err)
+	}
+}
+
+func TestParseNZB(t *testing.T) {
+	doc := `<?xml version="1.0" encoding="utf-8"?>
+<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
+ <head><meta type="password">secret</meta></head>
+ <file poster="p" date="1" subject='[1/2] - "Movie.2024.1080p.WEB-DL.mkv" yEnc (1/2)'>
+  <groups><group>alt.binaries.test</group></groups>
+  <segments>
+   <segment bytes="20" number="2">b@x</segment>
+   <segment bytes="10" number="1">&lt;a@x&gt;</segment>
+   <segment bytes="10" number="1">dup@x</segment>
+  </segments>
+ </file>
+ <file subject="empty"><segments></segments></file>
+</nzb>`
+	n, err := ParseNZB(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.Password != "secret" || len(n.Files) != 1 {
+		t.Fatalf("nzb = %+v", n)
+	}
+	f := n.Files[0]
+	if f.Name != "Movie.2024.1080p.WEB-DL.mkv" || len(f.Segments) != 2 || f.Segments[0].ID != "a@x" || f.Bytes() != 30 {
+		t.Errorf("file = %+v", f)
+	}
+}
+
+func TestOpenPicksVideoOverSample(t *testing.T) {
+	movie := randomData(9000)
+	sample := randomData(500)
+	src, segs := newFake("Movie.mkv", movie, []int{3000, 3000, 3000})
+	s2, ssegs := newFake("Movie.sample.mkv", sample, []int{500})
+	for k, v := range s2.arts {
+		src.arts[k] = v
+	}
+	nzb := &NZB{Files: []File{{Name: "Movie.sample.mkv", Segments: ssegs}, {Name: "Movie.mkv", Segments: segs}}}
+	m, err := Open(context.Background(), src, nzb, Target{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != "Movie.mkv" || m.Size != 9000 {
+		t.Errorf("picked %s (%d)", m.Name, m.Size)
+	}
+	if err := m.Check(context.Background()); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestObfuscatedNamesUseYEnc(t *testing.T) {
+	movie := randomData(4000)
+	src, segs := newFake("Real.Movie.mkv", movie, []int{2000, 2000})
+	nzb := &NZB{Files: []File{{Name: "a8f7d6e5c4b3", Segments: segs}}}
+	m, err := Open(context.Background(), src, nzb, Target{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Name != "Real.Movie.mkv" {
+		t.Errorf("name %q", m.Name)
+	}
+}
+
+func TestRARVolumeOrder(t *testing.T) {
+	files := []File{{Name: "x.r01"}, {Name: "x.rar"}, {Name: "x.r00"}, {Name: "y.part2.rar"}}
+	set := biggestRARSet(files, Target{})
+	var got []string
+	for _, f := range set {
+		got = append(got, f.Name)
+	}
+	if strings.Join(got, ",") != "x.rar,x.r00,x.r01" {
+		t.Errorf("order %v", got)
+	}
+}
+
+func TestDiskCache(t *testing.T) {
+	dir := t.TempDir()
+	d := newDiskCache()
+	if err := d.Configure(dir, 3000); err != nil {
+		t.Fatal(err)
+	}
+	a := &Article{Data: bytes.Repeat([]byte("x"), 1000), Begin: 5000, FileSize: 99999, Name: "movie.mkv"}
+	d.put("a@x", a)
+	waitFor(t, func() bool { used, _ := d.Used(); return used > 0 })
+	got := d.get("a@x")
+	if got == nil || got.Begin != 5000 || got.FileSize != 99999 || got.Name != "movie.mkv" || len(got.Data) != 1000 {
+		t.Fatalf("read back %+v", got)
+	}
+	// Over the limit the least recently used article goes.
+	for _, id := range []string{"b@x", "c@x", "d@x"} {
+		d.put(id, a)
+	}
+	waitFor(t, func() bool { return d.get("d@x") != nil })
+	if used, max := d.Used(); used > max {
+		t.Errorf("used %d over max %d", used, max)
+	}
+	// A restart finds what is on disk.
+	d2 := newDiskCache()
+	if err := d2.Configure(dir, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if d2.get("d@x") == nil {
+		t.Error("cache lost across restart")
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("timed out")
+}

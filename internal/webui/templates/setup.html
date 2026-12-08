@@ -1,0 +1,38 @@
+{{define "content"}}
+<h1>Set up Clyde Instant</h1>
+<ol class="steps">
+{{range $i, $s := .Steps}}<li class="{{if eq $i $.Step}}current{{else if lt $i $.Step}}done{{end}}">
+  <a href="/instant/setup?step={{$s.Key}}">{{inc $i}}. {{$s.Title}}</a></li>{{end}}
+</ol>
+
+{{if eq .StepKey "plex"}}
+<div class="card" style="margin-bottom:16px">
+  <h3>Plex</h3>
+  <div class="big ok">Claimed by {{.S.Owner}}</div>
+  <p class="help">This server is registered with plex.tv as <b>{{.S.ServerName}}</b>. Once setup is done it appears in every Plex app signed in to that account.</p>
+</div>
+{{template "sec_server" .}}
+
+{{else if eq .StepKey "sources"}}
+<p class="sub">Add a debrid account, a Usenet provider, or both. Clyde Instant tries every source and plays whichever has the best release cached first.</p>
+{{template "sec_keys" .}}
+{{template "sec_usenet" .}}
+
+{{else if eq .StepKey "metadata"}}
+<p class="sub">TMDB powers the catalogue and search (required). TVDB is used for TV episode lists. Usenet needs at least one Newznab indexer; torrents come from Torrentio without setup.</p>
+{{template "sec_keys" .}}
+{{template "sec_indexers" .}}
+
+{{else if eq .StepKey "storage"}}
+{{template "sec_storage" .}}
+<form method="post" action="/instant/setup/finish" style="margin-top:20px">
+  <button class="primary">Finish setup</button>
+</form>
+{{end}}
+
+<div class="actions" style="margin-top:20px">
+  {{if .Prev}}<a class="btn" href="/instant/setup?step={{.Prev}}">← Back</a>{{end}}
+  {{if .Next}}<a class="btn" href="/instant/setup?step={{.Next}}">Next →</a>{{end}}
+</div>
+{{template "test_script"}}
+{{end}}

@@ -1,0 +1,271 @@
+// Package config is Clyde Instant's settings store: one owner-only JSON file in
+// the data folder, edited from the web UI and the setup wizard. Parts of
+// Clyde Instant subscribe to changes and apply them without a restart.
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+type Config struct {
+	Server   Server            `json:"server"`
+	Storage  Storage           `json:"storage"`
+	Playback Playback          `json:"playback"`
+	Keys     map[string]string `json:"keys"` // tmdb, torbox, realdebrid
+	Usenet   []UsenetProvider  `json:"usenet_providers"`
+	Subs     OpenSubtitles     `json:"opensubtitles"`
+	Indexers []Indexer         `json:"indexers"`
+	// SetupDone is set when the setup wizard finishes. Until then the web
+	// UI sends the owner to the wizard.
+	SetupDone bool `json:"setup_done"`
+}
+
+type Server struct {
+	Name    string   `json:"name"`
+	Listen  string   `json:"listen"`  // host:port for the PMS protocol and web UI
+	Publish []string `json:"publish"` // URLs given to plex.tv for clients
+	// PlexProduct is the product name registered with plex.tv. Plex apps
+	// only list servers whose product is "Plex Media Server".
+	PlexProduct string `json:"plex_product"`
+}
+
+type Storage struct {
+	// CacheDir holds fetched media (Usenet segments) for repeat reads.
+	CacheDir   string `json:"cache_dir"`
+	CacheMaxGB int    `json:"cache_max_gb"`
+	// SegmentsDir holds the short-lived pieces a remux writes for clients
+	// that cannot direct play (browsers).
+	SegmentsDir string `json:"segments_dir"`
+}
+
+type Playback struct {
+	// DirectPlayOnly stops Clyde Instant offering any conversion, even a copy
+	// remux: apps that can direct play always do, the rest show Plex's
+	// "cannot convert" message.
+	DirectPlayOnly bool `json:"direct_play_only"`
+}
+
+// OpenSubtitles is the opensubtitles.com account subtitles come from. The
+// API key is the app's (opensubtitles.com/consumers); signing in raises the
+// daily download allowance.
+type OpenSubtitles struct {
+	APIKey    string   `json:"api_key"`
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
+	Languages []string `json:"languages"` // ISO 639-1, e.g. en, fr
+}
+
+type UsenetProvider struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Host        string `json:"host"`
+	Port        int    `json:"port"`
+	TLS         bool   `json:"tls"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	Connections int    `json:"connections"`
+	// Priority orders main providers (lower first; equal ones share load).
+	Priority int `json:"priority"`
+	// Backfill providers (block accounts) are asked only for articles
+	// every main provider is missing.
+	Backfill bool `json:"backfill"`
+	Enabled  bool `json:"enabled"`
+}
+
+type Indexer struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	URL      string `json:"url"` // Newznab base URL, without /api
+	APIKey   string `json:"api_key"`
+	Priority int    `json:"priority"`
+	Enabled  bool   `json:"enabled"`
+}
+
+// Defaults is a fresh install's configuration, with folders inside the
+// data folder.
+func Defaults(dataDir string) Config {
+	if abs, err := filepath.Abs(dataDir); err == nil {
+		dataDir = abs
+	}
+	return Config{
+		Server: Server{Name: "Clyde Instant", Listen: "0.0.0.0:32450", PlexProduct: "Plex Media Server"},
+		Storage: Storage{CacheDir: filepath.Join(dataDir, "cache"), CacheMaxGB: 32,
+			SegmentsDir: filepath.Join(dataDir, "transcode")},
+		Keys: map[string]string{},
+	}
+}
+
+// Validate checks values a running server would trip over.
+func (c Config) Validate() error {
+	if strings.TrimSpace(c.Server.Name) == "" {
+		return errors.New("server name is empty")
+	}
+	if _, port, err := net.SplitHostPort(c.Server.Listen); err != nil || port == "" {
+		return fmt.Errorf("listen address %q is not host:port", c.Server.Listen)
+	}
+	for _, u := range c.Server.Publish {
+		p, err := url.Parse(u)
+		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" {
+			return fmt.Errorf("published address %q is not an http(s) URL", u)
+		}
+	}
+	if c.Storage.CacheDir == "" || c.Storage.SegmentsDir == "" {
+		return errors.New("cache and segments folders must be set")
+	}
+	if c.Storage.CacheMaxGB < 0 {
+		return errors.New("cache size cannot be negative")
+	}
+	for _, p := range c.Usenet {
+		if p.Host == "" || p.Port <= 0 || p.Port > 65535 {
+			return fmt.Errorf("usenet provider %q needs a host and port", p.Name)
+		}
+		if p.Connections <= 0 {
+			return fmt.Errorf("usenet provider %q needs at least one connection", p.Name)
+		}
+	}
+	for _, ix := range c.Indexers {
+		if p, err := url.Parse(ix.URL); err != nil || p.Host == "" {
+			return fmt.Errorf("indexer %q has no valid URL", ix.Name)
+		}
+	}
+	return nil
+}
+
+// clone deep-copies c so callers cannot change the store's copy.
+func (c Config) clone() Config {
+	out := c
+	out.Server.Publish = append([]string(nil), c.Server.Publish...)
+	out.Keys = make(map[string]string, len(c.Keys))
+	for k, v := range c.Keys {
+		out.Keys[k] = v
+	}
+	out.Usenet = append([]UsenetProvider(nil), c.Usenet...)
+	out.Indexers = append([]Indexer(nil), c.Indexers...)
+	out.Subs.Languages = append([]string(nil), c.Subs.Languages...)
+	return out
+}
+
+// NewID returns a short random id for a provider or indexer.
+func NewID() string {
+	b := make([]byte, 6)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Store holds the current configuration and saves every change.
+type Store struct {
+	path string
+
+	mu   sync.Mutex
+	cfg  Config
+	subs []Subscriber
+}
+
+// Subscriber is told about each saved change.
+type Subscriber func(old, cur Config)
+
+// Open loads path. When it does not exist, seed builds the first
+// configuration (defaults plus anything carried over from older files)
+// and it is saved.
+func Open(path string, seed func() Config) (*Store, error) {
+	s := &Store{path: path}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		s.cfg = seed()
+		if s.cfg.Keys == nil {
+			s.cfg.Keys = map[string]string{}
+		}
+		if err := s.save(); err != nil {
+			return nil, err
+		}
+		return s, nil
+	case err != nil:
+		return nil, err
+	}
+	s.cfg = Defaults(filepath.Dir(path))
+	if err := json.Unmarshal(b, &s.cfg); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if s.cfg.Keys == nil {
+		s.cfg.Keys = map[string]string{}
+	}
+	// Older files kept folders relative to the working directory.
+	for _, dir := range []*string{&s.cfg.Storage.CacheDir, &s.cfg.Storage.SegmentsDir} {
+		if *dir != "" && !filepath.IsAbs(*dir) {
+			if abs, err := filepath.Abs(*dir); err == nil {
+				*dir = abs
+			}
+		}
+	}
+	return s, nil
+}
+
+// Get returns a copy of the current configuration.
+func (s *Store) Get() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.clone()
+}
+
+// Update applies fn to a copy, validates and saves it, then tells
+// subscribers. Nothing changes if fn or validation fails.
+func (s *Store) Update(fn func(c *Config) error) error {
+	s.mu.Lock()
+	old := s.cfg.clone()
+	next := s.cfg.clone()
+	if err := fn(&next); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if err := next.Validate(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.cfg = next
+	if err := s.save(); err != nil {
+		s.cfg = old
+		s.mu.Unlock()
+		return err
+	}
+	subs := append([]Subscriber(nil), s.subs...)
+	cur := s.cfg.clone()
+	s.mu.Unlock()
+	for _, fn := range subs {
+		fn(old, cur)
+	}
+	return nil
+}
+
+// OnChange registers fn to run after every saved change.
+func (s *Store) OnChange(fn Subscriber) {
+	s.mu.Lock()
+	s.subs = append(s.subs, fn)
+	s.mu.Unlock()
+}
+
+// save writes the file atomically, owner-only (it holds keys and passwords).
+func (s *Store) save() error {
+	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}

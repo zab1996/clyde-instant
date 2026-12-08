@@ -1,0 +1,175 @@
+// Package newznab searches Newznab indexers (NZBGeek, NZBFinder, ...) and
+// downloads the NZBs they list.
+package newznab
+
+import (
+	"context"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/usenet"
+)
+
+var client = &http.Client{Timeout: 30 * time.Second}
+
+// Result is one release an indexer offers.
+type Result struct {
+	Title   string
+	Size    int64
+	NZBURL  string // carries the API key; never log it
+	Indexer string
+	Grabs   int
+	PubDate time.Time
+}
+
+type rss struct {
+	XMLName xml.Name
+	Code    string `xml:"code,attr"`
+	Desc    string `xml:"description,attr"`
+	Items   []struct {
+		Title     string `xml:"title"`
+		Link      string `xml:"link"`
+		PubDate   string `xml:"pubDate"`
+		Enclosure struct {
+			URL    string `xml:"url,attr"`
+			Length int64  `xml:"length,attr"`
+		} `xml:"enclosure"`
+		Attrs []struct {
+			Name  string `xml:"name,attr"`
+			Value string `xml:"value,attr"`
+		} `xml:"attr"`
+	} `xml:"channel>item"`
+}
+
+func apiURL(ix config.Indexer, q url.Values) (string, error) {
+	u, err := url.Parse(strings.TrimRight(ix.URL, "/"))
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("indexer %s: bad URL", ix.Name)
+	}
+	if !strings.HasSuffix(u.Path, "/api") {
+		u.Path += "/api"
+	}
+	q.Set("apikey", ix.APIKey)
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// Movie searches one indexer by IMDb id (tt1234567).
+func Movie(ctx context.Context, ix config.Indexer, imdbID string) ([]Result, error) {
+	id := strings.TrimPrefix(strings.ToLower(imdbID), "tt")
+	u, err := apiURL(ix, url.Values{"t": {"movie"}, "imdbid": {id}, "extended": {"1"}, "limit": {"100"}})
+	if err != nil {
+		return nil, err
+	}
+	return search(ctx, ix, u)
+}
+
+// Episode searches one indexer for an episode (t=tvsearch, by IMDb and
+// TVDB id when known). ep 0 searches the whole season, for packs.
+func Episode(ctx context.Context, ix config.Indexer, imdbID string, tvdbID, season, ep int) ([]Result, error) {
+	q := url.Values{"t": {"tvsearch"}, "season": {strconv.Itoa(season)}, "extended": {"1"}, "limit": {"100"}}
+	if ep > 0 {
+		q.Set("ep", strconv.Itoa(ep))
+	}
+	if imdbID != "" {
+		q.Set("imdbid", strings.TrimPrefix(strings.ToLower(imdbID), "tt"))
+	}
+	if tvdbID > 0 {
+		q.Set("tvdbid", strconv.Itoa(tvdbID))
+	}
+	u, err := apiURL(ix, q)
+	if err != nil {
+		return nil, err
+	}
+	return search(ctx, ix, u)
+}
+
+// Search is a free-text search (t=search), for releases id searches miss.
+func Search(ctx context.Context, ix config.Indexer, query string) ([]Result, error) {
+	u, err := apiURL(ix, url.Values{"t": {"search"}, "q": {query}, "extended": {"1"}, "limit": {"100"}})
+	if err != nil {
+		return nil, err
+	}
+	return search(ctx, ix, u)
+}
+
+func search(ctx context.Context, ix config.Indexer, u string) ([]Result, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "Clyde Instant")
+	resp, err := client.Do(req)
+	if err != nil {
+		// The error text holds the URL, and so the key.
+		return nil, fmt.Errorf("indexer %s: request failed", ix.Name)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("indexer %s: HTTP %d", ix.Name, resp.StatusCode)
+	}
+	return parse(ix.Name, body)
+}
+
+func parse(indexer string, body []byte) ([]Result, error) {
+	var doc rss
+	if err := xml.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("indexer %s: not a Newznab answer", indexer)
+	}
+	if doc.XMLName.Local == "error" {
+		return nil, fmt.Errorf("indexer %s: error %s: %s", indexer, doc.Code, doc.Desc)
+	}
+	var out []Result
+	for _, it := range doc.Items {
+		r := Result{Title: strings.TrimSpace(it.Title), Size: it.Enclosure.Length, NZBURL: it.Enclosure.URL, Indexer: indexer}
+		if r.NZBURL == "" {
+			r.NZBURL = it.Link
+		}
+		for _, a := range it.Attrs {
+			switch a.Name {
+			case "size":
+				if n, err := strconv.ParseInt(a.Value, 10, 64); err == nil && n > 0 {
+					r.Size = n
+				}
+			case "grabs":
+				r.Grabs, _ = strconv.Atoi(a.Value)
+			}
+		}
+		if t, err := time.Parse(time.RFC1123Z, it.PubDate); err == nil {
+			r.PubDate = t
+		}
+		if r.Title != "" && r.NZBURL != "" {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+// NZB downloads and parses a result's NZB.
+func NZB(ctx context.Context, r Result) (*usenet.NZB, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.NZBURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("nzb %s: bad link", r.Title)
+	}
+	req.Header.Set("User-Agent", "Clyde Instant")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("nzb %s from %s: request failed", r.Title, r.Indexer)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("nzb %s from %s: HTTP %d", r.Title, r.Indexer, resp.StatusCode)
+	}
+	return usenet.ParseNZB(io.LimitReader(resp.Body, 64<<20))
+}

@@ -1,0 +1,821 @@
+{
+ "Debug": {
+  "allow_partial_overseerr_requests": true,
+  "alternate_scrape_time_24h": "00:00",
+  "anime_movies_folder_name": "Anime Movies",
+  "anime_tv_shows_folder_name": "Anime TV Shows",
+  "apply_to_anime_tv_shows": true,
+  "apply_to_documentary_movies": true,
+  "apply_to_documentary_tv_shows": true,
+  "auto_run_program": true,
+  "check_for_updates": true,
+  "checking_queue_period": 3600,
+  "cinesync_path": "",
+  "content_source_check_period": {
+   "My Friends Plex RSS Watchlist_1": 15.0,
+   "My Plex Watchlist_1": 15.0,
+   "Other Plex Watchlist_1": 15.0,
+   "Overseerr_1": 15.0,
+   "Overseerr_2": 15.0,
+   "Plex Friends Watchlist_1": 15.0
+  },
+  "delayed_scrape_based_on_score": false,
+  "delayed_scrape_time_limit": 6,
+  "disable_content_source_caching": false,
+  "disable_initialization": false,
+  "disable_not_wanted_check": false,
+  "disable_unblacklisting": true,
+  "do_not_add_plex_watch_history_items_to_queue": false,
+  "documentary_movies_folder_name": "Documentary Movies",
+  "documentary_tv_shows_folder_name": "Documentary TV Shows",
+  "emby_jellyfin_token": "",
+  "emby_jellyfin_url": "",
+  "emphasize_number_of_items_over_quality": false,
+  "enable_crash_test": false,
+  "enable_detailed_notification_information": false,
+  "enable_granular_version_additions": false,
+  "enable_library_maintenance_task": false,
+  "enable_plex_removal_caching": true,
+  "enable_reverse_order_scraping": false,
+  "enable_separate_anime_folders": false,
+  "enable_separate_documentary_folders": false,
+  "enable_tracemalloc": false,
+  "enable_unmatched_items_check": true,
+  "filename_filter_out_list": "",
+  "ignore_wanted_queue_throttling": false,
+  "logging_level": "DEBUG",
+  "max_upgrading_score": 0,
+  "minimum_scrape_score": 0,
+  "movies_folder_name": "Movies",
+  "nas_paths": [],
+  "only_current_file": false,
+  "plex_removal_cache_delay_minutes": 360,
+  "plex_watchlist_keep_series": true,
+  "plex_watchlist_removal": true,
+  "rescrape_missing_files": false,
+  "sanitizer_replacement_character": "_",
+  "scale_final_scores": false,
+  "skip_initial_multi_scrape_for_new_content": false,
+  "sort_by_uncached_status": false,
+  "symlink_episode_template": "{title} ({year})/Season {season_number:02d}/{title} ({year}) - S{season_number:02d}E{episode_number:02d} - {episode_title} - {imdb_id} - {version} - ({original_filename})",
+  "symlink_movie_template": "{title} ({year})/{title} ({year}) - {imdb_id} - {version} - ({original_filename}",
+  "symlink_organize_by_type": true,
+  "timezone_override": "",
+  "tracemalloc_sample_rate": 100,
+  "trakt_watchlist_keep_series": false,
+  "trakt_watchlist_removal": false,
+  "truncate_episode_notifications": false,
+  "tv_shows_folder_name": "TV Shows",
+  "unblacklisting_cutoff_date": "",
+  "upgrade_queue_duration_hours": "24",
+  "use_alternate_scrape_time_strategy": false,
+  "use_symlinks_on_windows": false
+ },
+ "Scraping": {
+  "accept_uncached_within_hours": 0,
+  "delayed_upgrade_scrape_days": 0,
+  "disable_adult": false,
+  "enable_seadex_priority": false,
+  "enable_upgrading": false,
+  "enable_upgrading_cleanup": true,
+  "filter_trash_releases": true,
+  "hybrid_mode": false,
+  "ignore_nzb_season_packs": true,
+  "jackett_seeders_only": true,
+  "minimum_scrape_score": 0,
+  "scraper_timeout": 20,
+  "soft_max_size_gb": false,
+  "trakt_early_releases": false,
+  "trakt_rate_limit_enabled": true,
+  "ultimate_sort_order": "None",
+  "uncached_content_handling": "None",
+  "upgrade_similarity_threshold": 0.95,
+  "upgrading_percentage_threshold": 0.1,
+  "versions": {
+   "1080p": {
+    "AltHUB_1": 20,
+    "Jackett_1": 18,
+    "NZBGeek_1": 20,
+    "NinjaCentral_1": 20,
+    "Nyaa_1": 22,
+    "Nzbplanet_1": 20,
+    "Torrentio_1": 30,
+    "Zilean_1": 30,
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 5,
+    "display_name": "",
+    "enable_hdr": false,
+    "enable_scraper_priorities": true,
+    "enable_spanish_episode_parsing": false,
+    "fallback_after_attempts": 0,
+    "fallback_at_scrape_time": false,
+    "fallback_version": "720 and below",
+    "filter_in": [],
+    "filter_out": [
+     {
+      "pattern": "\u0439",
+      "source": "both"
+     },
+     {
+      "pattern": "\u044f",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0434",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0433",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0451",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0436",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0444",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0426",
+      "source": "both"
+     },
+     {
+      "pattern": "Telesync",
+      "source": "both"
+     },
+     {
+      "pattern": "\\.3D\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "HD-TS",
+      "source": "both"
+     },
+     {
+      "pattern": "\\.TS\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "\\.CAM\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "HDCAM",
+      "source": "both"
+     },
+     {
+      "pattern": "Telecine",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i)\\bHDTS\\b",
+      "source": "both"
+     },
+     {
+      "pattern": "HDTC",
+      "source": "both"
+     },
+     {
+      "pattern": "READNFO",
+      "source": "both"
+     },
+     {
+      "pattern": "bilibili",
+      "source": "both"
+     },
+     {
+      "pattern": "HINDI",
+      "source": "both"
+     },
+     {
+      "pattern": "DoVi",
+      "source": "both"
+     },
+     {
+      "pattern": "dem3nt3",
+      "source": "both"
+     },
+     {
+      "pattern": "\\bAV1\\b",
+      "source": "both"
+     },
+     {
+      "pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264)|HDTV\\.(?:x264|XviD))",
+      "source": "debrid"
+     },
+     {
+      "pattern": "(?i).*\\bTS\\b$",
+      "source": "both"
+     }
+    ],
+    "foreign_language_penalty": 100,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": 18,
+    "max_resolution": "1080p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 3,
+    "min_size_gb": 0.4,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+     [
+      "(?i)audio.?description",
+      500
+     ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "==",
+    "resolution_weight": 1,
+    "scraper_priorities": {},
+    "similarity_threshold": 0.75,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "wake_count": 0,
+    "year_match_weight": 3
+   },
+   "1080p debrid first": {
+    "AltHUB_1": 0,
+    "Jackett_1": 0,
+    "NZBGeek_1": 0,
+    "NinjaCentral_1": 0,
+    "Nyaa_1": 0,
+    "Nzbplanet_1": 0,
+    "Torrentio_1": 0,
+    "Zilean_1": 0,
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 1,
+    "display_name": "1080p Copy",
+    "enable_hdr": false,
+    "enable_scraper_priorities": true,
+    "enable_spanish_episode_parsing": false,
+    "fallback_after_attempts": 0,
+    "fallback_at_scrape_time": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [
+     {
+      "pattern": "\u0439",
+      "source": "both"
+     },
+     {
+      "pattern": "\u044f",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0434",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0433",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0451",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0436",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0444",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0426",
+      "source": "both"
+     },
+     {
+      "pattern": "RAR",
+      "source": "both"
+     },
+     {
+      "pattern": ".nfo",
+      "source": "both"
+     },
+     {
+      "pattern": "Telesync",
+      "source": "both"
+     },
+     {
+      "pattern": "3D",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i)\\\\bHDTS\\\\b",
+      "source": "both"
+     },
+     {
+      "pattern": "HD-TS",
+      "source": "both"
+     },
+     {
+      "pattern": "\\\\.TS\\\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "\\\\.CAM\\\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "HDCAM",
+      "source": "both"
+     },
+     {
+      "pattern": "Telecine",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i).*\\\\bTS\\\\b$",
+      "source": "both"
+     },
+     {
+      "pattern": "HDTC",
+      "source": "both"
+     },
+     {
+      "pattern": "READNFO",
+      "source": "both"
+     },
+     {
+      "pattern": "bilibili",
+      "source": "both"
+     },
+     {
+      "pattern": "HINDI",
+      "source": "both"
+     },
+     {
+      "pattern": "DoVi",
+      "source": "both"
+     },
+     {
+      "pattern": "dem3nt3",
+      "source": "both"
+     },
+     {
+      "pattern": "AV1",
+      "source": "both"
+     },
+     {
+      "pattern": "web[ ._-]*(?:dl|rip|h\\\\.?26[45]|x26[45])|bdrip|hdrip|dvdrip|bluray[ ._-]*x264|hdtv[ ._-]*(?:x264|xvid)",
+      "source": "debrid"
+     }
+    ],
+    "foreign_language_penalty": 30,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": null,
+    "max_resolution": "1080p",
+    "max_size_gb": 20,
+    "min_bitrate_mbps": 1,
+    "min_size_gb": 0,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+     [
+      "(?i)audio.?description",
+      500
+     ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "<=",
+    "resolution_weight": 1,
+    "scraper_priorities": {},
+    "similarity_threshold": 0.75,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "wake_count": 0,
+    "year_match_weight": 3
+   },
+   "4k": {
+    "AltHUB_1": 20,
+    "Jackett_1": 18,
+    "NZBGeek_1": 20,
+    "NinjaCentral_1": 20,
+    "Nyaa_1": 22,
+    "Nzbplanet_1": 20,
+    "Torrentio_1": 30,
+    "Zilean_1": 30,
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 1,
+    "display_name": "4k",
+    "enable_hdr": false,
+    "enable_scraper_priorities": true,
+    "enable_spanish_episode_parsing": false,
+    "fallback_after_attempts": 0,
+    "fallback_at_scrape_time": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [
+     {
+      "pattern": "\u0439",
+      "source": "both"
+     },
+     {
+      "pattern": "\u044f",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0434",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0433",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0451",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0436",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0444",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0426",
+      "source": "both"
+     },
+     {
+      "pattern": "Telesync",
+      "source": "both"
+     },
+     {
+      "pattern": "\\.3D\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i)\\bHDTS\\b",
+      "source": "both"
+     },
+     {
+      "pattern": "HD-TS",
+      "source": "both"
+     },
+     {
+      "pattern": "\\.TS\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "\\.CAM\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "HDCAM",
+      "source": "both"
+     },
+     {
+      "pattern": "Telecine",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i).*\\bTS\\b$",
+      "source": "both"
+     },
+     {
+      "pattern": "HDTC",
+      "source": "both"
+     },
+     {
+      "pattern": "READNFO",
+      "source": "both"
+     },
+     {
+      "pattern": "bilibili",
+      "source": "both"
+     },
+     {
+      "pattern": "HINDI",
+      "source": "both"
+     },
+     {
+      "pattern": "DoVi",
+      "source": "both"
+     },
+     {
+      "pattern": "dem3nt3",
+      "source": "both"
+     },
+     {
+      "pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264)|HDTV\\.(?:x264|XviD))",
+      "source": "debrid"
+     },
+     {
+      "pattern": "\\bAV1\\b",
+      "source": "both"
+     }
+    ],
+    "foreign_language_penalty": 100,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": 30,
+    "max_resolution": "2160p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 7,
+    "min_size_gb": 0,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+     [
+      "(?i)audio.?description",
+      500
+     ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "==",
+    "resolution_weight": 1,
+    "scraper_priorities": {},
+    "similarity_threshold": 0.85,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "wake_count": 0,
+    "year_match_weight": 3
+   },
+   "720 and below": {
+    "AltHUB_1": 20,
+    "Jackett_1": 18,
+    "NZBGeek_1": 20,
+    "NinjaCentral_1": 20,
+    "Nyaa_1": 22,
+    "Nzbplanet_1": 20,
+    "Torrentio_1": 30,
+    "Zilean_1": 30,
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 5,
+    "display_name": "720 and under",
+    "enable_hdr": false,
+    "enable_scraper_priorities": true,
+    "enable_spanish_episode_parsing": false,
+    "fallback_after_attempts": 0,
+    "fallback_at_scrape_time": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [
+     {
+      "pattern": "\u0439",
+      "source": "both"
+     },
+     {
+      "pattern": "\u044f",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0434",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0433",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0451",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0436",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0444",
+      "source": "both"
+     },
+     {
+      "pattern": "\u0426",
+      "source": "both"
+     },
+     {
+      "pattern": "Telesync",
+      "source": "both"
+     },
+     {
+      "pattern": "\\\\.3D\\\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i)\\\\bHDTS\\\\b",
+      "source": "both"
+     },
+     {
+      "pattern": "HD-TS",
+      "source": "both"
+     },
+     {
+      "pattern": "\\\\.TS\\\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "\\\\.CAM\\\\.",
+      "source": "both"
+     },
+     {
+      "pattern": "HDCAM",
+      "source": "both"
+     },
+     {
+      "pattern": "Telecine",
+      "source": "both"
+     },
+     {
+      "pattern": "(?i).*\\\\bTS\\\\b$",
+      "source": "both"
+     },
+     {
+      "pattern": "HDTC",
+      "source": "both"
+     },
+     {
+      "pattern": "READNFO",
+      "source": "both"
+     },
+     {
+      "pattern": "bilibili",
+      "source": "both"
+     },
+     {
+      "pattern": "HINDI",
+      "source": "both"
+     },
+     {
+      "pattern": "DoVi",
+      "source": "both"
+     },
+     {
+      "pattern": "dem3nt3",
+      "source": "both"
+     },
+     {
+      "pattern": "AV1",
+      "source": "both"
+     },
+     {
+      "pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264)|HDTV\\.(?:x264|XviD))",
+      "source": "debrid"
+     }
+    ],
+    "foreign_language_penalty": 100,
+    "hdr_weight": 0,
+    "language_code": "en",
+    "max_bitrate_mbps": 18,
+    "max_resolution": "720p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 0,
+    "min_size_gb": 0.4,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+     [
+      "(?i)audio.?description",
+      500
+     ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "<=",
+    "resolution_weight": 1,
+    "scraper_priorities": {},
+    "similarity_threshold": 0.75,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 1,
+    "size_weight": 1,
+    "use_alternative_titles": false,
+    "wake_count": 0,
+    "year_match_weight": 3
+   },
+   "UFC": {
+    "AltHUB_1": 0,
+    "Jackett_1": 0,
+    "NZBGeek_1": 500,
+    "NinjaCentral_1": 0,
+    "Nyaa_1": 0,
+    "Nzbplanet_1": 0,
+    "Torrentio_1": 0,
+    "Zilean_1": 0,
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 3,
+    "display_name": "UFC",
+    "enable_hdr": false,
+    "enable_scraper_priorities": true,
+    "enable_spanish_episode_parsing": false,
+    "fallback_after_attempts": 0,
+    "fallback_at_scrape_time": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [
+     {
+      "pattern": "(\\.DUBBED\\.|\\.3D\\.|\\.H?D?.?CAM\\.|\\.HDTS\\.|\\.MP4\\.|^watchable-|\\.M2TS|\\.TS|\\.RAR|Prelim|540p|480p|720p|VLOG|Episode)",
+      "source": "both"
+     }
+    ],
+    "foreign_language_penalty": 30,
+    "hdr_weight": 3,
+    "language_code": "en",
+    "max_bitrate_mbps": null,
+    "max_resolution": "1080p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 0.01,
+    "min_size_gb": 0.01,
+    "preferred_filter_in": [
+     [
+      "(UFC)",
+      500
+     ],
+     [
+      "(verum|tgx|-ali)",
+      50
+     ],
+     [
+      "(PPV)",
+      1000
+     ],
+     [
+      "((?<=^UFC\\.\\d\\d\\d)(.*)|(?<=^UFC\\s\\d\\d\\d)(.*))",
+      1000
+     ]
+    ],
+    "preferred_filter_out": [
+     [
+      "(?i)audio.?description",
+      500
+     ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "==",
+    "resolution_weight": 3,
+    "scraper_priorities": {},
+    "similarity_threshold": 0.8,
+    "similarity_threshold_anime": 0.35,
+    "similarity_weight": 3,
+    "size_weight": "5",
+    "use_alternative_titles": false,
+    "wake_count": 0,
+    "year_match_weight": 3
+   },
+   "no filter": {
+    "AltHUB_1": 0,
+    "Jackett_1": 0,
+    "NZBGeek_1": 0,
+    "NinjaCentral_1": 0,
+    "Nyaa_1": 0,
+    "Nzbplanet_1": 0,
+    "Torrentio_1": 0,
+    "Zilean_1": 0,
+    "anime_filter_mode": "None",
+    "audio_description_penalty": 10000,
+    "bitrate_weight": 3,
+    "enable_hdr": false,
+    "enable_scraper_priorities": true,
+    "enable_spanish_episode_parsing": false,
+    "fallback_after_attempts": 0,
+    "fallback_at_scrape_time": false,
+    "fallback_version": "None",
+    "filter_in": [],
+    "filter_out": [],
+    "foreign_language_penalty": 30,
+    "hdr_weight": 3,
+    "language_code": "en",
+    "max_bitrate_mbps": null,
+    "max_resolution": "2160p",
+    "max_size_gb": null,
+    "min_bitrate_mbps": 0.01,
+    "min_size_gb": 0.01,
+    "preferred_filter_in": [],
+    "preferred_filter_out": [
+     [
+      "(?i)audio.?description",
+      500
+     ]
+    ],
+    "require_physical_release": false,
+    "resolution_wanted": "<=",
+    "resolution_weight": 3,
+    "scraper_priorities": {},
+    "similarity_threshold": 0.85,
+    "similarity_threshold_anime": 0.8,
+    "similarity_weight": 3,
+    "size_weight": 3,
+    "use_alternative_titles": false,
+    "wake_count": 0,
+    "year_match_weight": 3
+   }
+  }
+ },
+ "Usenet Provider": {
+  "disable_nzb_season_packs": true
+ }
+}

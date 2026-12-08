@@ -1,0 +1,66 @@
+{{define "content"}}
+<h1>Status</h1>
+<p class="sub">{{.S.ServerName}} · <span class="mono">{{.S.MachineID}}</span></p>
+<div class="grid">
+  <div class="card"><h3>plex.tv</h3>
+    {{if .S.TokenOK}}<div class="big ok">Registered</div>{{else}}<div class="big bad">Token not accepted</div>{{end}}
+    <div class="muted">Owner: {{.S.Owner}}</div></div>
+  <div class="card"><h3>Active Version</h3><div class="big">{{.S.ActiveVersion}}</div>
+    <div><a href="/instant/versions">Change</a></div></div>
+  <div class="card"><h3>Sources</h3>
+    {{range .S.Providers}}<div>{{if .Configured}}<span class="ok">●</span>{{else}}<span class="muted">○</span>{{end}} {{.Name}}</div>{{end}}
+    <div class="help">No preferred source: each release is tried on every account and Usenet at once.</div></div>
+  <div class="card"><h3>Usenet cache</h3>
+    {{if .S.CacheMax}}<div class="big">{{bytes .S.CacheUsed}}</div><div class="muted">of {{bytes .S.CacheMax}} · oldest removed first</div>
+    {{else}}<div class="muted">Off (set a size under Settings → Storage)</div>{{end}}</div>
+  <div class="card"><h3>Published connections</h3>
+    {{range .S.Connections}}<div class="mono">{{.}}</div>{{else}}<div class="muted">none</div>{{end}}</div>
+</div>
+<h2>Now streaming</h2>
+<div id="streams">{{template "streams" .Streams}}</div>
+<script>
+// Keep "Now streaming" live without reloading the page.
+setInterval(async () => {
+  if (document.hidden) return;
+  try {
+    const r = await fetch("/instant/?partial=streams", {cache: "no-store"});
+    if (r.ok) document.getElementById("streams").innerHTML = await r.text();
+  } catch (e) {}
+}, 5000);
+</script>
+<h2>Recent plays</h2>
+{{template "records" .Recent}}
+<p style="margin-top:10px"><a href="/instant/log">Full resolve log →</a></p>
+{{end}}
+
+{{define "records"}}
+{{if .}}<div class="table-wrap"><table>
+<tr><th>When</th><th>Movie</th><th>Version</th><th>Release</th><th>Account</th><th class="num">Took</th></tr>
+{{range .}}<tr>
+  <td class="muted">{{ago .At}}</td>
+  <td><a href="/instant/log/{{.ID}}">{{.Movie}} ({{.Year}})</a></td>
+  <td>{{.Version}}</td>
+  <td>{{if .Chosen}}{{.Chosen}}{{else}}<span class="bad">{{.Err}}</span>{{end}}</td>
+  <td>{{.Provider}}</td>
+  <td class="num">{{dur .Took}}</td>
+</tr>{{end}}
+</table></div>{{else}}<p class="muted">Nothing played yet.</p>{{end}}
+{{end}}
+
+{{define "streams"}}
+{{if .}}<div class="table-wrap"><table>
+<tr><th>Title</th><th>Client</th><th>Playback</th><th>Source</th><th>Progress</th><th class="num">Sent</th></tr>
+{{range .}}<tr>
+  <td><b>{{.Title}}</b>{{if .Year}} ({{.Year}}){{end}}
+    <div class="muted">{{.Video}}{{if .Audio}} · {{.Audio}}{{end}}</div></td>
+  <td>{{if .Product}}{{.Product}}{{else}}Plex app{{end}}
+    <div class="muted">{{.Device}}{{if .Platform}} · {{.Platform}}{{end}}{{if .Address}} · <span class="mono">{{.Address}}</span>{{end}}</div></td>
+  <td><span class="pill{{if eq .Mode "Direct play"}} accent{{end}}">{{if .Mode}}{{.Mode}}{{else}}Starting{{end}}</span>
+    <div class="muted">{{if .State}}{{.State}}{{end}}</div></td>
+  <td>{{if .Provider}}{{.Provider}}<div class="muted mono">{{.Release}}</div>{{else if .Remote}}<span class="muted">Finding a release…</span>{{else}}<span class="muted">Local file</span>{{end}}</td>
+  <td>{{if .DurationMs}}{{clock .PositionMs}} / {{clock .DurationMs}}
+    <div class="muted">{{pct .PositionMs .DurationMs}}%</div>{{else}}<span class="muted">–</span>{{end}}</td>
+  <td class="num">{{bytes .Bytes}}<div class="muted">{{if .Rate}}{{bytes .Rate}}/s avg{{end}}</div></td>
+</tr>{{end}}
+</table></div>{{else}}<p class="muted">Nothing is playing.</p>{{end}}
+{{end}}

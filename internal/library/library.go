@@ -1,0 +1,356 @@
+// Package library is Clyde Instant's catalogue: the whole of TMDB, with a movie
+// created the first time anything asks for it, plus the titles pinned in
+// catalog.json and the ones the owner's lists bring in.
+package library
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/tmdb"
+)
+
+// RemoteBase offsets ratingKeys of TMDB-created movies so they never collide
+// with catalogue ids: ratingKey = RemoteBase + TMDB id.
+const RemoteBase = 10_000_000
+
+const (
+	rowTTL       = time.Hour
+	listTTL      = 5 * time.Minute // My List follows watchlists closely
+	fetchWorkers = 8
+)
+
+// ListSource is a content source feeding "My List" (watchlists, Trakt,
+// MDBList...). It returns TMDB movie ids.
+type ListSource interface {
+	Name() string
+	Movies(ctx context.Context) ([]int, error)
+}
+
+type Library struct {
+	Base *catalog.Catalog
+	TMDB *tmdb.Client
+
+	// OnChange is called after pins or hides change, to persist them.
+	OnChange func(pinned, hidden []int)
+
+	mu     sync.Mutex
+	movies map[int]*catalog.Movie // by TMDB id
+	rows   map[string]cachedRow
+	hidden map[int]bool
+	pinned []int // TMDB ids, newest first
+
+	sources []ListSource
+
+	tvOnce sync.Once
+	tvs    *tvState
+}
+
+// SourceNames lists the names of the lists feeding My List.
+func (l *Library) SourceNames() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, s := range l.sources {
+		out = append(out, s.Name())
+	}
+	return out
+}
+
+// AddSource adds a list that feeds My List.
+func (l *Library) AddSource(s ListSource) {
+	l.mu.Lock()
+	l.sources = append(l.sources, s)
+	l.mu.Unlock()
+}
+
+type cachedRow struct {
+	ids []int
+	at  time.Time
+}
+
+func New(base *catalog.Catalog, t *tmdb.Client) *Library {
+	return &Library{Base: base, TMDB: t, movies: map[int]*catalog.Movie{}, rows: map[string]cachedRow{}, hidden: map[int]bool{}}
+}
+
+// Hide keeps a TMDB title out of rows and search (the web UI's "hide").
+func (l *Library) Hide(tmdbID int, hidden bool) {
+	l.mu.Lock()
+	if hidden {
+		l.hidden[tmdbID] = true
+	} else {
+		delete(l.hidden, tmdbID)
+	}
+	l.mu.Unlock()
+	l.changed()
+}
+
+// Pin puts a TMDB title in the library's Recently Added row.
+func (l *Library) Pin(tmdbID int, pinned bool) {
+	l.mu.Lock()
+	out := []int{}
+	if pinned {
+		out = append(out, tmdbID)
+	}
+	for _, id := range l.pinned {
+		if id != tmdbID {
+			out = append(out, id)
+		}
+	}
+	l.pinned = out
+	l.mu.Unlock()
+	l.changed()
+}
+
+// Load sets pins and hides without calling OnChange (startup).
+func (l *Library) Load(pinned, hidden []int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.pinned = append([]int(nil), pinned...)
+	l.hidden = map[int]bool{}
+	for _, id := range hidden {
+		l.hidden[id] = true
+	}
+}
+
+// State returns the pinned (newest first) and hidden TMDB ids.
+func (l *Library) State() (pinned, hidden []int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	pinned = append(pinned, l.pinned...)
+	for id := range l.hidden {
+		hidden = append(hidden, id)
+	}
+	return pinned, hidden
+}
+
+// IsPinned / IsHidden report a TMDB title's state.
+func (l *Library) IsPinned(tmdbID int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, id := range l.pinned {
+		if id == tmdbID {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Library) IsHidden(tmdbID int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.hidden[tmdbID]
+}
+
+// Movies resolves TMDB ids to movies (hidden ones included), for the web UI.
+func (l *Library) Movies(ctx context.Context, ids []int) []*catalog.Movie {
+	out := make([]*catalog.Movie, 0, len(ids))
+	for _, id := range ids {
+		if m := l.byTMDB(ctx, id); m != nil {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func (l *Library) changed() {
+	if l.OnChange != nil {
+		l.OnChange(l.State())
+	}
+}
+
+// byTMDB returns the movie for a TMDB id, fetching its details the first
+// time. Movies are complete before anyone else can see them.
+func (l *Library) byTMDB(ctx context.Context, id int) *catalog.Movie {
+	for _, m := range l.Base.Movies {
+		if m.TMDBID == id {
+			return m
+		}
+	}
+	l.mu.Lock()
+	m := l.movies[id]
+	l.mu.Unlock()
+	if m != nil {
+		return m
+	}
+	t, err := l.TMDB.Movie(ctx, id)
+	if err != nil {
+		slog.Warn("tmdb lookup failed", "tmdb", id, "err", err)
+		return nil
+	}
+	m = FromTMDB(RemoteBase+id, t)
+	l.mu.Lock()
+	if existing := l.movies[id]; existing != nil {
+		m = existing
+	} else {
+		l.movies[id] = m
+	}
+	l.mu.Unlock()
+	return m
+}
+
+// FromTMDB builds a remote catalogue movie from TMDB details.
+func FromTMDB(id int, t *tmdb.Movie) *catalog.Movie {
+	m := &catalog.Movie{ID: id, TMDBID: t.ID, IMDbID: t.IMDbID, Title: t.Title, Year: t.Year(),
+		Runtime: t.Runtime, Summary: t.Overview, Tagline: t.Tagline, Released: t.ReleaseDate,
+		Genres: t.GenreNames(), OriginalLanguage: t.OriginalLanguage, PosterPath: t.PosterPath,
+		ArtPath: t.BackdropPath, AvailableFrom: t.AvailableFrom(), AddedAt: time.Now().Unix()}
+	if len(t.ProductionCompanies) > 0 {
+		m.Studio = t.ProductionCompanies[0].Name
+	}
+	m.SetStream("", catalog.Placeholder(m.Runtime))
+	return m
+}
+
+// many resolves TMDB ids to movies in parallel, keeping order and skipping
+// hidden or unknown titles and ones without an IMDb id (nothing to search).
+func (l *Library) many(ctx context.Context, ids []int) []*catalog.Movie {
+	out := make([]*catalog.Movie, len(ids))
+	sem := make(chan struct{}, fetchWorkers)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		l.mu.Lock()
+		hidden := l.hidden[id]
+		l.mu.Unlock()
+		if hidden {
+			continue
+		}
+		wg.Add(1)
+		go func(i, id int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			out[i] = l.byTMDB(ctx, id)
+		}(i, id)
+	}
+	wg.Wait()
+	var kept []*catalog.Movie
+	for _, m := range out {
+		if m != nil && (!m.Remote() || m.IMDbID != "") {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
+func (l *Library) Get(ctx context.Context, id int) *catalog.Movie {
+	if kind, _, _, _ := catalog.ParseKey(id); kind == catalog.KindEpisode {
+		return l.Episode(ctx, id)
+	} else if kind != catalog.KindOther {
+		return nil
+	}
+	if id >= RemoteBase {
+		return l.byTMDB(ctx, id-RemoteBase)
+	}
+	return l.Base.Movie(id)
+}
+
+func (l *Library) row(ctx context.Context, name string, fetch func(context.Context) ([]int, error)) []*catalog.Movie {
+	l.mu.Lock()
+	cr, ok := l.rows[name]
+	l.mu.Unlock()
+	ttl := rowTTL
+	if name == "mylist" {
+		ttl = listTTL
+	}
+	if !ok || time.Since(cr.at) > ttl {
+		ids, err := fetch(ctx)
+		if err != nil {
+			slog.Warn("row refresh failed", "row", name, "err", err)
+			if !ok {
+				return nil
+			}
+		} else {
+			cr = cachedRow{ids: ids, at: time.Now()}
+			l.mu.Lock()
+			l.rows[name] = cr
+			l.mu.Unlock()
+		}
+	}
+	movies := l.many(ctx, cr.ids)
+	if name == "trending" || name == "popular" {
+		// TMDB's charts include films only in theatres (or not out at all);
+		// there is nothing to stream until a digital/physical release.
+		today := time.Now().Format("2006-01-02")
+		kept := movies[:0]
+		for _, m := range movies {
+			if m.AvailableFrom != "" && m.AvailableFrom <= today {
+				kept = append(kept, m)
+			}
+		}
+		movies = kept
+	}
+	return movies
+}
+
+func (l *Library) myList(ctx context.Context) ([]int, error) {
+	var ids []int
+	seen := map[int]bool{}
+	l.mu.Lock()
+	srcs := append([]ListSource(nil), l.sources...)
+	l.mu.Unlock()
+	for _, s := range srcs {
+		got, err := s.Movies(ctx)
+		if err != nil {
+			slog.Warn("list source failed", "source", s.Name(), "err", err)
+			continue
+		}
+		for _, id := range got {
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, nil
+}
+
+func (l *Library) Row(ctx context.Context, name string) []*catalog.Movie {
+	switch name {
+	case "recent":
+		l.mu.Lock()
+		pinned := append([]int(nil), l.pinned...)
+		l.mu.Unlock()
+		return append(l.many(ctx, pinned), l.Base.Movies...)
+	case "trending":
+		return l.row(ctx, name, l.TMDB.Trending)
+	case "popular":
+		return l.row(ctx, name, l.TMDB.Popular)
+	case "mylist":
+		return l.row(ctx, name, l.myList)
+	}
+	return nil
+}
+
+// All is the Movies library: pinned titles, then the owner's lists, then
+// trending. The whole catalogue cannot be listed; search reaches the rest.
+func (l *Library) All(ctx context.Context) []*catalog.Movie {
+	seen := map[int]bool{}
+	var out []*catalog.Movie
+	for _, row := range [][]*catalog.Movie{l.Row(ctx, "recent"), l.Row(ctx, "mylist"), l.Row(ctx, "trending")} {
+		for _, m := range row {
+			if !seen[m.ID] {
+				seen[m.ID] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+func (l *Library) Search(ctx context.Context, q string) []*catalog.Movie {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil
+	}
+	ids, err := l.TMDB.Search(ctx, q)
+	if err != nil {
+		slog.Warn("tmdb search failed", "query", q, "err", err)
+		return l.Base.Search(ctx, q)
+	}
+	return l.many(ctx, ids)
+}

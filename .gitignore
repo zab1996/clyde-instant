@@ -1,0 +1,10 @@
+/bin/
+/dist/
+/config/
+/cache/
+*.local.*
+.env
+/data/
+/clyde-instant
+/bin/
+/data/
