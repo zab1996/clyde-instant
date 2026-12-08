@@ -103,15 +103,19 @@ func TestVideoArgs(t *testing.T) {
 func TestEncoderTroubleSaysWhy(t *testing.T) {
 	noCard := "[h264_nvenc @ 0x5a4d6b9b1300] Cannot load libcuda.so.1\n" +
 		"Error initializing output stream 0:0 -- Error while opening encoder for output stream #0:0 - maybe incorrect parameters such as bit_rate, rate, width or height\n"
-	if got := encoderTrouble(noCard); !strings.Contains(got, "no NVIDIA graphics card") {
+	if got := encoderTrouble("nvidia", noCard); !strings.Contains(got, "no NVIDIA graphics card") {
 		t.Fatalf("no card: %q", got)
 	}
 	vaapi := "[AVHWDeviceContext @ 0x1] No VA display found for device /dev/dri/renderD128.\nDevice creation failed: -22.\n"
-	if got := encoderTrouble(vaapi); !strings.Contains(got, "Intel/AMD") {
+	if got := encoderTrouble("vaapi", vaapi); !strings.Contains(got, "Intel/AMD") {
 		t.Fatalf("vaapi: %q", got)
 	}
 	other := "[h264_nvenc @ 0x1] Something new went wrong\nConversion failed!\n"
-	if got := encoderTrouble(other); got != "Something new went wrong" {
+	if got := encoderTrouble("nvidia", other); got != "Something new went wrong" {
 		t.Fatalf("other: %q", got)
+	}
+	noDriver := "Device creation failed: -5.\nFailed to set value '/dev/dri/renderD128' for option 'vaapi_device': Input/output error\nError parsing global options: Input/output error\n"
+	if got := encoderTrouble("vaapi", noDriver); !strings.Contains(got, "no driver") {
+		t.Fatalf("vaapi no driver: %q", got)
 	}
 }

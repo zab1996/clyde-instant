@@ -139,7 +139,7 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 	start := time.Now()
 	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], encoderTrouble(string(out)))
+		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], encoderTrouble(name, string(out)))
 	}
 	speed := 2 / time.Since(start).Seconds()
 	return fmt.Sprintf("%s works: 4K to 1080p at %.1fx real time (1x or more keeps up with one viewer)", Encoders[name], speed), nil
@@ -148,7 +148,7 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 // encoderTrouble turns ffmpeg's error output into one line: the plain cause
 // when it is a known one (ffmpeg's last line is a generic "maybe incorrect
 // parameters"), else the first line that names the encoder, else the last.
-func encoderTrouble(out string) string {
+func encoderTrouble(name, out string) string {
 	low := strings.ToLower(out)
 	switch {
 	case strings.Contains(low, "libcuda.so") || strings.Contains(low, "libnvidia-encode") ||
@@ -157,6 +157,11 @@ func encoderTrouble(out string) string {
 	case strings.Contains(low, "openencodesessionex failed") || strings.Contains(low, "incompatible client key") ||
 		strings.Contains(low, "driver does not support the required nvenc api version"):
 		return "the NVIDIA card was found but refused to start an encoder (driver too old for this ffmpeg, or too many encodes at once): " + firstLine(out, "nvenc")
+	case name == "vaapi" && strings.Contains(low, "permission denied"):
+		return "the graphics device is there but the app may not open it. Run the container as root or add the render group (group_add: the group id of /dev/dri/renderD128) and test again"
+	case name == "vaapi" && (strings.Contains(low, "input/output error") || strings.Contains(low, "va_getdriverbyname") ||
+		strings.Contains(low, "vainitialize failed")):
+		return "the graphics device is there but no driver for it loaded. Update to the latest image (it ships the Intel Quick Sync and AMD drivers); very new chips may need a newer driver than Debian has"
 	case strings.Contains(low, "/dev/dri") || strings.Contains(low, "failed to initialise vaapi") ||
 		strings.Contains(low, "no va display found"):
 		return "no Intel/AMD graphics device is reachable inside the container. Pass /dev/dri to it (see the README) and test again"

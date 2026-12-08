@@ -42,7 +42,7 @@
     <select id="video_encoder" name="video_encoder">
       <option value="cpu" {{if or (eq .C.Playback.VideoEncoder "") (eq .C.Playback.VideoEncoder "cpu")}}selected{{end}}>Processor (x264)</option>
       <option value="nvidia" {{if eq .C.Playback.VideoEncoder "nvidia"}}selected{{end}}>NVIDIA graphics card (NVENC)</option>
-      <option value="vaapi" {{if eq .C.Playback.VideoEncoder "vaapi"}}selected{{end}}>Intel or AMD graphics (VAAPI)</option>
+      <option value="vaapi" {{if eq .C.Playback.VideoEncoder "vaapi"}}selected{{end}}>Intel Quick Sync or AMD graphics (VAAPI)</option>
     </select>
     <div class="actions" style="margin-top:8px"><button type="button" class="small" data-test="encoder">Test encoder</button></div>
     <div class="help test-result"></div>

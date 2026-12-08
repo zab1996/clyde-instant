@@ -287,7 +287,7 @@ re-encoded. It is off in a fresh setup.
 - Sound an app cannot play is converted to AAC.
 - Browsers get the same: the normal release, converted where needed.
 - Converting takes a lot of processor time. **Convert video with** picks the
-  processor (x264), an NVIDIA card (NVENC) or Intel/AMD graphics (VAAPI);
+  processor (x264), an NVIDIA card (NVENC) or Intel Quick Sync/AMD graphics (VAAPI);
   **Test encoder** says whether it works and how fast it is. A 4K source
   needs roughly a 6-core processor per viewer, a graphics card much less.
 
@@ -321,12 +321,16 @@ Older Docker: run `sudo nvidia-ctk runtime configure --runtime=docker` and
 restart Docker (this restarts every container), then use `runtime: nvidia`
 and `NVIDIA_VISIBLE_DEVICES=all` with the same capabilities line.
 
-Intel or AMD:
+Intel (Quick Sync) or AMD: choose **Intel/AMD graphics (VAAPI)**; the image
+ships the drivers (Intel iHD + i965, AMD Mesa). Pass the device:
 
 ```yaml
     devices:
       - /dev/dri:/dev/dri
 ```
+
+If the container does not run as root, also add `group_add: ["<gid>"]` with
+the group id of `/dev/dri/renderD128` (`stat -c %g /dev/dri/renderD128`).
 
 ## Data folder
 

@@ -12,8 +12,14 @@ RUN CGO_ENABLED=1 go build -trimpath \
       -o /out/clyde-instant ./cmd/clyde-instant
 
 FROM debian:bookworm-slim
-RUN apt-get update \
+# Graphics drivers for converting video (Settings > Convert video with):
+# Intel Quick Sync (iHD for Broadwell and newer, i965 for older chips) and
+# AMD (Mesa) through VA-API. The full Intel drivers are in Debian non-free.
+# NVIDIA's comes from the machine through the NVIDIA Container Toolkit.
+RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata \
+      intel-media-va-driver-non-free i965-va-driver-shaders mesa-va-drivers vainfo \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/clyde-instant /usr/local/bin/clyde-instant
 LABEL org.opencontainers.image.source="https://github.com/zab1996/clyde-instant" \
