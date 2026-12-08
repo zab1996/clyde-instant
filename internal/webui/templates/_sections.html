@@ -45,7 +45,7 @@
     <div class="help">Holds media already fetched from Usenet, so rewinds and repeat plays don't fetch it again. A fast local disk is best.</div></div>
   <div><label for="cache_max_gb">Cache size (GB)</label>
     <input type="number" id="cache_max_gb" name="cache_max_gb" min="0" value="{{.C.Storage.CacheMaxGB}}">
-    <div class="help">Oldest media is removed past this. 0 keeps nothing on disk.</div></div>
+    <div class="help">Each piece is deleted 6 hours after it was saved, or sooner if the cache is full. 0 turns the cache off and empties it.</div></div>
   <div class="wide"><label for="segments_dir">Repackaging folder</label>
     <input type="text" id="segments_dir" name="segments_dir" value="{{.C.Storage.SegmentsDir}}">
     <div class="help">Short-lived pieces written while a browser plays (unused with direct play only). Deleted when playback stops.</div></div>

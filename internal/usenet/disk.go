@@ -10,17 +10,23 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"sync"
 	"time"
 )
+
+// diskKeep is how long an article stays on disk after it was saved.
+const diskKeep = 6 * time.Hour
 
 // diskMagic starts every cached article file (format version 1).
 var diskMagic = []byte("PLA1")
 
 // diskCache keeps decoded articles on disk, so rewinds and repeat plays
 // do not fetch them again. Files are named by a hash of the message-ID;
-// the oldest-used ones go first when the folder is over its size.
+// each is deleted diskKeep after it was saved, and the oldest-used ones go
+// sooner when the folder is over its size. A file's modification time is
+// when it was saved, so its age survives a restart.
 type diskCache struct {
 	mu     sync.Mutex
 	dir    string
@@ -32,8 +38,9 @@ type diskCache struct {
 }
 
 type diskEntry struct {
-	name string
-	size int64
+	name  string
+	size  int64
+	saved time.Time
 }
 
 type diskWrite struct {
@@ -44,22 +51,37 @@ type diskWrite struct {
 func newDiskCache() *diskCache {
 	d := &diskCache{order: list.New(), byName: map[string]*list.Element{}, writes: make(chan diskWrite, 64)}
 	go d.writer()
+	go func() {
+		for now := range time.Tick(time.Minute) {
+			d.expire(now)
+		}
+	}()
 	return d
 }
 
 // Configure sets the folder and size; 0 bytes or an empty folder turns the
-// cache off. Files already in the folder are indexed (oldest first).
+// cache off. Files already in the folder are indexed; those of a folder no
+// longer used, or of a cache turned off, are deleted.
 func (d *diskCache) Configure(dir string, maxBytes int64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	old := d.dir
 	d.dir, d.max = "", 0
 	d.order.Init()
 	d.byName = map[string]*list.Element{}
 	d.size = 0
+	if dir != "" {
+		dir = filepath.Join(dir, "articles")
+	}
+	if old != "" && old != dir {
+		clearArticles(old)
+	}
 	if dir == "" || maxBytes <= 0 {
+		if dir != "" {
+			clearArticles(dir)
+		}
 		return nil
 	}
-	dir = filepath.Join(dir, "articles")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -74,20 +96,60 @@ func (d *diskCache) Configure(dir string, maxBytes int64) error {
 			return nil
 		}
 		if info, err := e.Info(); err == nil {
-			rel, _ := filepath.Rel(dir, path)
-			files = append(files, found{rel, info.Size(), info.ModTime()})
+			if rel, _ := filepath.Rel(dir, path); articleFile.MatchString(filepath.ToSlash(rel)) {
+				files = append(files, found{rel, info.Size(), info.ModTime()})
+			}
 		}
 		return nil
 	})
 	sort.Slice(files, func(i, j int) bool { return files[i].at.After(files[j].at) })
 	d.dir, d.max = dir, maxBytes
 	for _, f := range files {
-		d.byName[f.name] = d.order.PushBack(&diskEntry{f.name, f.size})
+		d.byName[f.name] = d.order.PushBack(&diskEntry{f.name, f.size, f.at})
 		d.size += f.size
 	}
 	d.evictLocked()
 	slog.Info("usenet disk cache", "dir", dir, "max_gb", maxBytes>>30, "used_mb", d.size>>20, "articles", len(files))
 	return nil
+}
+
+// articleFile matches the files this cache writes, so clearing a folder the
+// owner chose never touches anything else.
+var articleFile = regexp.MustCompile(`^[0-9a-f]{2}/[0-9a-f]{38}(\.tmp)?$`)
+
+func clearArticles(dir string) {
+	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil && articleFile.MatchString(filepath.ToSlash(rel)) {
+			os.Remove(path)
+		}
+		return nil
+	})
+}
+
+// expire deletes the articles saved more than diskKeep before now. The files
+// go outside the lock, so playback does not wait; an article saved again
+// meanwhile is at worst fetched once more.
+func (d *diskCache) expire(now time.Time) {
+	d.mu.Lock()
+	dir := d.dir
+	var gone []string
+	for el := d.order.Front(); el != nil; {
+		next := el.Next()
+		if e := el.Value.(*diskEntry); now.Sub(e.saved) >= diskKeep {
+			d.order.Remove(el)
+			delete(d.byName, e.name)
+			d.size -= e.size
+			gone = append(gone, e.name)
+		}
+		el = next
+	}
+	d.mu.Unlock()
+	for _, name := range gone {
+		os.Remove(filepath.Join(dir, name))
+	}
 }
 
 func diskName(id string) string {
@@ -113,8 +175,6 @@ func (d *diskCache) get(id string) *Article {
 	b, err := os.ReadFile(path)
 	if err == nil {
 		if a, ok := decodeArticle(b); ok {
-			now := time.Now()
-			os.Chtimes(path, now, now) // keeps the order across restarts
 			return a
 		}
 	}
@@ -160,10 +220,12 @@ func (d *diskCache) writer() {
 		d.mu.Lock()
 		if d.dir == dir {
 			if _, ok := d.byName[name]; !ok {
-				d.byName[name] = d.order.PushFront(&diskEntry{name, int64(len(b))})
+				d.byName[name] = d.order.PushFront(&diskEntry{name, int64(len(b)), time.Now()})
 				d.size += int64(len(b))
 				d.evictLocked()
 			}
+		} else {
+			os.Remove(path) // turned off or moved during the write
 		}
 		d.mu.Unlock()
 	}

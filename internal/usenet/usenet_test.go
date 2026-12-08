@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +20,6 @@ type fakeSource struct {
 	data    []byte
 	arts    map[string]*Article
 	missing map[string]bool
-	fetches int
 }
 
 func newFake(name string, data []byte, sizes []int) (*fakeSource, []Segment) {
@@ -35,7 +36,6 @@ func newFake(name string, data []byte, sizes []int) (*fakeSource, []Segment) {
 }
 
 func (f *fakeSource) Fetch(_ context.Context, id string, _ bool) (*Article, error) {
-	f.fetches++
 	if f.missing[id] {
 		return nil, ErrMissing
 	}
@@ -197,6 +197,61 @@ func TestDiskCache(t *testing.T) {
 	}
 	if d2.get("d@x") == nil {
 		t.Error("cache lost across restart")
+	}
+}
+
+// Each article has its own clock, from when it was saved; reading it or
+// restarting does not reset it.
+func TestDiskCacheExpiresEachArticle(t *testing.T) {
+	dir := t.TempDir()
+	d := newDiskCache()
+	d.Configure(dir, 1<<20)
+	a := &Article{Data: bytes.Repeat([]byte("x"), 1000)}
+	d.put("old@x", a)
+	d.put("new@x", a)
+	waitFor(t, func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.order.Len() == 2 })
+	path := func(id string) string { return filepath.Join(dir, "articles", diskName(id)) }
+	saved := time.Now().Add(-5 * time.Hour)
+	if err := os.Chtimes(path("old@x"), saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	d = newDiskCache() // a restart
+	d.Configure(dir, 1<<20)
+	d.expire(time.Now())
+	if d.get("old@x") == nil {
+		t.Fatal("deleted before 6 hours")
+	}
+	d.expire(time.Now().Add(61 * time.Minute))
+	if d.get("old@x") != nil || d.get("new@x") == nil {
+		t.Fatal("only the article past 6 hours should go")
+	}
+	if _, err := os.Stat(path("old@x")); !os.IsNotExist(err) {
+		t.Error("the file is still on disk")
+	}
+	if used, _ := d.Used(); used <= 0 || used > 1500 {
+		t.Errorf("used %d after one of two went", used)
+	}
+}
+
+func TestDiskCacheEmptiesWhenOffOrMoved(t *testing.T) {
+	for name, next := range map[string]func(d *diskCache, dir string){
+		"off":   func(d *diskCache, dir string) { d.Configure(dir, 0) },
+		"moved": func(d *diskCache, dir string) { d.Configure(t.TempDir(), 1<<20) },
+	} {
+		dir := t.TempDir()
+		d := newDiskCache()
+		d.Configure(dir, 1<<20)
+		d.put("a@x", &Article{Data: []byte("x")})
+		waitFor(t, func() bool { used, _ := d.Used(); return used > 0 })
+		other := filepath.Join(dir, "articles", "mine.txt")
+		os.WriteFile(other, []byte("keep"), 0o644)
+		next(d, dir)
+		if _, err := os.Stat(filepath.Join(dir, "articles", diskName("a@x"))); !os.IsNotExist(err) {
+			t.Errorf("%s: the article is still on disk", name)
+		}
+		if _, err := os.Stat(other); err != nil {
+			t.Errorf("%s: a file that is not the cache's was deleted", name)
+		}
 	}
 }
 

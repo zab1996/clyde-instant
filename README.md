@@ -185,7 +185,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `state.json` | the server's Plex identity and owner |
 | `subtitles/` | downloaded subtitles |
 | `tmdb/` | title details from TMDB, refreshed every few days |
-| `cache/` | Usenet article cache (size under Settings → Storage) |
+| `cache/` | Usenet article cache (size under Settings → Storage; each piece is deleted after 6 hours) |
 | `budget.json` | today's API use per service |
 
 Keep it private: it holds your keys.
