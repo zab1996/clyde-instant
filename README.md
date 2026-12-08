@@ -148,7 +148,9 @@ put it behind a reverse proxy.
 - **Versions:** your Versions as cards; the active one decides what plays.
 - **Activity:** every title opened or played: releases found, how they were
   ranked, which account served it, and why a browser got a different release.
-- **Logs:** the live log, with filters and download.
+- **Logs:** the live log, with filters and download. **Share logs** uploads it
+  with a settings summary to paste.c-net.org for a public link; keys, logins
+  and outside addresses are hidden first.
 - **Settings:** sources, scrapers, metadata, library rows, subtitles, storage,
   request limits, playback.
 
@@ -196,7 +198,3 @@ Keep it private: it holds your keys.
 - **Nothing found for a title:** Activity shows what each scraper returned
   and why releases were rejected by your Version.
 - **Something else:** the **Logs** page, or `docker logs clyde-instant`.
-
-## License
-
-MIT.

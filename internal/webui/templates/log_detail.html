@@ -11,10 +11,10 @@
 
 <h2>Ranked releases</h2>
 {{if .R.Ranked}}<div class="table-wrap"><table>
-<tr><th>#</th><th>Release</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if .R.Client}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
+<tr><th>#</th><th>Release</th><th>Found on</th><th class="num">GB</th><th class="num">Total</th><th class="num">Res</th><th class="num">Size</th><th class="num">Bitrate</th><th class="num">Title</th><th class="num">Year</th><th class="num">Lang</th><th class="num">Filters</th><th class="num">Other</th>{{if .R.Client}}<th class="num" title="Added for this kind of client">{{.R.Client}} bonus</th>{{end}}</tr>
 {{$chosen := .R.Chosen}}
 {{range $i, $r := .R.Ranked}}<tr {{if eq $r.Title $chosen}}class="chosen"{{end}}>
-  <td class="muted">{{inc $i}}</td><td>{{$r.Title}}</td><td class="num">{{gb $r.SizeGB}}</td>
+  <td class="muted">{{inc $i}}</td><td>{{$r.Title}}</td><td class="muted" style="white-space:nowrap">{{$r.On}}</td><td class="num">{{gb $r.SizeGB}}</td>
   <td class="num"><b>{{score $r.Score.Total}}</b></td>
   <td class="num">{{score $r.Score.Resolution}}</td><td class="num">{{score $r.Score.Size}}</td><td class="num">{{score $r.Score.Bitrate}}</td>
   <td class="num">{{score $r.Score.Similarity}}</td><td class="num">{{score $r.Score.YearMatch}}</td>

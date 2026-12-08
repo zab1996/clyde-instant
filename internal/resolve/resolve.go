@@ -417,29 +417,24 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		return nil, errors.New("no releases found yet")
 	}
 	cands := make([]*rank.Candidate, 0, len(results))
-	byTitle := map[string]scrape.Result{}    // torrent per title
-	nzbByTitle := map[string]scrape.Result{} // Usenet release per title
+	src := map[*rank.Candidate]scrape.Result{}
 	torrents = dedupeTorrents(torrents)
 	for _, res := range torrents {
 		// Filename/BingeGroup stay out of ranking: cli_debrid never sees
 		// them for Torrentio results.
 		cands = append(cands, &rank.Candidate{
-			Release:   &rank.Release{Title: res.Title, Source: res.Source, Scraper: scraperOf(res)},
+			Release:   &rank.Release{Title: res.Title, Source: versionSource(v, res.Source), Scraper: scraperOf(res)},
 			RawSizeGB: res.SizeGB, ScraperType: scraperTypeOf(res), SizePerFile: m.IsEpisode() && res.FileIdx != nil,
 			File: res.Filename,
 		})
-		if _, ok := byTitle[res.Title]; !ok {
-			byTitle[res.Title] = res
-		}
+		src[cands[len(cands)-1]] = res
 	}
 	for _, res := range nzbs {
 		cands = append(cands, &rank.Candidate{
-			Release:   &rank.Release{Title: res.Title, Source: res.Source, Scraper: "newznab"},
+			Release:   &rank.Release{Title: res.Title, Source: versionSource(v, res.Source), Scraper: "newznab"},
 			RawSizeGB: res.SizeGB, ScraperType: "Newznab", Protocol: "nzb",
 		})
-		if _, ok := nzbByTitle[res.Title]; !ok {
-			nzbByTitle[res.Title] = res
-		}
+		src[cands[len(cands)-1]] = res
 	}
 	lang := preferredLanguage(v)
 	q := rank.FilterQuery{Title: m.Title, Year: m.Year, Runtime: m.Runtime, Genres: m.Genres, IMDbID: m.IMDbID}
@@ -460,7 +455,11 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	kept := map[*rank.Candidate]bool{}
 	for _, c := range ranked {
 		kept[c] = true
-		rec.Ranked = append(rec.Ranked, Ranked{Title: c.Title, SizeGB: c.SizeGB, Score: c.Score, Bonus: bonus[c.Title]})
+	}
+	options := pairUp(ranked, src)
+	for _, o := range options {
+		c := o.lead
+		rec.Ranked = append(rec.Ranked, Ranked{Title: c.Title, SizeGB: c.SizeGB, Score: c.Score, Bonus: bonus[c.Title], On: o.on()})
 	}
 	for _, c := range cands {
 		switch {
@@ -476,15 +475,15 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	if opts.DryRun {
 		return nil, errDryRun
 	}
-	if len(ranked) > MaxCandidates {
-		ranked = ranked[:MaxCandidates]
+	if len(options) > MaxCandidates {
+		options = options[:MaxCandidates]
 	}
 
-	r.fetchHashes(ctx, ranked, byTitle)
+	r.fetchHashes(ctx, options)
 	var hashes []string
-	for _, c := range ranked {
-		if t, ok := byTitle[c.Title]; ok && t.InfoHash != "" {
-			hashes = append(hashes, t.InfoHash)
+	for _, o := range options {
+		if o.torrent != nil && o.torrent.InfoHash != "" {
+			hashes = append(hashes, o.torrent.InfoHash)
 		}
 	}
 	providers := r.providers()
@@ -500,30 +499,33 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 	}
 
 	if only != "" {
-		var kept []*rank.Candidate
-		for _, c := range ranked {
-			if c.Title == only {
-				kept = append(kept, c)
+		var kept []*option
+		for _, o := range options {
+			if o.named(only) {
+				kept = append(kept, o)
 			}
 		}
 		if len(kept) == 0 {
 			return nil, fmt.Errorf("release %q is no longer offered", only)
 		}
-		ranked = kept
+		options = kept
 	}
 	var errs []string
 	refused := 0
 	refusedHash := map[string]bool{} // torrents Accept turned down, under any name
-	for _, c := range ranked {
-		if res, ok := byTitle[c.Title]; ok && refusedHash[strings.ToLower(res.InfoHash)] {
-			if _, alsoNZB := nzbByTitle[c.Title]; !alsoNZB {
+	for _, o := range options {
+		c := o.lead
+		if o.torrent != nil && refusedHash[strings.ToLower(o.torrent.InfoHash)] {
+			if o.nzb == nil {
 				rec.attempt(c.Title, "", "skipped: same torrent as a release already turned down")
 				continue
 			}
+			o.torrent = nil
 		}
 		var eligible []debrid.Provider
-		res, isTorrent := byTitle[c.Title]
-		if isTorrent {
+		var res scrape.Result
+		if o.torrent != nil {
+			res = *o.torrent
 			for _, p := range providers {
 				if ok, why := rank.AccountAllows(res.Title, res.Filename, v, p.Name()); !ok {
 					rec.attempt(c.Title, p.Name(), "skipped: "+why)
@@ -536,11 +538,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 				eligible = append(eligible, p)
 			}
 		}
-		var nzb *scrape.Result
-		if n, ok := nzbByTitle[c.Title]; ok && r.Usenet != nil {
-			nzb = &n
-		}
-		out, attemptErrs := r.tryRelease(ctx, eligible, res, nzb)
+		out, attemptErrs := r.tryRelease(ctx, eligible, res, o.nzb)
 		for prov, err := range attemptErrs {
 			errs = append(errs, fmt.Sprintf("%s via %s: %v", c.Title, prov, err))
 			rec.attempt(c.Title, prov, err.Error())
@@ -552,7 +550,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		if opts.Accept != nil {
 			out.Release = c.Title
 			if aerr := opts.Accept(ctx, out); aerr != nil {
-				if res, ok := byTitle[c.Title]; ok && res.InfoHash != "" {
+				if res.InfoHash != "" {
 					refusedHash[strings.ToLower(res.InfoHash)] = true
 				}
 				rec.attempt(c.Title, out.Provider, "not playable here: "+aerr.Error())
@@ -571,7 +569,7 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 			"provider", out.Provider, "score", c.Score.Total, "took", time.Since(start).Round(time.Millisecond))
 		return out, nil
 	}
-	return nil, fmt.Errorf("none of the top %d releases is playable: %s", len(ranked), strings.Join(errs, "; "))
+	return nil, fmt.Errorf("none of the top %d releases is playable: %s", len(options), strings.Join(errs, "; "))
 }
 
 // search asks Torrentio and the Usenet indexers at once. One failing is
@@ -688,16 +686,14 @@ func (r *Resolver) torrentSearch(ctx context.Context, m Movie) ([]scrape.Result,
 
 // fetchHashes gets the info hash of the top releases that only came with
 // a .torrent link (Jackett), at once and only for those about to be tried.
-func (r *Resolver) fetchHashes(ctx context.Context, ranked []*rank.Candidate, byTitle map[string]scrape.Result) {
-	var mu sync.Mutex
+func (r *Resolver) fetchHashes(ctx context.Context, options []*option) {
 	var wg sync.WaitGroup
-	for _, c := range ranked {
-		res, ok := byTitle[c.Title]
-		if !ok || res.InfoHash != "" || res.TorrentURL == "" {
+	for _, o := range options {
+		if o.torrent == nil || o.torrent.InfoHash != "" || o.torrent.TorrentURL == "" {
 			continue
 		}
 		wg.Add(1)
-		go func(title string, res scrape.Result) {
+		go func(title string, res *scrape.Result) {
 			defer wg.Done()
 			hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
@@ -707,10 +703,7 @@ func (r *Resolver) fetchHashes(ctx context.Context, ranked []*rank.Candidate, by
 				return
 			}
 			res.InfoHash, res.Magnet = h, "magnet:?xt=urn:btih:"+h
-			mu.Lock()
-			byTitle[title] = res
-			mu.Unlock()
-		}(c.Title, res)
+		}(o.lead.Title, o.torrent)
 	}
 	wg.Wait()
 }

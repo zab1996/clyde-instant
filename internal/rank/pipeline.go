@@ -14,7 +14,11 @@ func Pick(cands []*Candidate, q FilterQuery, v Version, s Settings, prefLang, or
 	seen := map[string]bool{}
 	var unique []*Candidate
 	for _, c := range kept {
-		if !seen[c.Title] {
+		// Usenet copies are all scored: indexers have priorities of their
+		// own, and the best copy of a title is kept below.
+		if c.Protocol == "nzb" {
+			unique = append(unique, c)
+		} else if !seen[c.Title] {
 			seen[c.Title] = true
 			unique = append(unique, c)
 		}
@@ -34,5 +38,16 @@ func Pick(cands []*Candidate, q FilterQuery, v Version, s Settings, prefLang, or
 		Score(c.Release, rq, v, reparse)
 	}
 	sort.SliceStable(unique, func(i, j int) bool { return Less(unique[i].Release, unique[j].Release) })
-	return unique
+	nzbSeen := map[string]bool{}
+	out := unique[:0]
+	for _, c := range unique {
+		if c.Protocol == "nzb" {
+			if nzbSeen[c.Title] {
+				continue
+			}
+			nzbSeen[c.Title] = true
+		}
+		out = append(out, c)
+	}
+	return out
 }

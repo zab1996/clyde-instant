@@ -124,6 +124,10 @@ type Server struct {
 	SessionsPath string
 	// Viewers are the people who may use the server, the owner first.
 	Viewers func(ctx context.Context) ([]Viewer, error)
+	// Private are more values to hide in a shared log (the server token).
+	Private func() []string
+	// PasteSite is where logs are shared (tests; default paste.c-net.org).
+	PasteSite string
 	// Logs is the recent log, for the Logs page (nil: no page content).
 	Logs *logbuf.Ring
 
@@ -285,6 +289,8 @@ func (s *Server) Handler() http.Handler {
 	page("GET "+prefix+"/log", s.logPage)
 	page("GET "+prefix+"/log/{id}", s.logDetailPage)
 	page("GET "+prefix+"/logs", s.logsPage)
+	page("GET "+prefix+"/logs/share", func(w http.ResponseWriter, r *http.Request) { s.logsDownload(w, r, false) })
+	page("POST "+prefix+"/logs/share", s.logsShare)
 	page("GET "+prefix+"/settings", s.settingsPage)
 	page("POST "+prefix+"/settings/{section}", s.settingsSave)
 	page("POST "+prefix+"/test", s.testAction)
@@ -1104,12 +1110,7 @@ func (s *Server) logsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case q.Get("download") == "1":
-		lines, _ := s.Logs.Query(0, "debug", "", 0)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="clyde-instant.log"`)
-		for _, l := range lines {
-			fmt.Fprintf(w, "%s %-5s %s %s\n", l.Time.Format(time.RFC3339), l.Level, l.Msg, l.Text)
-		}
+		s.logsDownload(w, r, true)
 	case q.Get("format") == "json":
 		lines, last := s.Logs.Query(after, level, q.Get("q"), 500)
 		if lines == nil {

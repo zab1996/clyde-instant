@@ -46,7 +46,7 @@ main account. Revisit before any wider use.
 
 ## 2026-10-28: Ether as a protocol reference
 The repo owner OK'd studying how Ether talks to plex.tv and mirroring that
-behaviour. Ether is GPL-3.0, so Clyde Instant (MIT) takes protocol facts only
+behaviour. Ether is GPL-3.0, so Clyde Instant takes protocol facts only
 (endpoints, field names, encodings), never code. Facts used so far:
 - claim/exchange: the reply's `<authentication-token>` element (what the
   official PMS image reads). It equals the `<user authenticationToken>`

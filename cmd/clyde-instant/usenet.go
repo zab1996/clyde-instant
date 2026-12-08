@@ -157,7 +157,7 @@ func (u *usenetSource) Search(ctx context.Context, m resolve.Movie) ([]scrape.Re
 					}
 					seen[r.Indexer+"|"+r.Title] = true
 					out = append(out, scrape.Result{Title: r.Title, SizeGB: math.Round(float64(r.Size)/(1<<30)*100) / 100,
-						Source: "Newznab - " + r.Indexer, Indexer: r.Indexer, NZBURL: r.NZBURL})
+						Source: r.Indexer, Indexer: r.Indexer, NZBURL: r.NZBURL})
 				}
 			}(ix, q)
 		}

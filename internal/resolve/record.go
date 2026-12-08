@@ -41,6 +41,7 @@ type Ranked struct {
 	Title  string
 	SizeGB float64
 	Score  rank.Breakdown
+	On     string  // where it was found: debrid, Usenet, debrid + Usenet
 	Bonus  float64 // added for the client (browser: MP4, AAC names)
 }
 

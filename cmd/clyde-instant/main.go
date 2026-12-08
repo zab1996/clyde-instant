@@ -467,6 +467,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		SessionsPath: filepath.Join(dataDir, "ui_sessions.json"),
 		Logs:         logRing,
 		Viewers:      own.viewers,
+		Private:      func() []string { return []string{own.get().ServerToken} },
 		Claimed:      own.claimed,
 		Claim: func(ctx context.Context, userToken string) error {
 			tok, err := own.tv.ClaimToken(ctx, userToken)

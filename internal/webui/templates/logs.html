@@ -8,9 +8,43 @@
   <label class="check" style="margin:0"><input type="checkbox" id="hideReq" checked> <span>Hide request lines</span></label>
   <span class="muted" id="count" style="margin-left:auto;font-size:12px"></span>
   <a class="btn small" href="/instant/logs?download=1">Download</a>
+  <button type="button" class="small primary" id="share">Share logs</button>
+</div>
+<div class="note" id="shareBox" hidden>
+  <div id="shareAsk"><b>Upload this log to paste.c-net.org?</b> Anyone with the link can read it. It holds the recent log and a summary of your settings. Keys, logins, names and outside addresses are hidden; the titles you opened or played are not.
+    <div class="actions" style="margin-top:10px"><button type="button" class="small primary" id="shareGo">Upload and get a link</button>
+    <a class="btn small" href="/instant/logs/share" target="_blank" rel="noopener">See what is shared</a>
+    <button type="button" class="small" id="shareNo">Cancel</button></div></div>
+  <div id="shareDone" hidden><b>Log shared.</b> Send this link to whoever is helping you:
+    <div class="actions" style="margin-top:10px;flex-wrap:nowrap"><input type="text" id="shareURL" readonly aria-label="Link to the shared log" style="max-width:420px">
+    <button type="button" class="small primary" id="shareCopy">Copy</button><a class="btn small" id="shareOpen" target="_blank" rel="noopener">Open</a></div></div>
+  <div id="shareMsg" role="status" style="margin-top:8px"></div>
 </div>
 <div class="log-view" id="log"></div>
 <script>
+(() => {
+  const $ = id => document.getElementById(id), msg = t => { $("shareMsg").textContent = t; };
+  $("share").onclick = () => { $("shareBox").hidden = false; $("shareAsk").hidden = false; $("shareDone").hidden = true; msg(""); };
+  $("shareNo").onclick = () => { $("shareBox").hidden = true; };
+  $("shareGo").onclick = async () => {
+    $("shareGo").disabled = true; msg("Uploading…");
+    try {
+      const r = await fetch("/instant/logs/share", {method: "POST"}), j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      $("shareURL").value = j.url; $("shareOpen").href = j.url;
+      $("shareAsk").hidden = true; $("shareDone").hidden = false; msg("");
+    } catch (e) { msg("Not shared: " + e.message); }
+    $("shareGo").disabled = false;
+  };
+  $("shareCopy").onclick = async () => {
+    // The clipboard API needs https, which a home address is not.
+    $("shareURL").select();
+    let ok = false;
+    try { if (navigator.clipboard) { await navigator.clipboard.writeText($("shareURL").value); ok = true; } } catch (e) {}
+    if (!ok) ok = document.execCommand("copy");
+    msg(ok ? "Copied" : "Press Ctrl+C to copy the selected link");
+  };
+})();
 (() => {
   const view = document.getElementById("log"), lv = document.getElementById("lv"), lq = document.getElementById("lq");
   const follow = document.getElementById("follow"), hideReq = document.getElementById("hideReq"), count = document.getElementById("count");
