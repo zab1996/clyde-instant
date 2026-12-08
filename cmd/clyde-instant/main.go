@@ -301,6 +301,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		Logs:         logRing,
 		Viewers:      own.viewers,
 		DataDir:      dataDir,
+		CheckUpdates: true,
 		Restart: func() {
 			slog.Info("restarting to restore a backup")
 			go func() { time.Sleep(time.Second); stop() }()

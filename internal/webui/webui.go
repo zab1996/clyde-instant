@@ -113,6 +113,8 @@ type Server struct {
 	PasteSite string
 	// Logs is the recent log, for the Logs page (nil: no page content).
 	Logs *logbuf.Ring
+	// CheckUpdates asks GitHub for newer releases (top bar notice).
+	CheckUpdates bool
 	// DataDir is the data folder, for backups.
 	DataDir string
 	// Restart stops the server so it starts again (Docker's restart
@@ -122,6 +124,7 @@ type Server struct {
 	HTTP *http.Client
 
 	once     sync.Once
+	updates  updates
 	tmpl     map[string]*template.Template
 	mu       sync.Mutex
 	sessions map[string]time.Time
@@ -252,6 +255,11 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 	data["SignedIn"] = s.signedIn(r)
 	data["Flash"] = r.URL.Query().Get("msg")
 	data["AppVersion"] = AppVersion
+	if data["SignedIn"] == true {
+		if rel, ok := s.newer(); ok {
+			data["Update"] = rel
+		}
+	}
 	data["NeedZone"] = s.Config != nil && s.Config.Get().Server.TimeZone == "" && needsZone() && data["SignedIn"] == true
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

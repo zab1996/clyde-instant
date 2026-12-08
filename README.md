@@ -139,6 +139,9 @@ and can go in the same place.
 docker compose pull && docker compose up -d
 ```
 
+The top bar says **Update: v…** when a newer release is out (GitHub is asked
+every six hours; set `CLYDE_INSTANT_UPDATE_CHECK=0` to turn that off).
+
 Your settings, Versions and sign-ins are kept in `./clyde-instant-data`.
 
 ## Run without Docker
