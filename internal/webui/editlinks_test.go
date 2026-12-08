@@ -70,3 +70,36 @@ func TestRenameKeepsPriority(t *testing.T) {
 		t.Errorf("own: %v", got)
 	}
 }
+
+func TestVersionEditorSetsPriorities(t *testing.T) {
+	s, app, h, cookie := newTest(t)
+	s.Config.Update(func(c *config.Config) error {
+		c.Indexers = []config.Indexer{{ID: "i1", Name: "My own indexer", URL: "https://a.example", Enabled: true}, {ID: "i2", Name: "NZBGeek", URL: "https://b.example"}}
+		return nil
+	})
+	app.versions["1080p"]["NZBGeek_1"] = 40.0
+	page := get200(t, h, cookie, "/instant/versions/edit?name=1080p")
+	for _, want := range []string{"My own indexer", `name="priority_i_i1" value="0"`, `name="priority_i_i2" value="40"`, `name="priority_s_nyaa" value="0"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the editor lacks %s", want)
+		}
+	}
+	form := url.Values{"name": {"1080p"}, "new_name": {"1080p"}, "max_resolution": {"1080p"}, "enable_scraper_priorities": {"on"},
+		"priority_i_i1": {"25"}, "priority_i_i2": {"30"}, "priority_s_nyaa": {""}, "priority_s_torrentio": {"0"}}
+	post(t, h, cookie, "/instant/versions/edit", form)
+	v := app.versions["1080p"]
+	if v["My own indexer"] != 25.0 || v["NZBGeek_1"] != 30.0 || v["enable_scraper_priorities"] != true {
+		t.Errorf("saved %v", v)
+	}
+	for _, k := range []string{"NZBGeek", "Nyaa_1", "Torrentio_1"} {
+		if _, ok := v[k]; ok {
+			t.Errorf("%s should not have been added", k)
+		}
+	}
+	form.Set("priority_i_i1", "lots")
+	form.Set("priority_i_i2", "1")
+	post(t, h, cookie, "/instant/versions/edit", form)
+	if app.versions["1080p"]["NZBGeek_1"] != 30.0 {
+		t.Error("a bad number should save nothing")
+	}
+}

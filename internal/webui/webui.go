@@ -938,7 +938,40 @@ func (s *Server) versionEditPage(w http.ResponseWriter, r *http.Request) {
 		gs = append(gs, group{g, groupHelp[g], byGroup[g]})
 	}
 	_, active := s.App.Versions()
-	s.render(w, r, "version_edit", map[string]any{"Name": name, "Groups": gs, "Active": name == active, "Chips": versionChips(v)})
+	s.render(w, r, "version_edit", map[string]any{"Name": name, "Groups": gs, "Active": name == active, "Chips": versionChips(v),
+		"Priorities": s.priorityGroups(v), "UsePriorities": v.Bool("enable_scraper_priorities", false)})
+}
+
+// priorityRow is a scraper or indexer in the Version editor.
+type priorityRow struct {
+	Field, Name string
+	Points      int
+	Enabled     bool
+}
+
+type priorityGroup struct {
+	Title string
+	Rows  []priorityRow
+}
+
+// priorityGroups lists the owner's own scrapers and indexers, whatever they
+// are called, with the points v gives them.
+func (s *Server) priorityGroups(v rank.Version) []priorityGroup {
+	c := s.Config.Get()
+	torrents, usenet := priorityGroup{Title: "Torrent scrapers"}, priorityGroup{Title: "Usenet indexers"}
+	for _, x := range c.ScraperList() {
+		torrents.Rows = append(torrents.Rows, priorityRow{"priority_s_" + x.ID, x.Name, int(resolve.Priority(v, x.Name)), x.Enabled})
+	}
+	for _, x := range c.Indexers {
+		usenet.Rows = append(usenet.Rows, priorityRow{"priority_i_" + x.ID, x.Name, int(resolve.Priority(v, x.Name)), x.Enabled})
+	}
+	var out []priorityGroup
+	for _, g := range []priorityGroup{torrents, usenet} {
+		if len(g.Rows) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func (s *Server) versionSave(w http.ResponseWriter, r *http.Request) {
@@ -997,6 +1030,28 @@ func (s *Server) versionSave(w http.ResponseWriter, r *http.Request) {
 		default:
 			v[f.Key] = strings.TrimSpace(raw)
 		}
+	}
+	points := map[string]float64{}
+	for _, g := range s.priorityGroups(v) {
+		for _, x := range g.Rows {
+			if !r.Form.Has(x.Field) {
+				continue // added while the page was open
+			}
+			raw := strings.TrimSpace(r.FormValue(x.Field))
+			if raw == "" {
+				raw = "0"
+			}
+			p, err := strconv.Atoi(raw)
+			if err != nil {
+				back(w, r, prefix+"/versions/edit?name="+url.QueryEscape(name), "The priority of "+x.Name+" is not a whole number")
+				return
+			}
+			points[x.Name] = float64(p)
+		}
+	}
+	if len(points) > 0 {
+		resolve.SetPriorities(v, points)
+		v["enable_scraper_priorities"] = r.FormValue("enable_scraper_priorities") == "on"
 	}
 	target := name
 	if newName != "" && newName != name {

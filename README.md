@@ -130,8 +130,10 @@ go build -o clyde-instant ./cmd/clyde-instant
 In Clyde: **Settings → Version Settings → Export**. In Clyde Instant:
 **Versions → Import from Clyde**, choose the file (Clyde's whole
 `config.json` works too; only its Versions are read), and import. Your
-scraper priorities work too when the scrapers keep Clyde's names
-(`Zilean_1`, `Comet_1`, ...).
+scraper priorities come along when the scrapers have Clyde's names
+(`Zilean_1`, `Comet_1`, ...) at that moment; you can rename them afterwards.
+Priorities can also be set by hand under **Versions → Edit → Scraper
+priorities**. Without any, no scraper or indexer is preferred.
 
 ### Watching from outside your home
 

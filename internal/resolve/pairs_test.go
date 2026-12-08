@@ -131,3 +131,19 @@ func TestNyaaResultsCarryTheOwnersName(t *testing.T) {
 		t.Fatalf("%+v", rs)
 	}
 }
+
+func TestSetPriorities(t *testing.T) {
+	saved := map[string]any{"A_1": 7.5, "B": 3.0}
+	v := rank.Version{"scraper_priorities": saved}
+	SetPriorities(v, map[string]float64{"A": 7, "B": 4, "C": 5})
+	got := v["scraper_priorities"].(map[string]any)
+	if got["A_1"] != 7.5 || got["B"] != 4.0 || got["C"] != 5.0 || len(got) != 3 || saved["B"] != 3.0 {
+		t.Errorf("got %v, saved %v", got, saved)
+	}
+	// "A" falls back to A_1's number until it is given its own.
+	v = rank.Version{"A_1": 40.0}
+	SetPriorities(v, map[string]float64{"A": 10, "A_1": 40})
+	if Priority(v, "A") != 10 || Priority(v, "A_1") != 40 || versionSource(v, "A") != "A" {
+		t.Errorf("got %v", v)
+	}
+}

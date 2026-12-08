@@ -294,7 +294,7 @@ document.querySelectorAll("tbody[data-library]").forEach(body => {
     {{$t := .Type}}{{range $.ScraperTypes}}<option value="{{.Type}}" data-help="{{.Help}}" {{if eq .Type $t}}selected{{end}}>{{.Label}}</option>{{end}}</select>
     <div class="help" id="sc_help"></div></div>
   <div><label>Name</label><input type="text" name="name" value="{{.Name}}" placeholder="e.g. Zilean_1">
-    <div class="help">Versions' scraper priorities refer to this name, as in Clyde.</div></div>
+    <div class="help">Any name. Its priority is set in each Version and follows a rename.</div></div>
   <div class="wide"><label>URL</label><input type="text" name="url" placeholder="{{if .URL}}Leave empty to keep ({{shortURL .URL}}){{else}}http://… or the add-on's manifest URL{{end}}" autocomplete="off">
     <div class="help">Add-on URLs can hold your debrid token, so they are never shown again.</div></div>
   <div id="sc_key_row"><label>API key</label><input type="password" name="api_key" placeholder="{{if .APIKey}}Leave empty to keep{{end}}" autocomplete="off"></div>
@@ -323,10 +323,9 @@ scHelp();
 <div class="panel-head"><h2>Newznab indexers</h2>
   {{if not .EditIndexer}}<div class="right"><a class="btn small primary" href="?{{.Q}}indexer=new">+ Add indexer</a></div>{{end}}</div>
 {{if .C.Indexers}}<div class="table-wrap"><table>
-<tr><th>Indexer</th><th class="num">Priority</th><th>Today</th><th></th></tr>
+<tr><th>Indexer</th><th>Today</th><th></th></tr>
 {{range .C.Indexers}}<tr>
   <td>{{.Name}}{{if not .Enabled}} <span class="pill">off</span>{{end}}<div class="muted mono">{{.URL}}</div></td>
-  <td class="num">{{.Priority}}</td>
   <td>{{with index $.IndexerUse .Name}}{{if .Daily}}{{.Today}} / {{.Daily}}<div class="bar-meter{{if ge .Today .Daily}} full{{end}}"><span style="width:{{pct .Today .Daily}}%"></span></div>{{else}}{{.Today}} <span class="muted">· limit not reported yet</span>{{end}}{{if not .PausedTill.IsZero}}<div class="bad" style="font-size:12px">Paused until {{.PausedTill.Local.Format "15:04"}}</div>{{end}}{{else}}<span class="muted">no searches yet</span>{{end}}</td>
   <td><div class="actions" style="justify-content:flex-end">
     <a class="btn small" href="?{{$.Q}}indexer={{.ID}}">Edit</a>
@@ -340,11 +339,11 @@ scHelp();
 <form method="post" action="/instant/settings/indexers" style="border-top:1px solid var(--line)">
 <input type="hidden" name="return" value="{{$.Return}}"><input type="hidden" name="id" value="{{.ID}}">
 <div class="panel-body"><div class="fields">
-  <div><label>Name</label><input type="text" name="name" value="{{.Name}}" placeholder="e.g. NZBGeek"></div>
+  <div><label>Name</label><input type="text" name="name" value="{{.Name}}" placeholder="e.g. NZBGeek">
+    <div class="help">Any name. Its priority is set in each Version and follows a rename.</div></div>
   <div class="wide"><label>URL</label><input type="text" name="url" value="{{.URL}}" placeholder="https://api.nzbgeek.info">
     <div class="help">The indexer's address, without /api.</div></div>
   <div><label>API key</label><input type="password" name="api_key" placeholder="{{if .APIKey}}Leave empty to keep{{end}}" autocomplete="off"></div>
-  <div><label>Priority</label><input type="number" name="priority" value="{{.Priority}}"></div>
   <div><label>Daily API limit</label><input type="number" min="0" name="daily_limit" value="{{if .DailyLimit}}{{.DailyLimit}}{{end}}" placeholder="reported by the indexer">
     <div class="help">Leave empty: most indexers report their own limit, and Clyde Instant stops just before it.</div></div>
   <div class="wide"><div class="check"><input type="checkbox" id="i_enabled" name="enabled" {{if .Enabled}}checked{{end}}><label for="i_enabled">Enabled</label></div></div>

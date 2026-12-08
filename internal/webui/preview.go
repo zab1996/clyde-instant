@@ -104,7 +104,7 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 	store, err := config.Open(dir+"/config.json", func() config.Config {
 		c := config.Defaults(dir)
 		c.SetupDone = setupDone
-		c.Indexers = []config.Indexer{{ID: "geek", Name: "NZBGeek", URL: "https://api.nzbgeek.info", APIKey: "x", Priority: 1, Enabled: true}}
+		c.Indexers = []config.Indexer{{ID: "geek", Name: "NZBGeek", URL: "https://api.nzbgeek.info", APIKey: "x", Enabled: true}}
 		return c
 	})
 	if err != nil {

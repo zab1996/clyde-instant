@@ -675,9 +675,8 @@ func shortURL(u string) string {
 }
 
 func indexerFromForm(r *http.Request) config.Indexer {
-	prio, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("priority")))
 	ix := config.Indexer{Name: strings.TrimSpace(r.FormValue("name")), URL: strings.TrimSpace(r.FormValue("url")),
-		APIKey: strings.TrimSpace(r.FormValue("api_key")), Priority: prio, Enabled: r.FormValue("enabled") == "on"}
+		APIKey: strings.TrimSpace(r.FormValue("api_key")), Enabled: r.FormValue("enabled") == "on"}
 	if n, err := strconv.Atoi(strings.TrimSpace(r.FormValue("daily_limit"))); err == nil && n > 0 {
 		ix.DailyLimit = n
 	}

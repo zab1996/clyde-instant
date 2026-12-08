@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"maps"
+	"math"
 	"regexp"
 	"strings"
 
@@ -114,6 +115,41 @@ func priorityKey(names map[string]any, name string) string {
 		}
 	}
 	return ""
+}
+
+// Priority is the points v gives a scraper's or indexer's releases.
+func Priority(v rank.Version, name string) float64 {
+	names := priorities(v)
+	k := priorityKey(names, name)
+	if k == "" {
+		return 0
+	}
+	return rank.Version(names).Float(k, 0)
+}
+
+// SetPriorities writes points by scraper or indexer name into v, where v
+// keeps them. Numbers that did not change are left as they are.
+func SetPriorities(v rank.Version, points map[string]float64) {
+	names := priorities(v)
+	sp, own := v["scraper_priorities"].(map[string]any)
+	if own = own && len(sp) > 0; own {
+		names = maps.Clone(sp) // v may share it with the saved Version
+	}
+	set := map[string]any{}
+	for name, p := range points {
+		if name == "" || p == math.Trunc(Priority(v, name)) { // the editor shows whole points
+			continue
+		}
+		k := priorityKey(names, name)
+		if _, others := points[k]; k == "" || (k != name && others) {
+			k = name // new, or that key is another one's own name
+		}
+		set[k] = p
+	}
+	maps.Copy(names, set)
+	if own {
+		v["scraper_priorities"] = names
+	}
 }
 
 // versionSource writes a result's source the way the Version names that

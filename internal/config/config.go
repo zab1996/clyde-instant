@@ -151,12 +151,11 @@ type UsenetProvider struct {
 }
 
 type Indexer struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	URL      string `json:"url"` // Newznab base URL, without /api
-	APIKey   string `json:"api_key"`
-	Priority int    `json:"priority"`
-	Enabled  bool   `json:"enabled"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	URL     string `json:"url"` // Newznab base URL, without /api
+	APIKey  string `json:"api_key"`
+	Enabled bool   `json:"enabled"`
 	// DailyLimit is the indexer's API hits per day (0: none set). Clyde
 	// Instant stops searching it for the day once reached.
 	DailyLimit int `json:"daily_limit,omitempty"`

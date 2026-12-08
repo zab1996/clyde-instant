@@ -17,6 +17,20 @@
   {{else}}<div><label for="{{.Key}}">{{.Label}}</label><input type="text" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}" placeholder="{{if .Default}}{{.Default}}{{else}}any{{end}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>{{end}}
 {{end}}
 </div></div></div>{{end}}
+{{if .Priorities}}<div class="panel" id="priorities"><div class="panel-head"><h2>Scraper priorities</h2></div>
+<div class="panel-body"><p class="panel-desc">Points added to every release a scraper or indexer finds. Higher is picked first; with the same number everywhere, none is preferred.</p>
+<div class="check"><input type="checkbox" id="enable_scraper_priorities" name="enable_scraper_priorities" {{if .UsePriorities}}checked{{end}}><label for="enable_scraper_priorities">Use scraper priorities</label></div>
+{{range .Priorities}}<h3 class="prio-title">{{.Title}}</h3><div class="prio">{{range .Rows}}
+  <label for="{{.Field}}"><span>{{.Name}}{{if not .Enabled}} <span class="pill">off</span>{{end}}</span><input type="number" step="1" id="{{.Field}}" name="{{.Field}}" value="{{.Points}}"></label>{{end}}</div>{{end}}
+</div></div>
+<script>
+(function () { // typing a number means it should count
+  var on = document.getElementById("enable_scraper_priorities"), box = document.getElementById("priorities");
+  function show() { box.classList.toggle("prio-off", !on.checked); }
+  box.addEventListener("input", function (e) { if (e.target.type === "number") on.checked = true; show(); });
+  on.addEventListener("change", show); show();
+})();
+</script>{{end}}
 <div class="save-bar"><button class="primary">Save {{.Name}}</button><a class="btn" href="/instant/versions">Cancel</a>
   <span class="muted" style="margin-left:auto;font-size:12px">Saved Versions apply to the next title opened.</span></div>
 </form>
