@@ -153,7 +153,7 @@ func encoderTrouble(out string) string {
 	switch {
 	case strings.Contains(low, "libcuda.so") || strings.Contains(low, "libnvidia-encode") ||
 		strings.Contains(low, "no nvidia devices") || strings.Contains(low, "cuda_error_no_device"):
-		return "no NVIDIA graphics card is reachable inside the container. Give it the card (NVIDIA Container Toolkit + runtime: nvidia, see the README) and test again"
+		return "no NVIDIA graphics card is reachable inside the container. Give it the card (devices: nvidia.com/gpu=all, see the README) and test again"
 	case strings.Contains(low, "openencodesessionex failed") || strings.Contains(low, "incompatible client key") ||
 		strings.Contains(low, "driver does not support the required nvenc api version"):
 		return "the NVIDIA card was found but refused to start an encoder (driver too old for this ffmpeg, or too many encodes at once): " + firstLine(out, "nvenc")

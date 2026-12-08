@@ -305,22 +305,21 @@ re-encoded. It is off in a fresh setup.
 
 #### A graphics card in Docker
 
-NVIDIA: install the NVIDIA Container Toolkit on the machine, then tell Docker
-about it once (this restarts Docker and every container on it):
-
-```sh
-sudo nvidia-ctk runtime configure --runtime=docker
-sudo systemctl restart docker
-```
-
-`docker info` should now list `nvidia` under Runtimes. Then add to the service:
+NVIDIA: install the NVIDIA Container Toolkit on the machine. With Docker 25 or
+newer, check that `docker info` lists `nvidia.com/gpu=all` under CDI devices
+(if not: `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`), then add
+to the service. Only this container is recreated; Docker is not restarted.
 
 ```yaml
-    runtime: nvidia
+    devices:
+      - nvidia.com/gpu=all
     environment:
-      - NVIDIA_VISIBLE_DEVICES=all
       - NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 ```
+
+Older Docker: run `sudo nvidia-ctk runtime configure --runtime=docker` and
+restart Docker (this restarts every container), then use `runtime: nvidia`
+and `NVIDIA_VISIBLE_DEVICES=all` with the same capabilities line.
 
 Intel or AMD:
 
