@@ -171,6 +171,9 @@ func (s *Server) Handler() http.Handler {
 	get("/hubs/rows/{section}/{id}", s.libraryRowItems)
 	get("/hubs/watchlist/shows", s.watchlistShows)
 	get("/hubs/search", s.search)
+	get("/library/search", s.librarySearch)
+	get("/library/sections/{id}/sorts", s.emptyList)
+	get("/library/sections/{id}/filters", s.emptyList)
 	get("/library/recentlyAdded", s.recentlyAdded)
 
 	mux.HandleFunc("POST /playQueues", s.createPlayQueue)

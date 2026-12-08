@@ -55,6 +55,7 @@ type onDemand struct {
 	settings settings
 
 	notInBrowser *lru.Cache[string] // releases a browser cannot play, and why
+	burnedSubs   *lru.Cache[string] // releases with other subtitles in the picture
 	imageCache   *lru.Cache[image]  // posters and art in use, bounded (imageCacheBytes)
 	imageDisk    *diskcache.Cache   // the same on disk, so a restart keeps them; nil when it cannot be made
 	subs         *subtitleHooks
@@ -93,7 +94,7 @@ type image struct {
 }
 
 func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versionFlag string, cat *catalog.Catalog) (*onDemand, error) {
-	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), notInBrowser: lru.New[string](5000), versions: map[string]rank.Version{}}
+	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), notInBrowser: lru.New[string](5000), burnedSubs: lru.New[string](5000), versions: map[string]rank.Version{}}
 	od.subs = newSubtitleHooks(od)
 	if mb := envInt("CLYDE_INSTANT_IMAGE_CACHE_MB", imageDiskMB); mb > 0 {
 		days := envInt("CLYDE_INSTANT_IMAGE_CACHE_DAYS", imageDiskDays)
@@ -370,6 +371,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 				return nil
 			}}
 	}
+	opts = od.noBurnedSubs(ctx, opts, probe, &probed)
 	res, used, err := od.resolver.ResolveFallback(ctx, target(m), name, v, od.version, opts)
 	if err != nil && leftOut && ctx.Err() == nil {
 		silent = math.MinInt // nothing else plays: try them after all
@@ -402,6 +404,56 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	slog.Info("ready to play", "title", m.DisplayTitle(), "release", res.Release, "provider", res.Provider,
 		"container", info.Container, "size", info.Size, "client", client, "took", time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// burnedTries is how many releases with other subtitles in the picture may
+// be turned down before one plays anyway.
+const burnedTries = 3
+
+// noBurnedSubs adds to opts: a release whose name announces subtitles in
+// another language than the viewer's ("NL Subs", "KORSUB", "HC") is probed
+// before it is taken, and turned down when its file holds no such track:
+// they are in the picture, and nothing turns them off. Others are not
+// probed here (the play probes them as before).
+func (od *onDemand) noBurnedSubs(ctx context.Context, opts resolve.Options, probe func(context.Context, *resolve.Resolution) *catalog.MediaInfo, probed **catalog.MediaInfo) resolve.Options {
+	want := od.audioLanguage(ctx)
+	accept, skip := opts.Accept, opts.Skip
+	turned := 0
+	opts.Accept = func(ctx context.Context, res *resolve.Resolution) error {
+		if accept != nil {
+			if err := accept(ctx, res); err != nil {
+				return err
+			}
+		}
+		if _, ok := compat.SubsInName(res.Release); !ok || turned >= burnedTries {
+			return nil
+		}
+		info := *probed
+		if info == nil {
+			info = probe(ctx, res)
+		}
+		if why := compat.BurnedSubs(res.Release, info, want); why != "" {
+			slog.Info("release has subtitles in the picture; trying the next", "release", res.Release, "why", why)
+			od.burnedSubs.Put(res.Release, why, 1)
+			*probed = nil
+			turned++
+			return errors.New(why)
+		}
+		*probed = info
+		return nil
+	}
+	opts.Skip = func(title, file string) string {
+		if skip != nil {
+			if why := skip(title, file); why != "" {
+				return why
+			}
+		}
+		if why, known := od.burnedSubs.Get(title); known && turned < burnedTries {
+			return "known: " + why
+		}
+		return ""
+	}
+	return opts
 }
 
 // refresh is same-release failover: a fresh link for the release already

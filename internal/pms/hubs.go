@@ -117,6 +117,49 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request) {
 	writeNode(w, r, c)
 }
 
+// librarySearch is /library/search, which newer apps (Plezy, Plex's own)
+// use instead of /hubs/search: each title wrapped in a SearchResult with a
+// score, limited to the searchTypes asked for (movies, tv).
+func (s *Server) librarySearch(w http.ResponseWriter, r *http.Request) {
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("query")))
+	movies, shows := true, true
+	if types := strings.ToLower(strings.Join(r.URL.Query()["searchTypes"], ",")); types != "" {
+		movies = strings.Contains(types, "movie")
+		shows = strings.Contains(types, "tv") || strings.Contains(types, "show")
+	}
+	limit := 50
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, 200)
+	}
+	var items []*Node
+	if q != "" && movies {
+		for _, m := range s.Catalog.Search(r.Context(), q) {
+			items = append(items, s.movieNode(r.Context(), m, false))
+		}
+	}
+	if q != "" && shows && s.TV != nil {
+		for _, sh := range s.TV.SearchShows(r.Context(), q) {
+			items = append(items, s.showNode(r.Context(), sh))
+		}
+	}
+	c := Container(A("identifier", libraryProvider))
+	for i, it := range items {
+		if i >= limit {
+			break
+		}
+		it.Single = true // "Metadata" is one object inside its SearchResult
+		c.Add(N("SearchResult", "SearchResult", A("score", max(0.05, 1-float64(i)*0.01))).Add(it))
+	}
+	writeNode(w, r, c)
+}
+
+// emptyList answers lists this server has nothing in (a section's sort and
+// filter options): an empty container, not a 404 that some apps show as an
+// error.
+func (s *Server) emptyList(w http.ResponseWriter, r *http.Request) {
+	writeNode(w, r, Container())
+}
+
 // watchlistMovies is the "see all" list of the Movies watchlist row.
 func (s *Server) watchlistMovies(w http.ResponseWriter, r *http.Request) {
 	c := s.sectionContainer("Your Watchlist")
