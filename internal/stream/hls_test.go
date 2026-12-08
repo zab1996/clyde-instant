@@ -68,3 +68,12 @@ func TestHLSSegmentsStartWhereThePlaylistSays(t *testing.T) {
 		}
 	}
 }
+
+func TestLogsHideTokens(t *testing.T) {
+	if got := logName("https://cdn.example/dld/abc?token=SECRET"); got != "abc" {
+		t.Errorf("logName = %q", got)
+	}
+	if got := string(tokenRe.ReplaceAll([]byte("Error opening https://x/y?token=SECRET&a=1"), []byte("${1}…"))); strings.Contains(got, "SECRET") {
+		t.Errorf("not hidden: %s", got)
+	}
+}

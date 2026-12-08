@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,6 +50,44 @@ func Segments(keyframes []float64, duration float64) []Segment {
 	}
 	if duration > start {
 		segs = append(segs, Segment{start, duration - start})
+	}
+	return segs
+}
+
+// fixedSegmentSeconds is the segment length planned for remote files.
+const fixedSegmentSeconds = 6.0
+
+// tokenRe finds credentials in links (debrid tokens, API keys).
+var tokenRe = regexp.MustCompile(`(?i)((?:token|apikey|api_key|key)=)[^&\s'"]+`)
+
+// redactingStderr passes ffmpeg's messages to stderr with tokens hidden:
+// they quote the input link, which can carry a debrid token.
+type redactingStderr struct{}
+
+func (redactingStderr) Write(p []byte) (int, error) {
+	os.Stderr.Write(tokenRe.ReplaceAll(p, []byte("${1}…")))
+	return len(p), nil
+}
+
+// logName is a file's name for logs: a link's query (which can hold a
+// debrid token) is dropped.
+func logName(file string) string {
+	if i := strings.IndexByte(file, '?'); i >= 0 {
+		file = file[:i]
+	}
+	return filepath.Base(file)
+}
+
+func remote(file string) bool {
+	return strings.HasPrefix(file, "http://") || strings.HasPrefix(file, "https://")
+}
+
+// FixedSegments splits [0, duration) into equal segments of about size
+// seconds (the last one shorter).
+func FixedSegments(duration, size float64) []Segment {
+	var segs []Segment
+	for start := 0.0; start < duration; start += size {
+		segs = append(segs, Segment{start, math.Min(size, duration-start)})
 	}
 	return segs
 }
@@ -116,11 +155,23 @@ func (h *HLS) Plan(ctx context.Context, file string, duration float64) ([]Segmen
 	if ok {
 		return segs, nil
 	}
-	kf, err := Keyframes(ctx, file)
-	if err != nil {
-		return nil, err
+	if remote(file) {
+		// A debrid link or Usenet stream: listing every keyframe means
+		// reading the whole file over the network, far longer than a
+		// player waits. Fixed segments need nothing read; ffmpeg cuts each
+		// at the next keyframe and the copied timestamps keep players in
+		// time.
+		segs = FixedSegments(duration, fixedSegmentSeconds)
+	} else {
+		kf, err := Keyframes(ctx, file)
+		if err != nil {
+			return nil, err
+		}
+		segs = Segments(kf, duration)
 	}
-	segs = Segments(kf, duration)
+	if len(segs) == 0 {
+		return nil, errors.New("hls: unknown duration")
+	}
 	h.mu.Lock()
 	h.plans[file] = segs
 	h.mu.Unlock()
@@ -292,7 +343,7 @@ func (s *hlsSession) startLocked(n int) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = redactingStderr{}
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return err
@@ -300,12 +351,12 @@ func (s *hlsSession) startLocked(n int) error {
 	done := make(chan struct{})
 	go func() {
 		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-			slog.Warn("ffmpeg (hls) exited", "file", filepath.Base(s.file), "err", err)
+			slog.Warn("ffmpeg (hls) exited", "file", logName(s.file), "err", err)
 		}
 		close(done)
 	}()
 	s.from, s.cancel, s.done = n, cancel, done
-	slog.Info("hls segmenter started", "file", filepath.Base(s.file), "segment", n, "at", seg.Start)
+	slog.Info("hls segmenter started", "file", logName(s.file), "segment", n, "at", seg.Start)
 	return nil
 }
 

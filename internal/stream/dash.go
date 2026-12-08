@@ -91,7 +91,7 @@ func (m *Manager) Start(id, file string, offset float64) error {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = redactingStderr{}
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return err
