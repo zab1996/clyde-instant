@@ -321,6 +321,10 @@ tr.dragging { outline: 1px solid var(--accent); outline-offset: -1px; user-selec
 tr.dragging .drag { cursor: grabbing; }
 tr.row-off td:not(:first-child) { opacity: .5; }
 
+.frows { display: grid; gap: 6px; margin-bottom: 8px; }
+.frow { display: grid; grid-template-columns: minmax(0, 1fr) 190px auto; gap: 8px; align-items: center; }
+.frow.weighted { grid-template-columns: minmax(0, 1fr) 110px auto; }
+.frow input, .frow select { margin: 0; }
 .prio-title { font-size: 12px; color: var(--muted); margin: 18px 0 8px; }
 .prio { display: grid; gap: 8px 44px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 .prio label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0; font-weight: 500; }

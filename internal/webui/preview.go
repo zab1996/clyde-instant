@@ -117,9 +117,11 @@ func Preview(dir string, setupDone bool) (http.Handler, error) {
 		return nil, err
 	}
 	app := &previewApp{versions: map[string]rank.Version{
-		"1080p": {"max_resolution": "1080p", "resolution_wanted": "<=", "filter_out": []any{map[string]any{"pattern": "CAM", "source": "both"}}},
-		"4K":    {"max_resolution": "2160p", "resolution_wanted": "==", "enable_hdr": true}},
-		active: "1080p", keys: map[string]string{"tmdb": "x", "realdebrid": "x"}}
+		"1080p": {"max_resolution": "1080p", "resolution_wanted": "<=", "filter_out": []any{map[string]any{"pattern": "CAM", "source": "both"},
+			map[string]any{"pattern": "(?-i:WEB-DL|WEB\\.(?:x264|H264))", "source": "realdebrid"}, map[string]any{"pattern": "HDCAM", "source": "nzb"}},
+			"preferred_filter_in": []any{[]any{"REMUX", 100.0}}},
+		"4K": {"max_resolution": "2160p", "resolution_wanted": "==", "enable_hdr": true}},
+		active: "1080p", keys: map[string]string{"tmdb": "x", "realdebrid": "x", "torbox": "x"}}
 	if key := os.Getenv("TMDB_KEY"); key != "" { // real catalogue rows
 		tc := tmdb.New(key)
 		if d := os.Getenv("TMDB_CACHE"); d != "" {

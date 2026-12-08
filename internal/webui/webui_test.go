@@ -134,7 +134,9 @@ func TestSignInRequired(t *testing.T) {
 func TestVersionSaveRoundTrip(t *testing.T) {
 	_, app, h, cookie := newTest(t)
 	form := url.Values{"name": {"1080p"}, "new_name": {"1080p"}, "max_resolution": {"2160p"}, "resolution_wanted": {"<="},
-		"min_size_gb": {"2"}, "max_size_gb": {""}, "filter_out": {"CAM\nTS"}, "preferred_filter_in": {"REMUX | 150"}}
+		"min_size_gb": {"2"}, "max_size_gb": {""},
+		"filter_out_pattern": {"CAM", "", "TS"}, "filter_out_source": {"both", "both", "torbox"},
+		"preferred_filter_in_pattern": {"REMUX"}, "preferred_filter_in_weight": {"150"}}
 	req := httptest.NewRequest("POST", "/instant/versions/edit", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Origin", "http://example.com")
@@ -149,7 +151,7 @@ func TestVersionSaveRoundTrip(t *testing.T) {
 	if v.String("max_resolution", "") != "2160p" || v.Float("min_size_gb", 0) != 2 || v["max_size_gb"] != nil {
 		t.Errorf("saved %v", v)
 	}
-	if fo := v.FilterPatterns("filter_out"); len(fo) != 2 || fo[1].Pattern != "TS" {
+	if fo := v.FilterPatterns("filter_out"); len(fo) != 2 || fo[1].Pattern != "TS" || fo[1].Source != "torbox" || fo[0].Source != "both" {
 		t.Errorf("filter_out %v", fo)
 	}
 	if wp := v.WeightedPatterns("preferred_filter_in"); len(wp) != 1 || wp[0].Pattern != "REMUX" || wp[0].Weight != 150 {
@@ -170,20 +172,24 @@ func TestCrossSitePostRefused(t *testing.T) {
 	}
 }
 
-func TestPatternSourcesSurviveEditing(t *testing.T) {
-	for _, c := range []struct{ line, pattern, source string }{
-		{"WEB-DL", "WEB-DL", "both"},
-		{`(?-i:WEB-DL|WEB\.(?:x264|H264))  @realdebrid`, `(?-i:WEB-DL|WEB\.(?:x264|H264))`, "realdebrid"},
-		{"CAM @nzb", "CAM", "nzb"},
-		{"foo @bar", "foo @bar", "both"},
-	} {
-		fp := parsePatternLine(c.line)
-		if fp.Pattern != c.pattern || fp.Source != c.source {
-			t.Errorf("%q -> %+v", c.line, fp)
+// The editor offers each debrid account that is set up, and keeps the
+// account a filter already has.
+func TestFilterRowsOfferAccounts(t *testing.T) {
+	_, app, h, cookie := newTest(t)
+	app.keys["torbox"] = "k"
+	app.versions["1080p"]["filter_out"] = []any{map[string]any{"pattern": "CAM", "source": "realdebrid"}}
+	req := httptest.NewRequest("GET", "/instant/versions/edit?name=1080p", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	for _, want := range []string{`value="torbox"`, `value="realdebrid" selected`, `value="nzb"`, `name="filter_out_pattern" value="CAM"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s", want)
 		}
-		if back := parsePatternLine(formatPatternLine(fp)); back != fp {
-			t.Errorf("round trip %+v -> %+v", fp, back)
-		}
+	}
+	if strings.Contains(body, `value="alldebrid"`) {
+		t.Error("an account that is not set up is offered")
 	}
 }
 

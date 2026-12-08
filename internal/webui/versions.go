@@ -168,6 +168,42 @@ type formField struct {
 	field
 	Value   string
 	Checked bool
+	Rows    []patternRow // filters: one row each
+	Sources []sourceOption
+}
+
+// patternRow is one filter in the editor.
+type patternRow struct {
+	Pattern, Source, Weight string
+}
+
+// sourceOption is where a filter can apply.
+type sourceOption struct{ Value, Label string }
+
+// debridNames are the debrid accounts by source value.
+var debridNames = map[string]string{"realdebrid": "Real-Debrid", "torbox": "TorBox", "alldebrid": "AllDebrid",
+	"premiumize": "Premiumize", "debridlink": "Debrid-Link"}
+
+// filterSources are the choices of where a filter applies: everywhere, any
+// debrid account, each account that is set up, Usenet. A source a filter
+// already has stays offered even when its account is gone.
+func (s *Server) filterSources(rows []patternRow) []sourceOption {
+	out := []sourceOption{{"both", "Everywhere"}, {"debrid", "Any debrid account"}}
+	have := map[string]bool{}
+	for k, set := range s.App.Keys() {
+		have[k] = set
+	}
+	for _, r := range rows {
+		if debridNames[r.Source] != "" {
+			have[r.Source] = true
+		}
+	}
+	for _, k := range []string{"realdebrid", "torbox", "alldebrid", "premiumize", "debridlink"} {
+		if have[k] {
+			out = append(out, sourceOption{k, debridNames[k] + " only"})
+		}
+	}
+	return append(out, sourceOption{"nzb", "Usenet only"})
 }
 
 func (s *Server) versionEditPage(w http.ResponseWriter, r *http.Request) {
@@ -200,17 +236,18 @@ func (s *Server) versionEditPage(w http.ResponseWriter, r *http.Request) {
 				ff.Value = strconv.FormatFloat(x, 'f', -1, 64)
 			}
 		case kindPatterns:
-			var lines []string
 			for _, p := range v.FilterPatterns(f.Key) {
-				lines = append(lines, formatPatternLine(p))
+				src := p.Source
+				if src == "" {
+					src = "both"
+				}
+				ff.Rows = append(ff.Rows, patternRow{Pattern: p.Pattern, Source: src})
 			}
-			ff.Value = strings.Join(lines, "\n")
+			ff.Sources = s.filterSources(ff.Rows)
 		case kindWeightedPatterns:
-			var lines []string
 			for _, p := range v.WeightedPatterns(f.Key) {
-				lines = append(lines, p.Pattern+" | "+strconv.FormatFloat(p.Weight, 'f', -1, 64))
+				ff.Rows = append(ff.Rows, patternRow{Pattern: p.Pattern, Weight: strconv.FormatFloat(p.Weight, 'f', -1, 64)})
 			}
-			ff.Value = strings.Join(lines, "\n")
 		default:
 			ff.Value = v.String(f.Key, "")
 		}
@@ -294,25 +331,30 @@ func (s *Server) versionSave(w http.ResponseWriter, r *http.Request) {
 			}
 			v[f.Key] = x
 		case kindPatterns:
+			// Rows post as parallel lists: <key>_pattern and <key>_source.
+			pats, srcs := r.Form[f.Key+"_pattern"], r.Form[f.Key+"_source"]
 			var list []any
-			for _, line := range strings.Split(raw, "\n") {
-				if line = strings.TrimSpace(line); line != "" {
-					fp := parsePatternLine(line)
-					list = append(list, map[string]any{"pattern": fp.Pattern, "source": fp.Source})
+			for i, pat := range pats {
+				if pat = strings.TrimSpace(pat); pat == "" {
+					continue
 				}
+				src := "both"
+				if i < len(srcs) && patternSources[srcs[i]] {
+					src = srcs[i]
+				}
+				list = append(list, map[string]any{"pattern": pat, "source": src})
 			}
 			v[f.Key] = list
 		case kindWeightedPatterns:
+			pats, wts := r.Form[f.Key+"_pattern"], r.Form[f.Key+"_weight"]
 			var list []any
-			for _, line := range strings.Split(raw, "\n") {
-				line = strings.TrimSpace(line)
-				if line == "" {
+			for i, pat := range pats {
+				if pat = strings.TrimSpace(pat); pat == "" {
 					continue
 				}
-				pat, wt := line, 0.0
-				if i := strings.LastIndex(line, "|"); i >= 0 {
-					pat = strings.TrimSpace(line[:i])
-					wt, _ = strconv.ParseFloat(strings.TrimSpace(line[i+1:]), 64)
+				wt := 0.0
+				if i < len(wts) {
+					wt, _ = strconv.ParseFloat(strings.TrimSpace(wts[i]), 64)
 				}
 				list = append(list, []any{pat, wt})
 			}
@@ -357,23 +399,7 @@ func (s *Server) versionSave(w http.ResponseWriter, r *http.Request) {
 	back(w, r, prefix+"/versions", "Saved "+target)
 }
 
-// Filter lines carry their source as a trailing "@source": both (no suffix),
-// debrid, nzb, or one debrid account (realdebrid, torbox...).
+// patternSources are where a filter may apply: both (everywhere), debrid,
+// nzb, or one debrid account.
 var patternSources = map[string]bool{"both": true, "debrid": true, "nzb": true,
 	"realdebrid": true, "torbox": true, "alldebrid": true, "premiumize": true, "debridlink": true}
-
-func formatPatternLine(p rank.FilterPattern) string {
-	if p.Source == "" || p.Source == "both" {
-		return p.Pattern
-	}
-	return p.Pattern + "  @" + p.Source
-}
-
-func parsePatternLine(line string) rank.FilterPattern {
-	if i := strings.LastIndex(line, " @"); i >= 0 {
-		if src := strings.ToLower(strings.TrimSpace(line[i+2:])); patternSources[src] {
-			return rank.FilterPattern{Pattern: strings.TrimSpace(line[:i]), Source: src}
-		}
-	}
-	return rank.FilterPattern{Pattern: line, Source: "both"}
-}

@@ -10,8 +10,8 @@ const (
 	kindSelect
 	kindBool
 	kindNumber
-	kindPatterns         // filter_in / filter_out: one pattern per line
-	kindWeightedPatterns // preferred_filter_in/out: "pattern | weight" per line
+	kindPatterns         // filter_in / filter_out: pattern and where it applies, per row
+	kindWeightedPatterns // preferred_filter_in/out: pattern and weight, per row
 )
 
 type field struct {
@@ -59,11 +59,11 @@ var versionFields = []field{
 	{Key: "fallback_version", Label: "Fallback Version", Kind: kindSelect, Group: "Fallback",
 		Help: "When this Version finds nothing playable (nothing passes its filters, or none of its releases works), the title plays with this one instead. Fallbacks can chain."},
 	{Key: "filter_in", Label: "Filter in", Kind: kindPatterns, Group: "Filters",
-		Help: "One per line. A release must match one. Regex, or \"quoted\" for a literal. End a line with @realdebrid, @torbox, @debrid or @nzb to limit where it applies."},
+		Help: "A release must match one of these. A regular expression, or \"quoted\" for exact text. Applies to: a filter limited to one place counts only for releases from there."},
 	{Key: "filter_out", Label: "Filter out", Kind: kindPatterns, Group: "Filters",
-		Help: "One per line. Releases matching any are dropped. End a line with @realdebrid or @torbox to apply it to that account only (the release can still play from the other)."},
+		Help: "Releases matching any of these are dropped. Limited to one account or to Usenet, the release is only dropped there: it can still play from the others."},
 	{Key: "preferred_filter_in", Label: "Preferred (bonus)", Kind: kindWeightedPatterns, Group: "Filters",
-		Help: "pattern | weight, one per line."},
+		Help: "Releases matching one get its weight added to their score."},
 	{Key: "preferred_filter_out", Label: "Preferred against (penalty)", Kind: kindWeightedPatterns, Group: "Filters",
-		Help: "pattern | weight, one per line."},
+		Help: "Releases matching one get its weight taken off their score."},
 }

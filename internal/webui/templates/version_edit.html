@@ -13,7 +13,24 @@
   {{if eq .Kind 2}}<div style="align-self:end;padding-bottom:8px"><div class="check"><input type="checkbox" id="{{.Key}}" name="{{.Key}}" {{if .Checked}}checked{{end}}><label for="{{.Key}}">{{.Label}}</label></div>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
   {{else if eq .Kind 1}}<div><label for="{{.Key}}">{{.Label}}</label><select id="{{.Key}}" name="{{.Key}}">{{$v := .Value}}{{range .Options}}<option {{if eq . $v}}selected{{end}}>{{.}}</option>{{end}}</select>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
   {{else if eq .Kind 3}}<div><label for="{{.Key}}">{{.Label}}</label><input type="number" step="any" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}" placeholder="{{if .Default}}{{.Default}} (default){{end}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
-  {{else if or (eq .Kind 4) (eq .Kind 5)}}<div class="wide"><label for="{{.Key}}">{{.Label}}</label><textarea id="{{.Key}}" name="{{.Key}}" spellcheck="false" placeholder="{{if eq .Kind 5}}REMUX | 50{{else if eq .Key "filter_out"}}CAM{{else}}e.g. 2160p{{end}}">{{.Value}}</textarea>{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>
+  {{else if eq .Kind 4}}{{$f := .}}<div class="wide"><label>{{.Label}}</label>{{if .Help}}<div class="help" style="margin:0 0 8px">{{.Help}}</div>{{end}}
+    <div class="frows">{{range .Rows}}<div class="frow">
+      <input type="text" name="{{$f.Key}}_pattern" value="{{.Pattern}}" spellcheck="false" aria-label="Pattern">
+      {{$src := .Source}}<select name="{{$f.Key}}_source" aria-label="Applies to">{{range $f.Sources}}<option value="{{.Value}}" {{if eq .Value $src}}selected{{end}}>{{.Label}}</option>{{end}}</select>
+      <button type="button" class="small ghost frow-del" title="Remove">✕</button></div>{{end}}</div>
+    <template><div class="frow"><input type="text" name="{{$f.Key}}_pattern" spellcheck="false" placeholder="{{if eq .Key "filter_out"}}e.g. CAM{{else}}e.g. 2160p{{end}}" aria-label="Pattern">
+      <select name="{{$f.Key}}_source" aria-label="Applies to">{{range $f.Sources}}<option value="{{.Value}}">{{.Label}}</option>{{end}}</select>
+      <button type="button" class="small ghost frow-del" title="Remove">✕</button></div></template>
+    <button type="button" class="small frow-add">+ Add</button></div>
+  {{else if eq .Kind 5}}{{$f := .}}<div class="wide"><label>{{.Label}}</label>{{if .Help}}<div class="help" style="margin:0 0 8px">{{.Help}}</div>{{end}}
+    <div class="frows">{{range .Rows}}<div class="frow weighted">
+      <input type="text" name="{{$f.Key}}_pattern" value="{{.Pattern}}" spellcheck="false" aria-label="Pattern">
+      <input type="number" step="any" name="{{$f.Key}}_weight" value="{{.Weight}}" aria-label="Weight">
+      <button type="button" class="small ghost frow-del" title="Remove">✕</button></div>{{end}}</div>
+    <template><div class="frow weighted"><input type="text" name="{{$f.Key}}_pattern" spellcheck="false" placeholder="e.g. REMUX" aria-label="Pattern">
+      <input type="number" step="any" name="{{$f.Key}}_weight" placeholder="weight" aria-label="Weight">
+      <button type="button" class="small ghost frow-del" title="Remove">✕</button></div></template>
+    <button type="button" class="small frow-add">+ Add</button></div>
   {{else}}<div><label for="{{.Key}}">{{.Label}}</label><input type="text" id="{{.Key}}" name="{{.Key}}" value="{{.Value}}" placeholder="{{if .Default}}{{.Default}}{{else}}any{{end}}">{{if .Help}}<div class="help">{{.Help}}</div>{{end}}</div>{{end}}
 {{end}}
 </div></div></div>{{end}}
@@ -31,6 +48,19 @@
   on.addEventListener("change", show); show();
 })();
 </script>{{end}}
+<script>
+// Filter rows: + Add copies the empty row below the list, ✕ removes one.
+document.addEventListener("click", function (e) {
+  var add = e.target.closest(".frow-add"), del = e.target.closest(".frow-del");
+  if (add) {
+    var box = add.parentElement, rows = box.querySelector(".frows");
+    rows.appendChild(box.querySelector("template").content.cloneNode(true));
+    rows.lastElementChild.querySelector("input").focus();
+  } else if (del) {
+    del.closest(".frow").remove();
+  }
+});
+</script>
 <div class="save-bar"><button class="primary">Save {{.Name}}</button><a class="btn" href="/instant/versions">Cancel</a>
   <span class="muted" style="margin-left:auto;font-size:12px">Saved Versions apply to the next title opened.</span></div>
 </form>
