@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // OpenSubtitles is opensubtitles.com's REST API. Searching is free; each
@@ -44,8 +46,8 @@ func (o *OpenSubtitles) headers() map[string]string {
 	return h
 }
 
-func (o *OpenSubtitles) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, error) {
-	v := url.Values{"languages": {lang.Code1}}
+func (o *OpenSubtitles) Search(ctx context.Context, q Query, l lang.Language) ([]Candidate, error) {
+	v := url.Values{"languages": {l.Code1}}
 	if q.IsEpisode() {
 		v.Set("parent_imdb_id", imdbNumber(q.IMDbID))
 		v.Set("season_number", strconv.Itoa(q.Season))
@@ -88,7 +90,7 @@ func (o *OpenSubtitles) Search(ctx context.Context, q Query, lang Lang) ([]Candi
 	var out []Candidate
 	for _, d := range doc.Data {
 		a := d.Attributes
-		if len(a.Files) == 0 || a.AI || a.Machine || !Same(a.Language, lang.Code1) {
+		if len(a.Files) == 0 || a.AI || a.Machine || !lang.Same(a.Language, l.Code1) {
 			continue
 		}
 		if q.IsEpisode() && (a.Feature.Season != q.Season || a.Feature.Episode != q.Episode) {
@@ -99,7 +101,7 @@ func (o *OpenSubtitles) Search(ctx context.Context, q Query, lang Lang) ([]Candi
 		if rel == "" {
 			rel = a.Files[0].FileName
 		}
-		out = append(out, Candidate{Provider: o.Name(), ID: strconv.FormatInt(fileID, 10), Lang: lang, Release: rel,
+		out = append(out, Candidate{Provider: o.Name(), ID: strconv.FormatInt(fileID, 10), Lang: l, Release: rel,
 			HI: a.HI, Forced: a.ForeignOnly, Downloads: a.DownloadCount,
 			fetch: func(ctx context.Context) ([]byte, error) { return o.download(ctx, fileID) }})
 	}

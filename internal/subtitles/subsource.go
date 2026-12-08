@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // SubSource (subsource.net): find the title (one entry per TV season), then
@@ -48,7 +50,7 @@ func (s *SubSource) call(ctx context.Context, path string, v url.Values, out any
 	return nil
 }
 
-func (s *SubSource) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, error) {
+func (s *SubSource) Search(ctx context.Context, q Query, l lang.Language) ([]Candidate, error) {
 	v := url.Values{"searchType": {"imdb"}, "imdb": {q.IMDbID}}
 	if q.IsEpisode() {
 		v.Set("season", strconv.Itoa(q.Season))
@@ -82,14 +84,14 @@ func (s *SubSource) Search(ctx context.Context, q Query, lang Lang) ([]Candidate
 			Downloads   int      `json:"downloads"`
 		} `json:"data"`
 	}
-	lv := url.Values{"movieId": {strconv.FormatInt(movieID, 10)}, "language": {strings.ToLower(lang.Name)}, "limit": {"100"}, "sort": {"popular"}}
+	lv := url.Values{"movieId": {strconv.FormatInt(movieID, 10)}, "language": {strings.ToLower(l.Name)}, "limit": {"100"}, "sort": {"popular"}}
 	if err := s.call(ctx, "/subtitles", lv, &subs); err != nil {
 		return nil, err
 	}
 	var out []Candidate
 	for _, d := range subs.Data {
 		rel := strings.Join(d.ReleaseInfo, " / ")
-		if !Same(d.Language, lang.Code1) {
+		if !lang.Same(d.Language, l.Code1) {
 			continue
 		}
 		// A season lists every episode: keep this one's.
@@ -97,7 +99,7 @@ func (s *SubSource) Search(ctx context.Context, q Query, lang Lang) ([]Candidate
 			continue
 		}
 		id := d.SubtitleID
-		out = append(out, Candidate{Provider: s.Name(), ID: strconv.FormatInt(id, 10), Lang: lang, Release: rel,
+		out = append(out, Candidate{Provider: s.Name(), ID: strconv.FormatInt(id, 10), Lang: l, Release: rel,
 			HI: d.HI, Forced: d.Foreign, Downloads: d.Downloads,
 			fetch: func(ctx context.Context) ([]byte, error) {
 				data, status, err := get(ctx, s.base()+"/subtitles/"+strconv.FormatInt(id, 10)+"/download",

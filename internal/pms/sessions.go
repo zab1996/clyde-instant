@@ -105,13 +105,13 @@ func (ss *sessions) touch(r *http.Request, m *catalog.Movie, fn func(*Session)) 
 	s.Client = key
 	s.Address, _, _ = net.SplitHostPort(r.RemoteAddr)
 	if m != nil {
-		s.MovieID, s.Title, s.Year = m.ID, m.Title, m.Year
+		s.MovieID, s.Title, s.Year = m.ID, m.DisplayTitle(), m.Year
 		s.Release, s.Provider = m.Origin()
 		s.Remote = m.Remote()
 		if info := m.Info(); info != nil {
 			s.DurationMs = info.DurationMs
 			if vs := info.Video(); vs != nil {
-				s.Video = resolutionLabel(vs.Width, vs.Height) + "p " + strings.ToUpper(codecLabel(vs.Codec))
+				s.Video = resolutionName(vs.Width, vs.Height) + " " + strings.ToUpper(codecLabel(vs.Codec))
 			}
 			if as := info.Audio(); as != nil {
 				s.Audio = strings.ToUpper(codecLabel(as.Codec)) + " " + channelLabel(as.Channels)

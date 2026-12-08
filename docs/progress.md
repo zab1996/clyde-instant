@@ -1,4 +1,7 @@
-# Progress and what's left
+# Progress notes (October 2026)
+
+> Kept as history and no longer updated. For how the code works now, see
+> [architecture.md](architecture.md).
 
 Updated as work lands. Newest state at the top of each section.
 

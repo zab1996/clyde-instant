@@ -3,7 +3,6 @@ package webui
 import (
 	"context"
 	"encoding/json"
-	"github.com/zab1996/clyde-instant/internal/logbuf"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/logbuf"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
@@ -43,9 +44,14 @@ func (f *fakeApp) Records() []resolve.Record {
 		Rejected: []resolve.Rejected{{Title: "Dune.2024.2160p", Reason: "Resolution mismatch (max: 1080p, wanted: ==)"}},
 		Attempts: []resolve.Attempt{{Release: "Dune.2024.1080p", Provider: "torbox"}}}}
 }
-func (f *fakeApp) Record(id int) (resolve.Record, bool)          { r := f.Records(); return r[0], id == 1 }
-func (f *fakeApp) Versions() (map[string]rank.Version, string)   { return f.versions, f.active }
-func (f *fakeApp) SaveVersion(n string, v rank.Version) error    { f.versions[n] = v; return nil }
+func (f *fakeApp) Record(id int) (resolve.Record, bool)        { r := f.Records(); return r[0], id == 1 }
+func (f *fakeApp) Versions() (map[string]rank.Version, string) { return f.versions, f.active }
+func (f *fakeApp) SaveVersion(n string, v rank.Version) error  { f.versions[n] = v; return nil }
+func (f *fakeApp) RenameVersion(from, to string, v rank.Version) error {
+	delete(f.versions, from)
+	f.versions[to] = v
+	return nil
+}
 func (f *fakeApp) DeleteVersion(n string) error                  { delete(f.versions, n); return nil }
 func (f *fakeApp) SetActiveVersion(n string) error               { f.active = n; return nil }
 func (f *fakeApp) Library() *library.Library                     { return nil }

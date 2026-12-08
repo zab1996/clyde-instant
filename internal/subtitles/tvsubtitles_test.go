@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // The site's markup, trimmed to what the provider reads.
@@ -57,7 +59,7 @@ func TestTVsubtitles(t *testing.T) {
 	}))
 	defer srv.Close()
 	p := &TVsubtitles{Base: srv.URL}
-	en, _ := Find("en")
+	en, _ := lang.Find("en")
 	cs, err := p.Search(context.Background(), Query{Title: "Breaking Bad", Year: 2008, Season: 1, Episode: 2}, en)
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("got %+v, %v (want the English one only)", cs, err)

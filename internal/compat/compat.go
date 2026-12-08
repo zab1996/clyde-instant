@@ -77,12 +77,6 @@ func NameAllows(c Class, title, file string) (ok bool, why string, bonus float64
 
 var browserAudio = map[string]bool{"aac": true, "mp3": true, "opus": true}
 
-// DirectPlayable is Playable in a container the browser opens itself.
-func DirectPlayable(c Class, mi *catalog.MediaInfo) bool {
-	ok, _ := Playable(c, mi)
-	return ok && (c != Browser || mi == nil || map[string]bool{"mp4": true, "m4v": true, "mov": true}[strings.ToLower(mi.Container)])
-}
-
 // Playable checks a probed file: whether the class can play its video and
 // audio as they are. For a browser the container does not matter: MP4
 // plays directly, anything else is repackaged into MP4 (streams copied).

@@ -4,12 +4,15 @@ package tmdb
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"sync/atomic"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 const (
@@ -17,15 +20,31 @@ const (
 	imageBase = "https://image.tmdb.org/t/p/"
 )
 
+// Client asks TMDB. It is safe for concurrent use.
 type Client struct {
-	Key  string
 	HTTP *http.Client
 
-	dir string // disk cache of title details ("" off)
+	key   atomic.Value // string; changes from the settings page
+	dir   string       // disk cache of title details ("" off)
+	names nameCache
 }
 
 func New(key string) *Client {
-	return &Client{Key: key, HTTP: &http.Client{Timeout: 15 * time.Second}}
+	c := &Client{HTTP: &http.Client{Timeout: 15 * time.Second}}
+	c.SetKey(key)
+	return c
+}
+
+// SetKey changes the API key.
+func (c *Client) SetKey(key string) { c.key.Store(key) }
+
+// yearOf is the year of a YYYY-MM-DD date, 0 when there is none.
+func yearOf(date string) int {
+	if len(date) < 4 {
+		return 0
+	}
+	y, _ := strconv.Atoi(date[:4])
+	return y
 }
 
 type Movie struct {
@@ -79,14 +98,7 @@ func (m *Movie) AvailableFrom() string {
 	return ""
 }
 
-func (m *Movie) Year() int {
-	if len(m.ReleaseDate) >= 4 {
-		var y int
-		fmt.Sscanf(m.ReleaseDate[:4], "%d", &y)
-		return y
-	}
-	return 0
-}
+func (m *Movie) Year() int { return yearOf(m.ReleaseDate) }
 
 func (m *Movie) GenreNames() []string {
 	var out []string
@@ -104,19 +116,15 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, v any) erro
 	if b := c.cached(file, path); b != nil && json.Unmarshal(b, v) == nil {
 		return nil
 	}
-	q.Set("api_key", c.Key)
+	key, _ := c.key.Load().(string)
+	q.Set("api_key", key)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return err
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		// The transport's error quotes the address, which holds the key.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return fmt.Errorf("tmdb %s: %w", path, err)
+		return fmt.Errorf("tmdb %s: %w", path, redact.Err(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -197,20 +205,4 @@ func (c *Client) Popular(ctx context.Context) ([]int, error) {
 // Search finds movies by title.
 func (c *Client) Search(ctx context.Context, query string) ([]int, error) {
 	return c.listIDs(ctx, "/search/movie", url.Values{"query": {query}, "include_adult": {"false"}})
-}
-
-// FindIMDb maps an IMDb id to a TMDB movie id (0 when unknown).
-func (c *Client) FindIMDb(ctx context.Context, imdbID string) (int, error) {
-	var found struct {
-		Movies []struct {
-			ID int `json:"id"`
-		} `json:"movie_results"`
-	}
-	if err := c.get(ctx, "/find/"+url.PathEscape(imdbID), url.Values{"external_source": {"imdb_id"}}, &found); err != nil {
-		return 0, err
-	}
-	if len(found.Movies) == 0 {
-		return 0, nil
-	}
-	return found.Movies[0].ID, nil
 }

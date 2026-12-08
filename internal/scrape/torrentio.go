@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/dlclark/regexp2"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 const (
@@ -94,12 +96,13 @@ func (c *Client) Kitsu(ctx context.Context, kitsuID, episode int) ([]Result, err
 func (c *Client) streams(ctx context.Context, u string) ([]Result, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, err
+		return nil, redact.Err(err)
 	}
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		// The address holds the owner's options, debrid key included.
+		return nil, fmt.Errorf("torrentio: %w", redact.Err(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -240,4 +243,24 @@ func ParseStreams(streams []Stream, instance string) []Result {
 		out = append(out, r)
 	}
 	return out
+}
+
+// TorrentioSource is Torrentio as a configured scraper (also used for
+// anime by Kitsu id).
+type TorrentioSource struct{ *Client }
+
+func (t TorrentioSource) Name() string { return t.Instance }
+
+func (t TorrentioSource) Search(ctx context.Context, q Query) ([]Result, error) {
+	var rs []Result
+	var err error
+	if q.IsEpisode() {
+		rs, err = t.Episode(ctx, q.IMDbID, q.Season, q.Episode)
+	} else {
+		rs, err = t.Movie(ctx, q.IMDbID)
+	}
+	for i := range rs {
+		rs[i].ScraperType = "Torrentio"
+	}
+	return rs, err
 }

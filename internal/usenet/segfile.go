@@ -19,6 +19,7 @@ const (
 	aheadSeconds  = 30
 	maxAheadBytes = 64 << 20
 	rateWindow    = 2 * time.Second
+	aheadAgain    = 2 * time.Minute
 )
 
 // fetcher is what a segment file reads articles through (the Pool, or a
@@ -39,9 +40,7 @@ type SegFile struct {
 	part int64 // decoded size of a full article
 
 	mu    sync.Mutex
-	begin map[int]int64 // known start offsets by segment index
-	lens  map[int]int64
-	ahead map[int]bool // readahead already started
+	ahead map[int]time.Time // when an article's readahead last started
 
 	// read rate, for the readahead depth
 	winStart time.Time
@@ -63,7 +62,7 @@ func OpenSegFile(ctx context.Context, src fetcher, name string, segs []Segment) 
 		name = a.Name
 	}
 	f := &SegFile{Name: name, src: src, segs: segs, size: a.FileSize, part: int64(len(a.Data)),
-		begin: map[int]int64{0: 0}, lens: map[int]int64{0: int64(len(a.Data))}, ahead: map[int]bool{}}
+		ahead: map[int]time.Time{}}
 	if f.size <= 0 {
 		f.size = f.part
 	}
@@ -77,14 +76,7 @@ func OpenSegFile(ctx context.Context, src fetcher, name string, segs []Segment) 
 func (f *SegFile) Size() int64 { return f.size }
 
 func (f *SegFile) article(ctx context.Context, i int, urgent bool) (*Article, error) {
-	a, err := f.src.Fetch(ctx, f.segs[i].ID, urgent)
-	if err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	f.begin[i], f.lens[i] = a.Begin, int64(len(a.Data))
-	f.mu.Unlock()
-	return a, nil
+	return f.src.Fetch(ctx, f.segs[i].ID, urgent)
 }
 
 // locate finds the article holding off: a guess from the typical article
@@ -150,13 +142,17 @@ func (f *SegFile) ReadAtContext(ctx context.Context, p []byte, off int64) (int, 
 	return n, nil
 }
 
+func (f *SegFile) clock() time.Time {
+	if f.now != nil {
+		return f.now()
+	}
+	return time.Now()
+}
+
 // observe counts bytes handed to the player and updates the read rate once
 // per window (smoothed, so one burst does not swing it).
 func (f *SegFile) observe(n int) {
-	now := time.Now()
-	if f.now != nil {
-		now = f.now()
-	}
+	now := f.clock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.winStart.IsZero() {
@@ -183,16 +179,22 @@ func (f *SegFile) Readahead() int {
 	return max(minReadahead, min(n, int(maxAheadBytes/f.part)))
 }
 
-// prefetch fetches the next articles in the background, once each.
+// prefetch fetches the next articles in the background. An article is asked
+// for again only after aheadAgain: by then a rewind or a second viewing may
+// need it when the cache has already dropped it.
 func (f *SegFile) prefetch(from int) {
 	depth := f.Readahead()
+	now := f.clock()
 	for i := from; i < from+depth && i < len(f.segs); i++ {
 		f.mu.Lock()
-		started := f.ahead[i]
-		f.ahead[i] = true
+		due := now.Sub(f.ahead[i]) >= aheadAgain
+		if due {
+			f.ahead[i] = now
+		}
 		f.mu.Unlock()
-		if !started {
-			go f.article(context.Background(), i, false)
+		if due {
+			// A failure shows up when the player gets there.
+			go func() { _, _ = f.article(context.Background(), i, false) }()
 		}
 	}
 }

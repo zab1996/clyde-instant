@@ -18,12 +18,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 const (
 	apiBase      = "https://plex.tv"
 	deviceName   = "Clyde Instant"
 	tokenTTL     = 10 * time.Minute
+	staleTTL     = 24 * time.Hour // a known answer still counts this long while plex.tv is down
 	publishEvery = 10 * time.Minute
 )
 
@@ -57,20 +60,34 @@ const homeTTL = 10 * time.Minute
 // sent: it is the device the token belongs to.
 func (c *Client) HomeUsers(ctx context.Context, serverToken string) (map[int64]string, error) {
 	c.mu.Lock()
-	if c.home.ids != nil && time.Since(c.home.checked) < homeTTL {
-		ids := c.home.ids
-		c.mu.Unlock()
-		return ids, nil
-	}
+	known := c.home
 	c.mu.Unlock()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://plex.tv/api/v2/home/users", nil)
+	if known.ids != nil && time.Since(known.checked) < homeTTL {
+		return known.ids, nil
+	}
+	ids, err := c.homeUsers(ctx, serverToken)
+	if err != nil {
+		if known.ids != nil && time.Since(known.checked) < staleTTL {
+			slog.Warn("plex.tv cannot be asked; using the known Plex Home members", "err", err)
+			return known.ids, nil
+		}
+		return nil, err
+	}
+	c.mu.Lock()
+	c.home = homeCache{ids: ids, checked: time.Now()}
+	c.mu.Unlock()
+	return ids, nil
+}
+
+func (c *Client) homeUsers(ctx context.Context, serverToken string) (map[int64]string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/api/v2/home/users", nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("X-Plex-Token", serverToken)
 	req.Header.Set("X-Plex-Client-Identifier", c.MachineID)
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -91,15 +108,18 @@ func (c *Client) HomeUsers(ctx context.Context, serverToken string) (map[int64]s
 	for _, u := range body.Users {
 		ids[u.ID] = u.Title
 	}
-	c.mu.Lock()
-	c.home = homeCache{ids: ids, checked: time.Now()}
-	c.mu.Unlock()
 	return ids, nil
 }
 
 type tokenCheck struct {
 	userID  int64
 	checked time.Time
+}
+
+// do sends req; errors leave out the address, which can hold a token.
+func (c *Client) do(req *http.Request) (*http.Response, error) {
+	resp, err := c.HTTP.Do(req)
+	return resp, redact.Err(err)
 }
 
 func New(machineID, version, product string) *Client {
@@ -129,13 +149,13 @@ type Owner struct {
 // token is sent: plex.tv applies other X-Plex-* headers to the device that
 // owns the token.
 func (c *Client) ClaimToken(ctx context.Context, userToken string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://plex.tv/api/claim/token.json", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/api/claim/token.json", nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("X-Plex-Token", userToken)
 	req.Header.Set("Accept", "application/json")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return "", err
 	}
@@ -171,7 +191,7 @@ func (c *Client) Claim(ctx context.Context, claimToken string) (*Owner, error) {
 	req.Header.Set("X-Plex-Platform-Version", "1.0")
 	req.Header.Set("X-Plex-Device-Name", "PlexMediaServer")
 	req.Header.Set("X-Plex-Device", "Linux")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +234,7 @@ func (c *Client) CheckServerToken(ctx context.Context, token string) error {
 	c.headers(req)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Plex-Token", token)
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return err
 	}
@@ -242,7 +262,7 @@ func (c *Client) Publish(ctx context.Context, serverToken string, uris []string)
 	}
 	c.headers(req)
 	req.Header.Set("X-Plex-Token", serverToken)
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return err
 	}
@@ -261,9 +281,9 @@ func (c *Client) Publish(ctx context.Context, serverToken string, uris []string)
 func (c *Client) RegisterServer(ctx context.Context, serverToken, name string, port int) error {
 	var b strings.Builder
 	b.WriteString(`<MediaContainer size="1"><Server name="`)
-	xml.EscapeText(&b, []byte(name))
+	_ = xml.EscapeText(&b, []byte(name)) // a Builder does not fail
 	fmt.Fprintf(&b, `" port="%d" machineIdentifier="%s" version="`, port, c.MachineID)
-	xml.EscapeText(&b, []byte(c.Version))
+	_ = xml.EscapeText(&b, []byte(c.Version))
 	b.WriteString(`"/></MediaContainer>`)
 
 	u := "https://servers.plex.tv/servers.xml?auth_token=" + url.QueryEscape(serverToken)
@@ -273,7 +293,7 @@ func (c *Client) RegisterServer(ctx context.Context, serverToken, name string, p
 	}
 	c.headers(req)
 	req.Header.Set("Content-Type", "application/xml")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return err
 	}
@@ -307,15 +327,28 @@ func (c *Client) KeepPublished(ctx context.Context, serverToken string, current 
 	}
 }
 
-// UserID returns the plex.tv account a client token belongs to, cached.
+// UserID returns the plex.tv account a client token belongs to (0: none),
+// cached. While plex.tv cannot be asked, a token it accepted within the last
+// day still counts, so an outage does not stop what is playing.
 func (c *Client) UserID(ctx context.Context, token string) (int64, error) {
 	c.mu.Lock()
-	if tc, ok := c.tokens[token]; ok && time.Since(tc.checked) < tokenTTL {
-		c.mu.Unlock()
-		return tc.userID, nil
-	}
+	known, ok := c.tokens[token]
 	c.mu.Unlock()
+	if ok && time.Since(known.checked) < tokenTTL {
+		return known.userID, nil
+	}
+	id, err := c.userID(ctx, token)
+	if err != nil {
+		if known.userID != 0 && time.Since(known.checked) < staleTTL {
+			return known.userID, nil
+		}
+		return 0, err
+	}
+	c.remember(token, id)
+	return id, nil
+}
 
+func (c *Client) userID(ctx context.Context, token string) (int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/api/v2/user", nil)
 	if err != nil {
 		return 0, err
@@ -324,13 +357,12 @@ func (c *Client) UserID(ctx context.Context, token string) (int64, error) {
 	// owns the token, which here is the viewer's app, not this server.
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-Plex-Token", token)
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		c.remember(token, 0)
 		return 0, nil
 	}
 	if resp.StatusCode/100 != 2 {
@@ -342,13 +374,22 @@ func (c *Client) UserID(ctx context.Context, token string) (int64, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&u); err != nil {
 		return 0, err
 	}
-	id, _ := strconv.ParseInt(u.ID.String(), 10, 64)
-	c.remember(token, id)
-	return id, nil
+	return strconv.ParseInt(u.ID.String(), 10, 64)
 }
+
+// maxTokens bounds the cache: anyone who can reach the server can send made
+// up tokens.
+const maxTokens = 1000
 
 func (c *Client) remember(token string, id int64) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.tokens) >= maxTokens {
+		for t, tc := range c.tokens {
+			if tc.userID == 0 || time.Since(tc.checked) > staleTTL {
+				delete(c.tokens, t)
+			}
+		}
+	}
 	c.tokens[token] = tokenCheck{userID: id, checked: time.Now()}
-	c.mu.Unlock()
 }

@@ -3,11 +3,14 @@ package tmdb
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/fsutil"
 )
 
 // Details of a title change rarely; keeping them on disk makes a restart
@@ -37,7 +40,7 @@ func (c *Client) SetCacheDir(dir string) error {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
 		for _, f := range files {
 			if fi, err := os.Stat(f); err == nil && fi.ModTime().Before(old) {
-				os.Remove(f)
+				_ = os.Remove(f)
 			}
 		}
 	}()
@@ -71,8 +74,7 @@ func (c *Client) store(file string, body []byte) {
 	if file == "" {
 		return
 	}
-	tmp := file + ".tmp"
-	if os.WriteFile(tmp, body, 0o644) == nil {
-		_ = os.Rename(tmp, file)
+	if err := fsutil.WriteFile(file, body, 0o644); err != nil {
+		slog.Debug("tmdb answer not cached", "err", err)
 	}
 }

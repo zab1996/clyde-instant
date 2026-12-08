@@ -16,6 +16,9 @@ func TestLibraryRowsFollowTheViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Update(func(c *config.Config) error {
+		everyone := []config.LibraryRow{{ID: "continue", Title: "Continue Watching", Kind: "continue", Enabled: true}}
+		c.SetRows("movies", "", "", everyone)
+		c.SetRows("tv", "", "", everyone)
 		c.SetRows("movies", "2", "Alex", []config.LibraryRow{{ID: "x", Title: "Alex's", Kind: "continue", Enabled: true}})
 		return nil
 	}); err != nil {

@@ -1,10 +1,13 @@
 package pms
 
 import (
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 // upstream streams from debrid CDNs: no overall timeout (a film takes
@@ -26,7 +29,7 @@ type errUpstream struct {
 
 func (e *errUpstream) Error() string {
 	if e.status != 0 {
-		return "upstream answered HTTP " + http.StatusText(e.status)
+		return fmt.Sprintf("upstream answered HTTP %d %s", e.status, http.StatusText(e.status))
 	}
 	return "upstream unavailable: " + e.err.Error()
 }
@@ -46,7 +49,7 @@ func proxyRange(w http.ResponseWriter, r *http.Request, url string) error {
 	}
 	resp, err := upstream.Do(req)
 	if err != nil {
-		return &errUpstream{err: err}
+		return &errUpstream{err: redact.Err(err)} // the link plays for anyone
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 && resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
@@ -62,7 +65,8 @@ func proxyRange(w http.ResponseWriter, r *http.Request, url string) error {
 	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
-		io.Copy(w, resp.Body)
+		// A break now cannot be retried: the client asks for the rest itself.
+		_, _ = io.Copy(w, resp.Body)
 	}
 	return nil
 }

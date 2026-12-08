@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 const discover = "https://discover.provider.plex.tv"
@@ -61,16 +63,16 @@ func (g *guids) UnmarshalJSON(b []byte) error {
 }
 
 func (p *PlexWatchlist) get(ctx context.Context, path string, q url.Values, v any) error {
-	q.Set("X-Plex-Token", p.Token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discover+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-Plex-Token", p.Token)
 	req.Header.Set("X-Plex-Client-Identifier", p.ClientID)
 	resp, err := p.HTTP.Do(req)
 	if err != nil {
-		return err
+		return fmt.Errorf("plex discover %s: %w", path, redact.Err(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

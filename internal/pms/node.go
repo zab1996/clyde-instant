@@ -161,11 +161,11 @@ func writeNode(w http.ResponseWriter, r *http.Request, n *Node) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write(body)
+		_, _ = w.Write(body)
 		return
 	}
 	w.Header().Set("Content-Type", "text/xml;charset=utf-8")
-	w.Write([]byte(n.XML()))
+	_, _ = w.Write([]byte(n.XML()))
 }
 
 // page applies X-Plex-Container-Start/Size (header or query) to a list and

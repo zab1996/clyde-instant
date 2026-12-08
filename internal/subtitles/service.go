@@ -18,11 +18,14 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/fsutil"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // Sidecar is a subtitle file saved for a title.
 type Sidecar struct {
-	Lang     Lang
+	Lang     lang.Language
 	Provider string
 	Release  string // the subtitle's own release name
 	For      string // the release it was downloaded for
@@ -98,16 +101,16 @@ func (s *Service) Enabled() bool {
 	return c.Auto && c.AnyProvider() && len(c.Languages) > 0
 }
 
-func (s *Service) wanted(c config.Subtitles, embedded []string) []Lang {
-	var out []Lang
+func (s *Service) wanted(c config.Subtitles, embedded []string) []lang.Language {
+	var out []lang.Language
 	for _, code := range c.Languages {
-		l, ok := Find(code)
+		l, ok := lang.Find(code)
 		if !ok {
 			continue
 		}
 		has := false
 		for _, e := range embedded {
-			has = has || Same(e, l.Code1)
+			has = has || lang.Same(e, l.Code1)
 		}
 		if has && !c.AddWhenEmbedded {
 			continue
@@ -129,7 +132,7 @@ func (s *Service) Search(ctx context.Context, q Query, embedded []string) {
 	}
 }
 
-func (s *Service) search(ctx context.Context, c config.Subtitles, q Query, l Lang) []Candidate {
+func (s *Service) search(ctx context.Context, c config.Subtitles, q Query, l lang.Language) []Candidate {
 	key := titleKey(q) + "|" + l.Code1 + "|" + q.Release
 	s.mu.Lock()
 	if h, ok := s.searches[key]; ok {
@@ -204,9 +207,8 @@ func (s *Service) Fetch(ctx context.Context, q Query, embedded []string) ([]Side
 	return s.Cached(q), errors.Join(errs...)
 }
 
-// hasLang: a subtitle made for this release, or any for the language when
-// none can be found for it (kept from an earlier release).
-func hasLang(have []Sidecar, l Lang, release string) bool {
+// hasLang reports a subtitle in the language made for this release.
+func hasLang(have []Sidecar, l lang.Language, release string) bool {
 	for _, h := range have {
 		if h.Lang.Code1 == l.Code1 && h.For == release {
 			return true
@@ -215,7 +217,7 @@ func hasLang(have []Sidecar, l Lang, release string) bool {
 	return false
 }
 
-func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l Lang) (*Sidecar, error) {
+func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l lang.Language) (*Sidecar, error) {
 	cands := s.search(ctx, c, q, l)
 	var errs []error
 	tried := 0
@@ -279,14 +281,14 @@ func (s *Service) save(q Query, sc *Sidecar, srt []byte) error {
 	}
 	base := filepath.Join(dir, sc.Lang.Code1+"-"+releaseHash(sc.For))
 	sc.Path = base + ".srt"
-	if err := os.WriteFile(sc.Path+".tmp", srt, 0o644); err != nil {
+	if err := fsutil.WriteFile(sc.Path, srt, 0o644); err != nil {
 		return err
 	}
-	if err := os.Rename(sc.Path+".tmp", sc.Path); err != nil {
+	meta, err := json.Marshal(sc)
+	if err != nil {
 		return err
 	}
-	meta, _ := json.Marshal(sc)
-	return os.WriteFile(base+".json", meta, 0o644)
+	return fsutil.WriteFile(base+".json", meta, 0o644)
 }
 
 // Cached lists the subtitles kept for a title, without any network call:
@@ -303,9 +305,10 @@ func (s *Service) Cached(q Query) []Sidecar {
 			continue
 		}
 		var sc Sidecar
-		if json.Unmarshal(raw, &sc) != nil || sc.Path == "" {
+		if json.Unmarshal(raw, &sc) != nil {
 			continue
 		}
+		sc.Path = strings.TrimSuffix(f, ".json") + ".srt" // the data folder may have moved
 		if _, err := os.Stat(sc.Path); err != nil {
 			continue
 		}
@@ -316,7 +319,7 @@ func (s *Service) Cached(q Query) []Sidecar {
 	}
 	var out []Sidecar
 	for _, code := range s.Settings().Languages {
-		if l, ok := Find(code); ok {
+		if l, ok := lang.Find(code); ok {
 			if sc, ok := byLang[l.Code1]; ok {
 				out = append(out, sc)
 				delete(byLang, l.Code1)

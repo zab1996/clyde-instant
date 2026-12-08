@@ -10,33 +10,34 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
-	"mime/multipart"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 // TorboxClient handles API interactions with Torbox service.
 // It implements the Provider interface.
 type TorboxClient struct {
-	apiKey         string
-	httpClient     *http.Client
-	baseURL        string
-	autoClearQueue bool // If true, auto-clear downloading torrents when hitting active limit
+	apiKey     string
+	httpClient *http.Client
+	baseURL    string
 }
 
-// Ensure TorboxClient implements Provider and Configurable interfaces.
-var _ Provider = (*TorboxClient)(nil)
-var _ Configurable = (*TorboxClient)(nil)
+var (
+	_ Provider = (*TorboxClient)(nil)
+	_ Reuser   = (*TorboxClient)(nil)
+)
 
 // NewTorboxClient creates a new Torbox API client.
 func NewTorboxClient(apiKey string) *TorboxClient {
 	return &TorboxClient{
 		apiKey:     strings.TrimSpace(apiKey),
-		httpClient: trackClient(&http.Client{Timeout: 30 * time.Second}, "TorBox", "API request"),
+		httpClient: &http.Client{Timeout: 30 * time.Second},
 		baseURL:    "https://api.torbox.app/v1/api",
 	}
 }
@@ -44,22 +45,6 @@ func NewTorboxClient(apiKey string) *TorboxClient {
 // Name returns the provider identifier.
 func (c *TorboxClient) Name() string {
 	return "torbox"
-}
-
-// Configure sets provider-specific options from a config map.
-func (c *TorboxClient) Configure(config map[string]string) {
-	if config == nil {
-		return
-	}
-	if val, ok := config["autoClearQueue"]; ok {
-		c.autoClearQueue = val == "true" || val == "1"
-	}
-}
-
-func init() {
-	RegisterProvider("torbox", func(apiKey string) Provider {
-		return NewTorboxClient(apiKey)
-	})
 }
 
 // torboxResponse is the generic API response wrapper.
@@ -76,35 +61,6 @@ type torboxCreateTorrentData struct {
 	Name      string `json:"name"`
 	Hash      string `json:"hash"`
 	AuthID    string `json:"auth_id"`
-}
-
-// torboxTorrent represents a torrent in Torbox.
-type torboxTorrent struct {
-	ID               int          `json:"id"`
-	Hash             string       `json:"hash"`
-	CreatedAt        string       `json:"created_at"`
-	UpdatedAt        string       `json:"updated_at"`
-	Magnet           string       `json:"magnet"`
-	Size             int64        `json:"size"`
-	Active           bool         `json:"active"`
-	AuthID           string       `json:"auth_id"`
-	DownloadState    string       `json:"download_state"` // cached, completed, downloading, etc.
-	Seeds            int          `json:"seeds"`
-	Peers            int          `json:"peers"`
-	Ratio            float32      `json:"ratio"`
-	Progress         float32      `json:"progress"`
-	DownloadSpeed    int          `json:"download_speed"`
-	UploadSpeed      int          `json:"upload_speed"`
-	Name             string       `json:"name"`
-	ETA              int          `json:"eta"`
-	Server           int          `json:"server"`
-	TorrentFile      bool         `json:"torrent_file"`
-	ExpiresAt        string       `json:"expires_at"`
-	DownloadPresent  bool         `json:"download_present"`
-	DownloadFinished bool         `json:"download_finished"`
-	Files            []torboxFile `json:"files"`
-	InactiveCheck    int          `json:"inactive_check"`
-	Availability     int          `json:"availability"`
 }
 
 // torboxFile represents a file within a torrent.
@@ -127,6 +83,7 @@ type torboxTorrentInfo struct {
 	Size          int64        `json:"size"`
 	DownloadState string       `json:"download_state"`
 	Name          string       `json:"name"`
+	CreatedAt     any          `json:"created_at"` // when the account got it
 	Files         []torboxFile `json:"files"`
 }
 
@@ -141,30 +98,13 @@ type torboxCachedItem struct {
 	} `json:"files"`
 }
 
-// torboxRequestDLData is the response from requestdl endpoint.
-type torboxRequestDLData struct {
-	Link string `json:"link,omitempty"` // Sometimes returned as string directly
-}
-
 // doRequest performs an HTTP request with authorization.
 func (c *TorboxClient) doRequest(req *http.Request) (*http.Response, error) {
 	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.apiKey))
-	req.Header.Set("User-Agent", "mediastorm/1.0")
+	req.Header.Set("User-Agent", "Clyde Instant")
 	req.Header.Set("Accept", "application/json")
-	return c.httpClient.Do(req)
-}
-
-func torboxAuthError(statusCode int, body []byte) error {
-	if statusCode != http.StatusUnauthorized && statusCode != http.StatusForbidden {
-		return nil
-	}
-
-	bodyText := strings.TrimSpace(string(body))
-	if strings.Contains(strings.ToLower(bodyText), "error code: 1010") {
-		return fmt.Errorf("torbox request blocked by Cloudflare (error code 1010)")
-	}
-
-	return fmt.Errorf("torbox authentication failed: invalid API key")
+	resp, err := c.httpClient.Do(req)
+	return resp, redact.Err(err) // requestdl's address holds the API key
 }
 
 // AddMagnet adds a magnet link to Torbox and returns the torrent ID.
@@ -213,123 +153,18 @@ func (c *TorboxClient) AddMagnet(ctx context.Context, magnetURL string) (*AddMag
 	}
 
 	if !result.Success {
-		// Check for active download limit error - try auto-clearing if enabled
-		if strings.Contains(result.Error, "ACTIVE_LIMIT") && c.autoClearQueue {
-			log.Printf("[torbox] hit active download limit, auto-clearing downloading torrents...")
-			cleared, clearErr := c.clearDownloadingTorrents(ctx)
-			if clearErr != nil {
-				log.Printf("[torbox] failed to clear queue: %v", clearErr)
-				return nil, fmt.Errorf("add magnet failed: %s (error: %s) - auto-clear also failed: %v", result.Detail, result.Error, clearErr)
-			}
-
-			if cleared > 0 {
-				// Retry the request
-				log.Printf("[torbox] cleared %d torrents, retrying add magnet...", cleared)
-				return c.AddMagnet(ctx, magnetURL) // Recursive retry
-			}
-
-			// Nothing was cleared (all were cached), still at limit
-			return nil, fmt.Errorf("add magnet failed: %s (error: %s) - no downloading torrents to clear", result.Detail, result.Error)
-		}
-
 		return nil, fmt.Errorf("add magnet failed: %s (error: %s)", result.Detail, result.Error)
 	}
 
-	// Check for valid torrent ID - if 0, the torrent may already exist or response format is different
 	if result.Data.TorrentID == 0 {
-		log.Printf("[torbox] WARNING: add magnet returned torrent_id=0")
-
-		// Try to find existing torrent by hash if we can extract it from the magnet
-		// For now, return an error as ID 0 is not usable
-		return nil, fmt.Errorf("add magnet returned invalid torrent_id=0 (torrent may already exist or API error)")
+		return nil, fmt.Errorf("add magnet returned no torrent id")
 	}
 
-	log.Printf("[torbox] magnet added: torrent_id=%d hash=%s name=%s", result.Data.TorrentID, result.Data.Hash, result.Data.Name)
+	slog.Debug("torbox: magnet added", "torrent", result.Data.TorrentID, "hash", result.Data.Hash, "name", result.Data.Name)
 
 	return &AddMagnetResult{
 		ID:  strconv.Itoa(result.Data.TorrentID),
 		URI: trimmedMagnet,
-	}, nil
-}
-
-// AddTorrentFile uploads a .torrent file to Torbox and returns the torrent ID.
-func (c *TorboxClient) AddTorrentFile(ctx context.Context, torrentData []byte, filename string) (*AddMagnetResult, error) {
-	if c.apiKey == "" {
-		return nil, fmt.Errorf("torbox API key not configured")
-	}
-
-	if len(torrentData) == 0 {
-		return nil, fmt.Errorf("torrent data is empty")
-	}
-
-	if filename == "" {
-		filename = "upload.torrent"
-	}
-
-	endpoint := fmt.Sprintf("%s/torrents/createtorrent", c.baseURL)
-
-	// Create multipart form
-	var buf bytes.Buffer
-	writer := multipart.NewWriter(&buf)
-
-	// Add the torrent file
-	part, err := writer.CreateFormFile("file", filename)
-	if err != nil {
-		return nil, fmt.Errorf("create form file: %w", err)
-	}
-
-	if _, err := part.Write(torrentData); err != nil {
-		return nil, fmt.Errorf("write torrent data: %w", err)
-	}
-
-	// Add additional form fields
-	if err := writer.WriteField("seed", "1"); err != nil {
-		return nil, fmt.Errorf("write seed field: %w", err)
-	}
-	if err := writer.WriteField("allow_zip", "false"); err != nil {
-		return nil, fmt.Errorf("write allow_zip field: %w", err)
-	}
-
-	if err := writer.Close(); err != nil {
-		return nil, fmt.Errorf("close multipart writer: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &buf)
-	if err != nil {
-		return nil, fmt.Errorf("build add torrent request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", writer.FormDataContentType())
-
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return nil, fmt.Errorf("add torrent request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return nil, fmt.Errorf("torbox authentication failed: invalid API key")
-	}
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
-	}
-
-	var result torboxResponse[torboxCreateTorrentData]
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("decode add torrent response: %w", err)
-	}
-
-	if !result.Success {
-		return nil, fmt.Errorf("add torrent failed: %s (error: %s)", result.Detail, result.Error)
-	}
-
-	log.Printf("[torbox] torrent file uploaded: torrent_id=%d hash=%s name=%s", result.Data.TorrentID, result.Data.Hash, result.Data.Name)
-
-	return &AddMagnetResult{
-		ID:  strconv.Itoa(result.Data.TorrentID),
-		URI: filename,
 	}, nil
 }
 
@@ -383,6 +218,7 @@ func (c *TorboxClient) GetTorrentInfo(ctx context.Context, torrentID string) (*T
 		Hash:     torrent.Hash,
 		Bytes:    torrent.Size,
 		Status:   c.mapDownloadState(torrent.DownloadState),
+		Added:    createdAt(torrent.CreatedAt),
 		Files:    make([]File, 0, len(torrent.Files)),
 		Links:    make([]string, 0, len(torrent.Files)),
 	}
@@ -401,6 +237,27 @@ func (c *TorboxClient) GetTorrentInfo(ctx context.Context, torrentID string) (*T
 	}
 
 	return info, nil
+}
+
+func createdAt(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+// addSlack allows for TorBox's clock and ours differing a little.
+const addSlack = 30 * time.Second
+
+// WasThere implements Reuser: adding a torrent the account already holds
+// answers with the existing one, recognised by when it was created.
+func (c *TorboxClient) WasThere(info *TorrentInfo, since time.Time) bool {
+	if info == nil {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, info.Added)
+	if err != nil { // some answers leave the zone out; they are in UTC
+		t, err = time.Parse("2006-01-02T15:04:05", info.Added)
+	}
+	return err != nil || t.Before(since.Add(-addSlack))
 }
 
 func parseTorboxTorrentInfoResponse(body []byte, torrentID string) (torboxTorrentInfo, error) {
@@ -467,8 +324,6 @@ func (c *TorboxClient) mapDownloadState(state string) string {
 // SelectFiles is a no-op for Torbox since files are auto-selected.
 // Torbox doesn't require explicit file selection like Real-Debrid.
 func (c *TorboxClient) SelectFiles(ctx context.Context, torrentID string, fileIDs string) error {
-	// Torbox auto-selects all files, so this is a no-op
-	log.Printf("[torbox] SelectFiles called for torrent %s (no-op, Torbox auto-selects)", torrentID)
 	return nil
 }
 
@@ -531,7 +386,7 @@ func (c *TorboxClient) DeleteTorrent(ctx context.Context, torrentID string) erro
 		return fmt.Errorf("delete torrent failed: %s (error: %s)", result.Detail, result.Error)
 	}
 
-	log.Printf("[torbox] torrent %s deleted", torrentID)
+	slog.Debug("torbox: torrent removed", "torrent", torrentID)
 	return nil
 }
 
@@ -605,72 +460,12 @@ func (c *TorboxClient) UnrestrictLink(ctx context.Context, link string) (*Unrest
 		return nil, fmt.Errorf("no download URL returned from Torbox")
 	}
 
-	log.Printf("[torbox] unrestricted link for torrent %s file %s: %s", torrentID, fileID, safeURLForLog(downloadURL))
+	slog.Debug("torbox: link made", "torrent", torrentID, "file", fileID)
 
 	return &UnrestrictResult{
 		ID:          fmt.Sprintf("%s:%s", torrentID, fileID),
 		DownloadURL: downloadURL,
 	}, nil
-}
-
-// listTorrents returns all torrents in the user's Torbox account.
-func (c *TorboxClient) listTorrents(ctx context.Context) ([]torboxTorrent, error) {
-	endpoint := fmt.Sprintf("%s/torrents/mylist", c.baseURL)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, fmt.Errorf("build list torrents request: %w", err)
-	}
-
-	resp, err := c.doRequest(req)
-	if err != nil {
-		return nil, fmt.Errorf("list torrents request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("read response body: %w", err)
-	}
-
-	var result torboxResponse[[]torboxTorrent]
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("decode list torrents response: %w", err)
-	}
-
-	if !result.Success {
-		return nil, fmt.Errorf("list torrents failed: %s", result.Detail)
-	}
-
-	return result.Data, nil
-}
-
-// clearDownloadingTorrents deletes all non-cached torrents (downloading, queued, etc.)
-// to free up slots when hitting the active download limit.
-func (c *TorboxClient) clearDownloadingTorrents(ctx context.Context) (int, error) {
-	torrents, err := c.listTorrents(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("list torrents: %w", err)
-	}
-
-	cleared := 0
-	for _, t := range torrents {
-		// Skip cached/completed torrents - only delete actively downloading ones
-		state := strings.ToLower(t.DownloadState)
-		if state == "cached" || state == "completed" {
-			continue
-		}
-
-		log.Printf("[torbox] clearing downloading torrent: id=%d name=%s state=%s", t.ID, t.Name, t.DownloadState)
-		if err := c.DeleteTorrent(ctx, strconv.Itoa(t.ID)); err != nil {
-			log.Printf("[torbox] failed to delete torrent %d: %v", t.ID, err)
-			continue
-		}
-		cleared++
-	}
-
-	log.Printf("[torbox] cleared %d downloading torrents", cleared)
-	return cleared, nil
 }
 
 // CheckInstantAvailability checks if a torrent hash is cached on Torbox.
@@ -734,19 +529,13 @@ func (c *TorboxClient) CheckInstantAvailabilityBulk(ctx context.Context, infoHas
 
 	if detail != "" {
 		// Not an error, just not cached
-		log.Printf("[torbox] instant availability check failed: %s", detail)
+		slog.Warn("torbox: cache check refused", "detail", detail)
 		return map[string]bool{}, nil
 	}
 
 	results := make(map[string]bool, len(normalizedHashes))
 	for _, normalizedHash := range normalizedHashes {
-		if cachedHashes[normalizedHash] {
-			log.Printf("[torbox] instant availability: hash %s is CACHED", normalizedHash)
-			results[normalizedHash] = true
-		} else {
-			log.Printf("[torbox] instant availability: hash %s not cached", normalizedHash)
-			results[normalizedHash] = false
-		}
+		results[normalizedHash] = cachedHashes[normalizedHash]
 	}
 	return results, nil
 }

@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/config"
 )
 
 // fakeSource serves a file cut into articles of the given sizes.
@@ -294,3 +297,69 @@ func TestReadaheadFollowsReadRate(t *testing.T) {
 		t.Fatalf("10 MB/s: %d articles, want the cap %d", got, max)
 	}
 }
+
+// Both setups used to be refused by the pool, which kept the server from
+// starting again.
+func TestPoolAcceptsOddProviderSetups(t *testing.T) {
+	pr := func(name string, backfill bool) config.UsenetProvider {
+		return config.UsenetProvider{Name: name, Host: "127.0.0.1", Port: 1, Connections: 1, Enabled: true, Backfill: backfill}
+	}
+	for what, list := range map[string][]config.UsenetProvider{
+		"only backfill": {pr("a", true)},
+		"same name":     {pr("a", false), pr("a", false), pr("a (2)", true)},
+	} {
+		p := &Pool{cache: newCache(1)}
+		if err := p.Configure(context.Background(), list, ""); err != nil || !p.Ready() {
+			t.Errorf("%s: %v", what, err)
+		}
+		p.Close()
+	}
+}
+
+// A second viewing reads ahead again: the cache may have dropped it all.
+func TestReadaheadRunsAgainLater(t *testing.T) {
+	var mu sync.Mutex
+	fetched := 0
+	src := fetchFunc(func(id string) (*Article, error) {
+		mu.Lock()
+		fetched++
+		mu.Unlock()
+		return &Article{Data: make([]byte, 10), FileSize: 100, Name: "x.mkv"}, nil
+	})
+	segs := make([]Segment, 10)
+	f, err := OpenSegFile(context.Background(), src, "x.mkv", segs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	f.now = func() time.Time { return now }
+	count := func(want int, what string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			mu.Lock()
+			n := fetched
+			mu.Unlock()
+			if n == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: %d fetches, want %d", what, n, want)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	count(1, "open")
+	f.prefetch(1)
+	count(1+minReadahead, "first read")
+	f.prefetch(1)
+	time.Sleep(20 * time.Millisecond)
+	count(1+minReadahead, "read again at once")
+	now = now.Add(aheadAgain)
+	f.prefetch(1)
+	count(1+2*minReadahead, "read again later")
+}
+
+type fetchFunc func(id string) (*Article, error)
+
+func (f fetchFunc) Fetch(_ context.Context, id string, _ bool) (*Article, error) { return f(id) }

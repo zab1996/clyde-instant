@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 // torrentHTTP does not follow redirects: an indexer may answer a .torrent
@@ -40,7 +42,7 @@ func HashFromTorrentURL(ctx context.Context, link string) (string, error) {
 		if h := hashFromMagnet(err.Error()); h != "" { // magnet in a redirect error
 			return h, nil
 		}
-		return "", redactErr(err)
+		return "", redact.Err(err)
 	}
 	defer resp.Body.Close()
 	if loc := resp.Header.Get("Location"); strings.HasPrefix(strings.ToLower(loc), "magnet:") {

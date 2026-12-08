@@ -37,7 +37,7 @@ func TestBrowserGetsItsOwnReleaseWithDirectPlayOnly(t *testing.T) {
 	var classes []compat.Class
 	s.Resolve = func(ctx context.Context, m *catalog.Movie) error {
 		classes = append(classes, ClientClass(ctx))
-		m.SetPickedFor(string(ClientClass(ctx)))
+		m.SetPick(catalog.Pick{Client: string(ClientClass(ctx))})
 		return nil
 	}
 	open(s, "Plex+for+Windows", "Windows")
@@ -55,7 +55,7 @@ func TestBrowserGetsItsOwnReleaseWithDirectPlayOnly(t *testing.T) {
 
 	// Nobody's file changes while it streams.
 	m := cat.Movie(1)
-	m.SetPickedFor("")
+	m.SetPick(catalog.Pick{})
 	s.sessions.touch(httptest.NewRequest("GET", "/x?X-Plex-Client-Identifier=tv", nil), m, func(*Session) {})
 	open(s, "Plex+Web", "Firefox")
 	if len(classes) != 2 {

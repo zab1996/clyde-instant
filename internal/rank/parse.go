@@ -31,7 +31,7 @@ func ParseRelease(title string) (Parsed, SeasonEpisodeInfo, string) {
 		}
 	}
 	if site != "" && strings.HasPrefix(strings.ToLower(clean), strings.ToLower(site)) {
-		if re := pyRegexp(`^`+regexpQuote(site)+`\s*-?\s*`, true); re != nil {
+		if re := pyRegexp(`^`+regexp2.Escape(site)+`\s*-?\s*`, true); re != nil {
 			clean, _ = re.Replace(clean, "", -1, -1)
 		}
 	}
@@ -202,5 +202,3 @@ func toAny(xs []int) []any {
 	}
 	return out
 }
-
-func regexpQuote(s string) string { return regexp2Escape(s) }

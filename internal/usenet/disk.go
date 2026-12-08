@@ -91,7 +91,7 @@ func (d *diskCache) Configure(dir string, maxBytes int64) error {
 		at   time.Time
 	}
 	var files []found
-	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return nil
 		}
@@ -118,7 +118,7 @@ func (d *diskCache) Configure(dir string, maxBytes int64) error {
 var articleFile = regexp.MustCompile(`^[0-9a-f]{2}/[0-9a-f]{38}(\.tmp)?$`)
 
 func clearArticles(dir string) {
-	filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return nil
 		}
@@ -266,13 +266,14 @@ func (d *diskCache) Used() (used, max int64) {
 func encodeArticle(a *Article) []byte {
 	var b bytes.Buffer
 	b.Write(diskMagic)
-	binary.Write(&b, binary.LittleEndian, a.Begin)
-	binary.Write(&b, binary.LittleEndian, a.FileSize)
+	var n [8]byte
+	b.Write(binary.LittleEndian.AppendUint64(n[:0], uint64(a.Begin)))
+	b.Write(binary.LittleEndian.AppendUint64(n[:0], uint64(a.FileSize)))
 	name := a.Name
 	if len(name) > 0xffff {
 		name = name[:0xffff]
 	}
-	binary.Write(&b, binary.LittleEndian, uint16(len(name)))
+	b.Write(binary.LittleEndian.AppendUint16(n[:0], uint16(len(name))))
 	b.WriteString(name)
 	b.Write(a.Data)
 	return b.Bytes()

@@ -78,7 +78,8 @@ func (k *Kitsu) ID(ctx context.Context, title string, year int) (int, error) {
 			names = append(names, t)
 		}
 		for _, n := range names {
-			if normalize(n) == want {
+			// A title with no Latin letters is compared as written.
+			if normalize(n) == want && (want != "" || strings.EqualFold(n, title)) {
 				id, _ = strconv.Atoi(d.ID)
 				break
 			}

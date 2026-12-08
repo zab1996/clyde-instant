@@ -10,6 +10,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/compat"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/lang"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
 
@@ -121,13 +122,13 @@ func (h *subtitleHooks) apply(m *catalog.Movie, scs []subtitles.Sidecar) {
 	for _, sc := range scs {
 		cs := catalog.Sidecar{Language: sc.Lang.Code1, Code2: sc.Lang.Code2, Name: sc.Lang.Name, Provider: sc.Provider,
 			Release: sc.Release, HI: sc.HI, Path: sc.Path}
-		if !selected && len(c.Languages) > 0 && subtitles.Same(c.Languages[0], sc.Lang.Code1) {
+		if !selected && len(c.Languages) > 0 && lang.Same(c.Languages[0], sc.Lang.Code1) {
 			switch c.Select {
 			case "always":
 				cs.Selected = true
 			case "never":
 			default:
-				cs.Selected = audio != "" && audio != "und" && !subtitles.Same(audio, sc.Lang.Code1)
+				cs.Selected = audio != "" && audio != "und" && !lang.Same(audio, sc.Lang.Code1)
 			}
 			selected = cs.Selected
 		}

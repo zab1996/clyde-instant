@@ -1,18 +1,20 @@
-package subtitles
+// Package lang knows languages under the codes and names that Plex, ffprobe
+// and the subtitle providers use.
+package lang
 
 import (
 	"sort"
 	"strings"
 )
 
-// Lang is one language under the names the providers and Plex use.
-type Lang struct {
+// Language is one language under the names the providers and Plex use.
+type Language struct {
 	Code1 string // ISO 639-1: settings, OpenSubtitles, SubDL
 	Code2 string // ISO 639-2/B: Plex languageCode, Gestdown, ffprobe tags
 	Name  string // English name: display, SubSource (lower case)
 }
 
-var langs = []Lang{
+var langs = []Language{
 	{"en", "eng", "English"}, {"fr", "fre", "French"}, {"de", "ger", "German"}, {"es", "spa", "Spanish"},
 	{"it", "ita", "Italian"}, {"pt", "por", "Portuguese"}, {"nl", "dut", "Dutch"}, {"sv", "swe", "Swedish"},
 	{"da", "dan", "Danish"}, {"no", "nor", "Norwegian"}, {"fi", "fin", "Finnish"}, {"is", "ice", "Icelandic"},
@@ -28,16 +30,16 @@ var langs = []Lang{
 	{"mk", "mac", "Macedonian"}, {"sq", "alb", "Albanian"}, {"tl", "tgl", "Tagalog"},
 }
 
-// alt2 are other ISO 639-2 spellings (terminology codes) for the same
-// language, as ffprobe and some providers write them.
-var alt2 = map[string]string{"fra": "fre", "deu": "ger", "nld": "dut", "ces": "cze", "slk": "slo", "ron": "rum",
+// terminology maps the other ISO 639-2 spellings (terminology codes) of a
+// language to the one in Code2, as ffprobe and some providers write them.
+var terminology = map[string]string{"fra": "fre", "deu": "ger", "nld": "dut", "ces": "cze", "slk": "slo", "ron": "rum",
 	"ell": "gre", "fas": "per", "zho": "chi", "msa": "may", "isl": "ice", "eus": "baq", "mkd": "mac", "sqi": "alb",
 	"nob": "nor", "nno": "nor"}
 
 // Find looks a language up by any of its codes or its name.
-func Find(s string) (Lang, bool) {
+func Find(s string) (Language, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
-	if a, ok := alt2[s]; ok {
+	if a, ok := terminology[s]; ok {
 		s = a
 	}
 	if len(s) > 2 && strings.Contains(s, "-") { // pt-br, zh-cn
@@ -48,7 +50,7 @@ func Find(s string) (Lang, bool) {
 			return l, true
 		}
 	}
-	return Lang{}, false
+	return Language{}, false
 }
 
 // Same reports whether two language codes or names mean one language.
@@ -58,9 +60,20 @@ func Same(a, b string) bool {
 	return ok1 && ok2 && la.Code1 == lb.Code1
 }
 
-// Languages lists every language subtitles can be fetched in, by name.
-func Languages() []Lang {
-	out := append([]Lang(nil), langs...)
+// All lists every language by name.
+func All() []Language {
+	out := append([]Language(nil), langs...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// Terminology is the ISO 639-2/T code (fra, deu), which some services take
+// instead of the bibliographic one in Code2.
+func (l Language) Terminology() string {
+	for t, b := range terminology {
+		if b == l.Code2 && t != "nob" && t != "nno" { // Norwegian's two written forms
+			return t
+		}
+	}
+	return l.Code2
 }

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/redact"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
 )
 
@@ -132,7 +133,7 @@ func doJSON(req *http.Request, v any) error {
 	req.Header.Set("Accept", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return redact.Err(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -212,7 +213,7 @@ func Usenet(ctx context.Context, p config.UsenetProvider) (string, error) {
 	}
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(dl)
+		_ = conn.SetDeadline(dl)
 	}
 	tp := textproto.NewConn(conn)
 	if _, _, err := tp.ReadCodeLine(20); err != nil { // 200 or 201
@@ -239,7 +240,7 @@ func Usenet(ctx context.Context, p config.UsenetProvider) (string, error) {
 			return "", fmt.Errorf("sign-in refused: %d %s", code, msg)
 		}
 	}
-	tp.PrintfLine("QUIT")
+	_ = tp.PrintfLine("QUIT")
 	return "Connected and signed in to " + addr, nil
 }
 
@@ -259,7 +260,7 @@ func Newznab(ctx context.Context, ix config.Indexer) (string, error) {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", redact.Err(err) // the address holds the key
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

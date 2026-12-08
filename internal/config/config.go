@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/zab1996/clyde-instant/internal/fsutil"
 )
 
 type Config struct {
@@ -330,16 +332,8 @@ func (s *Store) OnChange(fn Subscriber) {
 
 // save writes the file atomically, owner-only (it holds keys and passwords).
 func (s *Store) save() error {
-	b, err := json.MarshalIndent(s.cfg, "", "  ")
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return fsutil.WriteJSON(s.path, s.cfg)
 }

@@ -49,15 +49,12 @@ func TestNameAllows(t *testing.T) {
 
 func TestPlayable(t *testing.T) {
 	ok := &catalog.MediaInfo{Container: "mp4", Streams: []catalog.Stream{{Type: 1, Codec: "h264", BitDepth: 8}, {Type: 2, Codec: "aac"}}}
-	if p, why := Playable(Browser, ok); !p || !DirectPlayable(Browser, ok) {
+	if p, why := Playable(Browser, ok); !p {
 		t.Fatalf("mp4/h264/aac refused: %s", why)
 	}
 	mkv := &catalog.MediaInfo{Container: "mkv", Streams: ok.Streams}
 	if p, _ := Playable(Browser, mkv); !p {
 		t.Error("an mkv with h264/aac plays in a browser once repackaged")
-	}
-	if DirectPlayable(Browser, mkv) {
-		t.Error("but not directly")
 	}
 	eac3 := &catalog.MediaInfo{Container: "mkv", Streams: []catalog.Stream{{Type: 1, Codec: "h264", BitDepth: 8}, {Type: 2, Codec: "eac3"}}}
 	if p, _ := Playable(Browser, eac3); p {

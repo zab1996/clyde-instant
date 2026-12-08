@@ -1,6 +1,14 @@
 package plextv
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
 
 // Shape of a claim/exchange reply: the account token is an attribute, the
 // server token a child element. Values are made up.
@@ -26,5 +34,55 @@ func TestClaimKeepsServerTokenNotAccountToken(t *testing.T) {
 func TestClaimWithoutServerTokenFails(t *testing.T) {
 	if _, err := parseClaimResponse([]byte(`<user id="1" authenticationToken="ACCOUNTTOKEN"/>`)); err == nil {
 		t.Error("an account-token-only reply must not be accepted as a claim")
+	}
+}
+
+type answers func(*http.Request) (int, string, error)
+
+func (f answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	code, body, err := f(r)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Response{StatusCode: code, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+// An outage of plex.tv must not stop someone who is already watching, and
+// must not let anyone new in.
+func TestKnownTokensOutliveAnOutage(t *testing.T) {
+	down := false
+	c := New("m", "v", "p")
+	c.HTTP = &http.Client{Transport: answers(func(r *http.Request) (int, string, error) {
+		if down {
+			return 0, "", errors.New("connection refused")
+		}
+		if r.Header.Get("X-Plex-Token") == "bad" {
+			return 401, "", nil
+		}
+		return 200, `{"id":7}`, nil
+	})}
+	ctx := context.Background()
+	if id, err := c.UserID(ctx, "good"); id != 7 || err != nil {
+		t.Fatalf("good token: %d %v", id, err)
+	}
+	if id, err := c.UserID(ctx, "bad"); id != 0 || err != nil {
+		t.Fatalf("bad token: %d %v", id, err)
+	}
+	down = true
+	for tok, tc := range c.tokens {
+		tc.checked = tc.checked.Add(-2 * tokenTTL)
+		c.tokens[tok] = tc
+	}
+	if id, err := c.UserID(ctx, "good"); id != 7 || err != nil {
+		t.Errorf("known token during an outage: %d %v", id, err)
+	}
+	for _, tok := range []string{"bad", "new"} {
+		if id, err := c.UserID(ctx, tok); id != 0 || err == nil {
+			t.Errorf("%s token during an outage: %d %v, want an error", tok, id, err)
+		}
+	}
+	c.tokens["good"] = tokenCheck{userID: 7, checked: time.Now().Add(-2 * staleTTL)}
+	if id, err := c.UserID(ctx, "good"); id != 0 || err == nil {
+		t.Errorf("token last seen days ago: %d %v, want an error", id, err)
 	}
 }

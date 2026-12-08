@@ -2,7 +2,6 @@ package pms
 
 import (
 	"context"
-	"crypto/sha1"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -29,12 +28,6 @@ type TVLibrary interface {
 var tvRows = []struct{ row, title string }{
 	{"trending", "Trending Shows"},
 	{"popular", "Popular Shows"},
-}
-
-func (s *Server) tvSectionUUID() string {
-	sum := sha1.Sum([]byte(s.MachineID + "/tv"))
-	h := fmt.Sprintf("%x", sum)
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
 
 func (s *Server) tvSectionDirectory() *Node {

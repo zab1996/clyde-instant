@@ -7,10 +7,13 @@ package watch
 import (
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/fsutil"
 )
 
 // Watched is how far through an item counts as watched, as on PMS.
@@ -197,12 +200,9 @@ func (s *Store) saveLocked() {
 	if !s.dirty {
 		return
 	}
-	b, err := json.Marshal(file{Users: s.users})
-	if err != nil {
+	if err := fsutil.WriteJSON(s.path, file{Users: s.users}); err != nil {
+		slog.Warn("watch history not saved", "err", err)
 		return
 	}
-	tmp := s.path + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil && os.Rename(tmp, s.path) == nil {
-		s.dirty, s.savedAt = false, time.Now()
-	}
+	s.dirty, s.savedAt = false, time.Now()
 }

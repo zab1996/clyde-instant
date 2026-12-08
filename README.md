@@ -112,6 +112,9 @@ To build from source (Go 1.26+, a C compiler):
 go build -o clyde-instant ./cmd/clyde-instant
 ```
 
+The code is described in [docs/architecture.md](docs/architecture.md); run
+`make check` before sending a change.
+
 ## First start
 
 1. Open `http://<this-machine>:32450/instant/` and **Sign in with Plex**. The
@@ -188,6 +191,7 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `subtitles/` | downloaded subtitles |
 | `tmdb/` | title details from TMDB, refreshed every few days |
 | `cache/` | Usenet article cache (size under Settings → Storage; each piece is deleted after 6 hours) |
+| `transcode/` | pieces repackaged for a browser that is playing, a few minutes of each film |
 | `budget.json` | today's API use per service |
 
 Keep it private: it holds your keys.

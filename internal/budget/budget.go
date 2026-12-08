@@ -12,18 +12,20 @@ package budget
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/fsutil"
 )
 
 // ErrLimited is returned instead of calling a service that is paused, over
@@ -51,6 +53,9 @@ type Rule struct {
 	PerSecond float64 // steady rate
 	Burst     int     // requests allowed back to back
 	Daily     int     // 0: no daily cap
+	// BusyPerItem: a 503 is about the one item asked for (Real-Debrid's
+	// hoster_unavailable), not the service, so it does not pause it.
+	BusyPerItem bool
 }
 
 // maxWait is the longest a request queues for a rate slot. Longer means the
@@ -197,6 +202,23 @@ func (s *Service) Pause(until time.Time, why string) {
 		s.pause, s.pauseWhy = until, why
 	}
 	s.mu.Unlock()
+	s.reg.dirty()
+}
+
+// PauseUntilReset pauses a service until its daily quota resets.
+func (s *Service) PauseUntilReset(why string) { s.Pause(nextMidnight(time.Now()), why) }
+
+// Resume lifts a pause whose cause is gone (the owner fixed the API key).
+func (s *Service) Resume() {
+	s.mu.Lock()
+	s.pause, s.pauseWhy, s.backoff = time.Time{}, "", 0
+	s.mu.Unlock()
+	if s.reg != nil {
+		s.reg.mu.Lock()
+		delete(s.reg.restored.Pause, s.Name)
+		s.reg.mu.Unlock()
+	}
+	s.reg.dirty()
 }
 
 // Overloaded pauses after a 429/503: Retry-After when the service gives
@@ -204,6 +226,10 @@ func (s *Service) Pause(until time.Time, why string) {
 func (s *Service) Overloaded(retryAfter string, status int) {
 	s.mu.Lock()
 	d := parseRetryAfter(retryAfter)
+	if d <= 0 && status == http.StatusServiceUnavailable && s.rule.BusyPerItem {
+		s.mu.Unlock()
+		return
+	}
 	if d <= 0 {
 		if s.backoff == 0 {
 			s.backoff = time.Minute
@@ -264,6 +290,9 @@ type Registry struct {
 	hosts    map[string]*Service // by lower-case host
 	path     string
 	changed  bool
+	// restored is what Load read for services not registered yet: indexers
+	// and scrapers come from the settings, later than the file.
+	restored saved
 }
 
 func NewRegistry() *Registry {
@@ -292,7 +321,7 @@ var builtin = []struct {
 	{"Nyaa", Rule{PerSecond: 0.5, Burst: 2}, []string{"nyaa.si"}},
 	{"Kitsu", Rule{PerSecond: 2, Burst: 4}, []string{"kitsu.io"}},
 	// Real-Debrid allows 250 requests a minute.
-	{"Real-Debrid", Rule{PerSecond: 3, Burst: 6}, []string{"api.real-debrid.com"}},
+	{"Real-Debrid", Rule{PerSecond: 3, Burst: 6, BusyPerItem: true}, []string{"api.real-debrid.com"}},
 	{"TorBox", Rule{PerSecond: 2, Burst: 5}, []string{"api.torbox.app"}},
 	{"TheIntroDB", Rule{PerSecond: 2, Burst: 4}, []string{"api.theintrodb.org"}},
 	{"OpenSubtitles", Rule{PerSecond: 1, Burst: 2}, []string{"api.opensubtitles.com"}},
@@ -312,6 +341,7 @@ func (r *Registry) Register(name string, rule Rule, hosts ...string) *Service {
 	if s == nil {
 		s = &Service{Name: name, reg: r}
 		r.services[name] = s
+		s.restore(r.restored)
 	}
 	s.SetRule(rule)
 	for _, h := range hosts {
@@ -369,9 +399,10 @@ func (r *Registry) dirty() {
 }
 
 type saved struct {
-	Day   string                `json:"day"`
-	Count map[string]int        `json:"count"`
-	Pause map[string]savedPause `json:"pause,omitempty"`
+	Day     string                `json:"day"`
+	Count   map[string]int        `json:"count"`
+	Learned map[string]int        `json:"learned,omitempty"` // daily limits services reported
+	Pause   map[string]savedPause `json:"pause,omitempty"`
 }
 
 type savedPause struct {
@@ -379,34 +410,39 @@ type savedPause struct {
 	Why   string    `json:"why"`
 }
 
+// restore takes over the count, reported limit and pause saved for s.
+func (s *Service) restore(sv saved) {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if n, ok := sv.Count[s.Name]; ok && sv.Day == today(now) {
+		s.day, s.count = sv.Day, n
+	}
+	if n := sv.Learned[s.Name]; n > 0 {
+		s.learned = n
+	}
+	if p, ok := sv.Pause[s.Name]; ok && p.Until.After(now) && p.Until.After(s.pause) {
+		s.pause, s.pauseWhy = p.Until, p.Why
+	}
+}
+
 // Load restores today's counts and pauses from path and keeps saving there.
+// Services registered later get theirs then.
 func (r *Registry) Load(path string) error {
 	r.mu.Lock()
 	r.path = path
 	r.mu.Unlock()
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
 	var sv saved
-	if err := json.Unmarshal(raw, &sv); err != nil {
+	if err := fsutil.ReadJSON(path, &sv); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return err
 	}
-	now := time.Now()
-	for name, n := range sv.Count {
-		if s := r.Service(name); s != nil && sv.Day == today(now) {
-			s.mu.Lock()
-			s.day, s.count = sv.Day, n
-			s.mu.Unlock()
-		}
-	}
-	for name, p := range sv.Pause {
-		if s := r.Service(name); s != nil && p.Until.After(now) {
-			s.Pause(p.Until, p.Why)
-		}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.restored = sv
+	for _, s := range r.services {
+		s.restore(sv)
 	}
 	return nil
 }
@@ -414,7 +450,8 @@ func (r *Registry) Load(path string) error {
 // Save writes counts and pauses when anything changed.
 func (r *Registry) Save() error {
 	r.mu.Lock()
-	path, changed := r.path, r.changed
+	path, changed, restored := r.path, r.changed, r.restored
+	restored.Pause = maps.Clone(restored.Pause)
 	r.changed = false
 	svcs := make([]*Service, 0, len(r.services))
 	for _, s := range r.services {
@@ -425,43 +462,51 @@ func (r *Registry) Save() error {
 		return nil
 	}
 	now := time.Now()
-	sv := saved{Day: today(now), Count: map[string]int{}, Pause: map[string]savedPause{}}
+	sv := saved{Day: today(now), Count: map[string]int{}, Learned: map[string]int{}, Pause: map[string]savedPause{}}
+	// A scraper is only registered when first used: keep what it had.
+	if restored.Day == sv.Day {
+		maps.Copy(sv.Count, restored.Count)
+	}
+	maps.Copy(sv.Learned, restored.Learned)
+	for name, p := range restored.Pause {
+		if p.Until.After(now) {
+			sv.Pause[name] = p
+		}
+	}
 	for _, s := range svcs {
 		s.mu.Lock()
 		s.rollLocked(now)
 		if s.count > 0 {
 			sv.Count[s.Name] = s.count
 		}
+		if s.learned > 0 {
+			sv.Learned[s.Name] = s.learned
+		}
 		if now.Before(s.pause) {
 			sv.Pause[s.Name] = savedPause{s.pause, s.pauseWhy}
 		}
 		s.mu.Unlock()
 	}
-	raw, err := json.MarshalIndent(sv, "", "  ")
-	if err != nil {
+	if err := fsutil.WriteJSON(path, sv); err != nil {
+		r.dirty() // try again next time
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return nil
 }
 
-// SaveEvery saves on an interval until ctx ends, then once more.
+// SaveEvery saves on an interval until ctx ends; the caller saves once more
+// when it has stopped serving.
 func (r *Registry) SaveEvery(ctx context.Context, d time.Duration) {
 	t := time.NewTicker(d)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			_ = r.Save()
 			return
 		case <-t.C:
-			_ = r.Save()
+			if err := r.Save(); err != nil {
+				slog.Warn("request counts not saved", "err", err)
+			}
 		}
 	}
 }
@@ -508,6 +553,3 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	return resp, nil
 }
-
-// PauseUntilReset pauses a service until its daily quota resets.
-func (s *Service) PauseUntilReset(why string) { s.Pause(nextMidnight(time.Now()), why) }

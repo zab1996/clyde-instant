@@ -127,3 +127,54 @@ func TestCountsAndPausesSurviveRestart(t *testing.T) {
 		t.Fatalf("after restart: %+v, want 3 today and still paused", st)
 	}
 }
+
+// Indexers and scrapers are registered from the settings after the file is
+// read, some only when first used: a restart must not reset their day.
+func TestRestartKeepsServicesRegisteredLater(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budget.json")
+	a := NewRegistry()
+	_ = a.Load(path)
+	s := a.Register("Indexer X", Rule{})
+	for range 3 {
+		_ = s.Take(context.Background())
+	}
+	s.Report(3, 5, time.Time{})
+	if err := a.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	b := NewRegistry()
+	if err := b.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	_ = b.Register("Other", Rule{}).Take(context.Background())
+	if err := b.Save(); err != nil { // saved before X is registered again
+		t.Fatal(err)
+	}
+
+	c := NewRegistry()
+	if err := c.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	if st := c.Register("Indexer X", Rule{}).stat(); st.Today != 3 || st.Daily != 5 {
+		t.Fatalf("after restarts: %+v, want 3 of 5 used", st)
+	}
+}
+
+// Real-Debrid answers 503 for one dead file; the others still work.
+func TestItemFailureDoesNotPauseTheService(t *testing.T) {
+	r := NewRegistry()
+	rd := r.Register("RD", Rule{BusyPerItem: true})
+	rd.Overloaded("", http.StatusServiceUnavailable)
+	if err := rd.Take(context.Background()); err != nil {
+		t.Errorf("paused by an item's 503: %v", err)
+	}
+	rd.Overloaded("", http.StatusTooManyRequests)
+	if err := rd.Take(context.Background()); err == nil {
+		t.Error("a 429 must pause it")
+	}
+	rd.Resume()
+	if err := rd.Take(context.Background()); err != nil {
+		t.Errorf("still paused after Resume: %v", err)
+	}
+}

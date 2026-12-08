@@ -38,14 +38,7 @@ type Show struct {
 	} `json:"external_ids"`
 }
 
-func (s *Show) Year() int {
-	if len(s.FirstAirDate) >= 4 {
-		var y int
-		fmt.Sscanf(s.FirstAirDate[:4], "%d", &y)
-		return y
-	}
-	return 0
-}
+func (s *Show) Year() int { return yearOf(s.FirstAirDate) }
 
 func (s *Show) GenreNames() []string {
 	var out []string
@@ -132,20 +125,4 @@ func (c *Client) PopularTV(ctx context.Context) ([]int, error) {
 // SearchTV finds series by name.
 func (c *Client) SearchTV(ctx context.Context, query string) ([]int, error) {
 	return c.tvIDs(ctx, "/search/tv", url.Values{"query": {query}, "include_adult": {"false"}})
-}
-
-// FindIMDbTV maps an IMDb id to a TMDB series id (0 when unknown).
-func (c *Client) FindIMDbTV(ctx context.Context, imdbID string) (int, error) {
-	var found struct {
-		TV []struct {
-			ID int `json:"id"`
-		} `json:"tv_results"`
-	}
-	if err := c.get(ctx, "/find/"+url.PathEscape(imdbID), url.Values{"external_source": {"imdb_id"}}, &found); err != nil {
-		return 0, err
-	}
-	if len(found.TV) == 0 {
-		return 0, nil
-	}
-	return found.TV[0].ID, nil
 }

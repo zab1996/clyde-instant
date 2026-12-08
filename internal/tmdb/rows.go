@@ -48,7 +48,8 @@ type Named struct {
 	Name string
 }
 
-type namedCache struct {
+// nameCache keeps the genre and service lists for a day.
+type nameCache struct {
 	mu sync.Mutex
 	m  map[string]namedEntry
 }
@@ -58,12 +59,10 @@ type namedEntry struct {
 	at   time.Time
 }
 
-var lookups = namedCache{m: map[string]namedEntry{}}
-
 func (c *Client) named(ctx context.Context, key string, fetch func() ([]Named, error)) ([]Named, error) {
-	lookups.mu.Lock()
-	e, ok := lookups.m[key]
-	lookups.mu.Unlock()
+	c.names.mu.Lock()
+	e, ok := c.names.m[key]
+	c.names.mu.Unlock()
 	if ok && time.Since(e.at) < 24*time.Hour {
 		return e.list, nil
 	}
@@ -71,9 +70,12 @@ func (c *Client) named(ctx context.Context, key string, fetch func() ([]Named, e
 	if err != nil {
 		return nil, err
 	}
-	lookups.mu.Lock()
-	lookups.m[key] = namedEntry{list, time.Now()}
-	lookups.mu.Unlock()
+	c.names.mu.Lock()
+	if c.names.m == nil {
+		c.names.m = map[string]namedEntry{}
+	}
+	c.names.m[key] = namedEntry{list, time.Now()}
+	c.names.mu.Unlock()
 	return list, nil
 }
 

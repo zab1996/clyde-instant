@@ -1,7 +1,9 @@
 package stream
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"math"
 	"os/exec"
 	"strconv"
@@ -50,7 +52,7 @@ func TestHLSSegmentsStartWhereThePlaylistSays(t *testing.T) {
 	if err := h.Open(ctx, "s1", clip, 30); err != nil {
 		t.Fatal(err)
 	}
-	defer h.Close("s1")
+	defer h.Close()
 	segs, _ := h.SessionSegments("s1")
 	if len(segs) < 6 {
 		t.Fatalf("expected a 30 s clip with 2 s keyframes to give >= 6 segments, got %v", segs)
@@ -73,7 +75,12 @@ func TestLogsHideTokens(t *testing.T) {
 	if got := logName("https://cdn.example/dld/abc?token=SECRET"); got != "abc" {
 		t.Errorf("logName = %q", got)
 	}
-	if got := string(tokenRe.ReplaceAll([]byte("Error opening https://x/y?token=SECRET&a=1"), []byte("${1}…"))); strings.Contains(got, "SECRET") {
-		t.Errorf("not hidden: %s", got)
+	var out bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&out, nil)))
+	defer slog.SetDefault(old)
+	_, _ = (&ffmpegLog{}).Write([]byte("Error opening https://x/SECRET/y?token=SECRET&a=1\n"))
+	if got := out.String(); strings.Contains(got, "SECRET") || !strings.Contains(got, "Error opening") {
+		t.Errorf("ffmpeg message: %s", got)
 	}
 }

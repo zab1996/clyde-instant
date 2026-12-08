@@ -134,9 +134,13 @@ func (s *Server) nextEpisode(ctx context.Context, m *catalog.Movie) *catalog.Mov
 			return eps[i+1]
 		}
 	}
-	for _, se := range m.Show.Seasons {
+	show := s.TV.Show(ctx, m.Show.TMDBID) // now: a new season may have started
+	if show == nil {
+		show = m.Show
+	}
+	for _, se := range show.Seasons {
 		if se.Number > m.Season {
-			if next := s.TV.Episodes(ctx, m.Show, se.Number); len(next) > 0 {
+			if next := s.TV.Episodes(ctx, show, se.Number); len(next) > 0 {
 				return next[0]
 			}
 		}

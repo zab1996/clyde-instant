@@ -103,5 +103,3 @@ func checkPreferred(patterns []WeightedPattern, fields []string, bonus bool) flo
 	}
 	return score
 }
-
-func regexp2Escape(s string) string { return regexp2.Escape(s) }

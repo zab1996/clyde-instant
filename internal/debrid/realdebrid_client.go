@@ -11,13 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 const (
@@ -51,7 +53,7 @@ func NewRealDebridClient(apiKey string) *RealDebridClient {
 	trimmedKey := strings.TrimSpace(apiKey)
 	return &RealDebridClient{
 		apiKey:      trimmedKey,
-		httpClient:  trackClient(&http.Client{Timeout: 30 * time.Second}, "Real-Debrid", "API request"),
+		httpClient:  &http.Client{Timeout: 30 * time.Second},
 		baseURL:     "https://api.real-debrid.com/rest/1.0",
 		rateLimiter: realDebridRateLimiterForKey(trimmedKey),
 	}
@@ -60,12 +62,6 @@ func NewRealDebridClient(apiKey string) *RealDebridClient {
 // Name returns the provider identifier.
 func (c *RealDebridClient) Name() string {
 	return "realdebrid"
-}
-
-func init() {
-	RegisterProvider("realdebrid", func(apiKey string) Provider {
-		return NewRealDebridClient(apiKey)
-	})
 }
 
 func realDebridRateLimiterForKey(apiKey string) *realDebridRateLimiter {
@@ -138,7 +134,7 @@ func (c *RealDebridClient) waitForRateLimit(ctx context.Context) error {
 	if delay <= 0 {
 		return nil
 	}
-	log.Printf("[realdebrid] rate limit slowdown active, waiting %v before next request", delay)
+	slog.Info("real-debrid: slowed down after a rate limit", "wait", delay)
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -224,7 +220,7 @@ func (c *RealDebridClient) doWithRetry(req *http.Request, maxRetries int) (*http
 
 		resp, err = c.httpClient.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, redact.Err(err)
 		}
 
 		// Check if we should retry this error
@@ -247,7 +243,7 @@ func (c *RealDebridClient) doWithRetry(req *http.Request, maxRetries int) (*http
 
 		// Don't retry on last attempt
 		if attempt == maxRetries {
-			log.Printf("[realdebrid] %s after %d retries: %s", retryReason, maxRetries, string(body))
+			slog.Warn("real-debrid: giving up", "why", retryReason, "retries", maxRetries, "answer", string(body))
 			// Return a new error response with the original status
 			return &http.Response{
 				StatusCode: resp.StatusCode,
@@ -257,8 +253,7 @@ func (c *RealDebridClient) doWithRetry(req *http.Request, maxRetries int) (*http
 			}, nil
 		}
 
-		log.Printf("[realdebrid] %s, retrying in %v (attempt %d/%d): %s",
-			retryReason, delay, attempt+1, maxRetries, string(body))
+		slog.Info("real-debrid: trying again", "why", retryReason, "in", delay, "attempt", attempt+1, "answer", string(body))
 
 		select {
 		case <-time.After(delay):
@@ -389,56 +384,6 @@ func (c *RealDebridClient) AddMagnet(ctx context.Context, magnetURL string) (*Ad
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, fmt.Errorf("decode add magnet response: %w", err)
 	}
-
-	return &AddMagnetResult{
-		ID:  result.ID,
-		URI: result.URI,
-	}, nil
-}
-
-// AddTorrentFile uploads a .torrent file to Real-Debrid and returns the torrent ID.
-// Real-Debrid expects the raw torrent file binary data sent directly in the request body.
-func (c *RealDebridClient) AddTorrentFile(ctx context.Context, torrentData []byte, filename string) (*AddMagnetResult, error) {
-	if c.apiKey == "" {
-		return nil, fmt.Errorf("real-debrid API key not configured")
-	}
-
-	if len(torrentData) == 0 {
-		return nil, fmt.Errorf("torrent data is empty")
-	}
-
-	endpoint := fmt.Sprintf("%s/torrents/addTorrent", c.baseURL)
-
-	// Real-Debrid expects raw binary data, not multipart form
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, endpoint, bytes.NewReader(torrentData))
-	if err != nil {
-		return nil, fmt.Errorf("build add torrent request: %w", err)
-	}
-
-	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", c.apiKey))
-	req.Header.Set("Content-Type", "application/octet-stream")
-
-	resp, err := c.doWithRetry(req, 3)
-	if err != nil {
-		return nil, fmt.Errorf("add torrent request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("real-debrid authentication failed: invalid API key")
-	}
-
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, fmt.Errorf("add torrent failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-
-	var result addMagnetResponse
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, fmt.Errorf("decode add torrent response: %w", err)
-	}
-
-	log.Printf("[realdebrid] torrent file uploaded: id=%s", result.ID)
 
 	return &AddMagnetResult{
 		ID:  result.ID,

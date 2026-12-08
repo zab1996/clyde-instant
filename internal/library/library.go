@@ -5,6 +5,8 @@ package library
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -148,12 +150,32 @@ func (l *Library) IsHidden(tmdbID int) bool {
 
 // Movies resolves TMDB ids to movies (hidden ones included), for the web UI.
 func (l *Library) Movies(ctx context.Context, ids []int) []*catalog.Movie {
-	out := make([]*catalog.Movie, 0, len(ids))
-	for _, id := range ids {
-		if m := l.byTMDB(ctx, id); m != nil {
+	var out []*catalog.Movie
+	for _, m := range inParallel(ids, func(id int) *catalog.Movie { return l.byTMDB(ctx, id) }) {
+		if m != nil {
 			out = append(out, m)
 		}
 	}
+	return out
+}
+
+// Playable resolves TMDB ids to the movies to show in Plex: hidden titles
+// and ones nothing can be searched for are left out.
+func (l *Library) Playable(ctx context.Context, ids []int) []*catalog.Movie { return l.many(ctx, ids) }
+
+// inParallel runs fetch for every id, a few at a time, keeping the order.
+func inParallel[T any](ids []int, fetch func(id int) T) []T {
+	out := make([]T, len(ids))
+	sem := make(chan struct{}, fetchWorkers)
+	var wg sync.WaitGroup
+	for i, id := range ids {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			out[i] = fetch(id)
+		})
+	}
+	wg.Wait()
 	return out
 }
 
@@ -212,27 +234,16 @@ func FromTMDB(id int, t *tmdb.Movie) *catalog.Movie {
 // many resolves TMDB ids to movies in parallel, keeping order and skipping
 // hidden or unknown titles and ones without an IMDb id (nothing to search).
 func (l *Library) many(ctx context.Context, ids []int) []*catalog.Movie {
-	out := make([]*catalog.Movie, len(ids))
-	sem := make(chan struct{}, fetchWorkers)
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		l.mu.Lock()
-		hidden := l.hidden[id]
-		l.mu.Unlock()
-		if hidden {
-			continue
+	var shown []int
+	l.mu.Lock()
+	for _, id := range ids {
+		if !l.hidden[id] {
+			shown = append(shown, id)
 		}
-		wg.Add(1)
-		go func(i, id int) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			out[i] = l.byTMDB(ctx, id)
-		}(i, id)
 	}
-	wg.Wait()
+	l.mu.Unlock()
 	var kept []*catalog.Movie
-	for _, m := range out {
+	for _, m := range inParallel(shown, func(id int) *catalog.Movie { return l.byTMDB(ctx, id) }) {
 		if m != nil && (!m.Remote() || m.IMDbID != "") {
 			kept = append(kept, m)
 		}
@@ -296,10 +307,11 @@ func (l *Library) myList(ctx context.Context) ([]int, error) {
 	l.mu.Lock()
 	srcs := append([]ListSource(nil), l.sources...)
 	l.mu.Unlock()
+	var errs []error
 	for _, s := range srcs {
 		got, err := s.Movies(ctx)
 		if err != nil {
-			slog.Warn("list source failed", "source", s.Name(), "err", err)
+			errs = append(errs, fmt.Errorf("%s: %w", s.Name(), err))
 			continue
 		}
 		for _, id := range got {
@@ -308,6 +320,12 @@ func (l *Library) myList(ctx context.Context) ([]int, error) {
 				ids = append(ids, id)
 			}
 		}
+	}
+	if len(errs) > 0 && len(errs) == len(srcs) {
+		return nil, errors.Join(errs...) // keeps the list shown until now
+	}
+	for _, err := range errs {
+		slog.Warn("list source failed", "err", err)
 	}
 	return ids, nil
 }

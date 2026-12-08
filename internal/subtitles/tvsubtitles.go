@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // TVsubtitles (tvsubtitles.net): TV only, no account. It has no API: the
@@ -113,7 +115,7 @@ func (t *TVsubtitles) showID(ctx context.Context, title string, year int) (int, 
 	return id, nil
 }
 
-func (t *TVsubtitles) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, error) {
+func (t *TVsubtitles) Search(ctx context.Context, q Query, l lang.Language) ([]Candidate, error) {
 	if !q.IsEpisode() || q.Title == "" {
 		return nil, nil
 	}
@@ -152,7 +154,7 @@ func (t *TVsubtitles) Search(ctx context.Context, q Query, lang Lang) ([]Candida
 		if c, ok := tvsLang[code]; ok {
 			code = c
 		}
-		if !Same(code, lang.Code1) {
+		if !lang.Same(code, l.Code1) {
 			continue
 		}
 		release := ""
@@ -168,7 +170,7 @@ func (t *TVsubtitles) Search(ctx context.Context, q Query, lang Lang) ([]Candida
 			good, _ = strconv.Atoi(v[2])
 		}
 		id := m[1]
-		out = append(out, Candidate{Provider: t.Name(), ID: id, Lang: lang, Release: release, Downloads: good,
+		out = append(out, Candidate{Provider: t.Name(), ID: id, Lang: l, Release: release, Downloads: good,
 			fetch: func(ctx context.Context) ([]byte, error) { return t.download(ctx, id) }})
 	}
 	return out, nil

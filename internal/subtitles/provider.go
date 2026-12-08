@@ -8,6 +8,10 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // Query is the title being played.
@@ -26,7 +30,7 @@ func (q Query) IsEpisode() bool { return q.Season > 0 || q.Episode > 0 }
 type Candidate struct {
 	Provider  string
 	ID        string
-	Lang      Lang
+	Lang      lang.Language
 	Release   string // what the provider says it was made for
 	HI        bool
 	Forced    bool
@@ -39,7 +43,7 @@ type Candidate struct {
 // Provider searches one subtitle site.
 type Provider interface {
 	Name() string
-	Search(ctx context.Context, q Query, lang Lang) ([]Candidate, error)
+	Search(ctx context.Context, q Query, l lang.Language) ([]Candidate, error)
 }
 
 // errQuota marks a provider out of downloads until its reset.
@@ -64,24 +68,11 @@ func get(ctx context.Context, url string, hdr map[string]string) ([]byte, int, e
 func do(req *http.Request) ([]byte, int, error) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, redact(err)
+		return nil, 0, redact.Err(err) // addresses can hold API keys
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFile))
 	return body, resp.StatusCode, err
-}
-
-// redact keeps URLs (which can hold API keys) out of errors.
-func redact(err error) error {
-	msg := err.Error()
-	if i := strings.Index(msg, "http"); i >= 0 {
-		if j := strings.IndexAny(msg[i:], " \""); j > 0 {
-			msg = msg[:i] + "<url>" + msg[i+j:]
-		} else {
-			msg = msg[:i] + "<url>"
-		}
-	}
-	return errors.New(msg)
 }
 
 func httpErr(provider string, status int) error {

@@ -65,11 +65,11 @@ func TestSeekRenumbersFromOffset(t *testing.T) {
 	defer m.Stop("s1")
 
 	// PMS numbers segments from offset/5, so 20 s starts at segment 4.
-	if _, err := m.Segment(ctx, "s1", 0, 3); err == nil {
-		t.Error("segment before the seek point should be refused")
-	}
 	if _, err := m.Segment(ctx, "s1", 0, 4); err != nil {
 		t.Fatalf("first segment after seek: %v", err)
+	}
+	if _, err := m.Segment(ctx, "s1", 0, 3); err != nil {
+		t.Errorf("rewind to before the seek point: %v", err)
 	}
 	if _, err := m.Segment(ctx, "missing", 0, 4); err != ErrNoSession {
 		t.Errorf("unknown session: got %v", err)

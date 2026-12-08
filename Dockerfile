@@ -1,7 +1,7 @@
 # Clyde Instant: build with cgo (the Usenet yEnc decoder is C), run on a
 # slim Debian with ffmpeg (ffprobe checks every file; ffmpeg repackages for
 # browsers, never re-encodes).
-FROM golang:1.26-bookworm AS build
+FROM golang:1.26.11-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

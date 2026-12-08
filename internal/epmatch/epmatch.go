@@ -1,19 +1,27 @@
-// Package epmatch tells whether a file name is a given TV episode, for
-// picking the right file inside a season pack.
+// Package epmatch judges the files inside a release by name: whether one is
+// a video, and whether it is a given TV episode (to pick it from a pack).
 package epmatch
 
 import (
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 var (
-	// S02E03, S02E03E04, S02E03-E05, s2.e3
-	sxe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,4})(?:(?:[ ._-]?e|-)(\d{1,4}))?`)
+	// S02E03, S02E03E04E05, S02E03-E05, S02E03-05, s2.e3
+	sxe = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])s(\d{1,2})[ ._-]?e(\d{1,4})((?:[ ._-]?e\d{1,4}|-\d{1,3}(?:[\s._\-\])]|$))*)`)
+	num = regexp.MustCompile(`\d+`)
 	// 2x03
 	nx = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d{1,2})x(\d{2,3})(?:[^0-9]|$)`)
 )
+
+var videoExt = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".mov": true, ".ts": true,
+	".m2ts": true, ".wmv": true, ".webm": true, ".mpg": true}
+
+// IsVideo reports whether name ends like a video file.
+func IsVideo(name string) bool { return videoExt[strings.ToLower(path.Ext(name))] }
 
 // absNum finds standalone episode numbers: "- 001", "_001_", " 01 ",
 // "(001)", "E001", "Ep.01"; not years, resolutions or codecs.
@@ -53,8 +61,8 @@ func Is(name string, s, e int) bool {
 		ms, _ := strconv.Atoi(m[1])
 		from, _ := strconv.Atoi(m[2])
 		to := from
-		if m[3] != "" {
-			to, _ = strconv.Atoi(m[3])
+		if more := num.FindAllString(m[3], -1); len(more) > 0 {
+			to, _ = strconv.Atoi(more[len(more)-1])
 		}
 		if ms == s && e >= from && e <= to {
 			return true

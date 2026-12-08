@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log/slog"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/fsutil"
+	"github.com/zab1996/clyde-instant/internal/plextv"
+	"github.com/zab1996/clyde-instant/internal/webui"
+)
+
+// state is what Clyde Instant keeps between runs. It holds the server's plex.tv
+// token, so it is written owner-only.
+type state struct {
+	MachineID     string `json:"machine_id"`
+	ServerToken   string `json:"server_token,omitempty"`
+	OwnerID       int64  `json:"owner_id,omitempty"`
+	OwnerUsername string `json:"owner_username,omitempty"`
+}
+
+// loadState reads the state file; a new install gets a machine id.
+func loadState(path string) (*state, error) {
+	st := &state{}
+	if err := fsutil.ReadJSON(path, st); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if st.MachineID != "" {
+		return st, nil
+	}
+	b := make([]byte, 20)
+	rand.Read(b)
+	st.MachineID = hex.EncodeToString(b)
+	return st, fsutil.WriteJSON(path, st)
+}
+
+// owner holds the claim state, which changes once when setup claims the
+// server.
+type owner struct {
+	path string
+	tv   *plextv.Client
+
+	mu      sync.Mutex
+	st      *state
+	tokenOK time.Time // when plex.tv last accepted the server token
+}
+
+// tokenCheckTTL is how long an accepted server token is not asked about
+// again: the status and settings pages show it each time they open.
+const tokenCheckTTL = 5 * time.Minute
+
+// tokenAccepted reports whether plex.tv accepts the server token.
+func (o *owner) tokenAccepted(ctx context.Context) bool {
+	o.mu.Lock()
+	token, at := o.st.ServerToken, o.tokenOK
+	o.mu.Unlock()
+	if token == "" {
+		return false
+	}
+	if time.Since(at) < tokenCheckTTL {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if o.tv.CheckServerToken(ctx, token) != nil {
+		return false
+	}
+	o.mu.Lock()
+	o.tokenOK = time.Now()
+	o.mu.Unlock()
+	return true
+}
+
+func (o *owner) get() state {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return *o.st
+}
+
+func (o *owner) claimed() bool { return o.get().ServerToken != "" }
+
+func (o *owner) claim(ctx context.Context, claimToken string) error {
+	acct, err := o.tv.Claim(ctx, claimToken)
+	if err != nil {
+		return err
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	// Save before anything else: a claim token works once, and plex.tv
+	// only accepts the new server token a few seconds later.
+	o.st.ServerToken, o.st.OwnerID, o.st.OwnerUsername = acct.Token, acct.ID, acct.Username
+	if err := fsutil.WriteJSON(o.path, o.st); err != nil {
+		return err
+	}
+	slog.Info("claimed by plex.tv account", "owner_id", acct.ID)
+	return nil
+}
+
+// ownerOnly allows the server token and the owner's account (the web UI).
+// Before the server is claimed nobody is authorised.
+func (o *owner) ownerOnly(ctx context.Context, token string) (bool, error) {
+	st := o.get()
+	if st.ServerToken == "" {
+		return false, nil
+	}
+	if token == st.ServerToken {
+		return true, nil
+	}
+	id, err := o.tv.UserID(ctx, token)
+	return err == nil && id != 0 && id == st.OwnerID, err
+}
+
+// authorize is who may use the server from Plex apps: the owner and the
+// owner's Plex Home members (each with their own watch history).
+func (o *owner) authorize(ctx context.Context, token string) (bool, error) {
+	if ok, err := o.ownerOnly(ctx, token); ok || err != nil {
+		return ok, err
+	}
+	st := o.get()
+	id, err := o.tv.UserID(ctx, token)
+	if err != nil || id == 0 {
+		return false, err
+	}
+	home, err := o.tv.HomeUsers(ctx, st.ServerToken)
+	if err != nil {
+		return false, err
+	}
+	_, ok := home[id]
+	return ok, nil
+}
+
+// viewers are the accounts that may use the server: the owner first, then
+// the Plex Home members by name.
+func (o *owner) viewers(ctx context.Context) ([]webui.Viewer, error) {
+	st := o.get()
+	if st.ServerToken == "" {
+		return nil, nil
+	}
+	out := []webui.Viewer{{ID: strconv.FormatInt(st.OwnerID, 10), Name: st.OwnerUsername}}
+	home, err := o.tv.HomeUsers(ctx, st.ServerToken)
+	for id, name := range home {
+		if id != st.OwnerID {
+			out = append(out, webui.Viewer{ID: strconv.FormatInt(id, 10), Name: name})
+		} else if name != "" {
+			out[0].Name = name
+		}
+	}
+	sort.Slice(out[1:], func(i, j int) bool { return strings.ToLower(out[i+1].Name) < strings.ToLower(out[j+1].Name) })
+	return out, err
+}
+
+// viewer is the account a token belongs to; the server token is the owner.
+func (o *owner) viewer(ctx context.Context, token string) int64 {
+	st := o.get()
+	if token == st.ServerToken {
+		return st.OwnerID
+	}
+	if id, err := o.tv.UserID(ctx, token); err == nil {
+		return id
+	}
+	return 0
+}
+
+// confirmServerToken waits for plex.tv to accept the server token. A real
+// PMS sees 403 for a few seconds after claiming, then 200.
+func confirmServerToken(ctx context.Context, tv *plextv.Client, token string) {
+	var err error
+	for range 20 {
+		if err = tv.CheckServerToken(ctx, token); err == nil {
+			slog.Info("plex.tv accepts the server token")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(3 * time.Second):
+		}
+	}
+	slog.Warn("plex.tv still rejects the server token; Plex apps will say Not authorized", "err", err)
+}

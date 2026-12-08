@@ -22,10 +22,11 @@ func ClientClass(ctx context.Context) compat.Class {
 	return c
 }
 
-// needsResolve: no stream yet, or (with direct play only) a browser opening
-// a title whose current release it cannot play, or an app opening one whose
-// release was narrowed for a browser; never while somebody is streaming the
-// title (its file must not change under a viewer).
+// needsResolve: no stream yet, a release picked before the Versions changed,
+// or (with direct play only) a browser opening a title whose current release
+// it cannot play, or an app opening one whose release was narrowed for a
+// browser; never while somebody is streaming the title (its file must not
+// change under a viewer).
 func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
 	if !m.Remote() || s.Resolve == nil {
 		return false
@@ -33,20 +34,9 @@ func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
 	if m.StreamURL() == "" {
 		return true
 	}
-	class := ClientClass(r.Context())
-	switch {
-	case !s.directPlayOnly():
+	outdated := s.Outdated != nil && s.Outdated(m)
+	if !outdated && !s.wrongForClient(ClientClass(r.Context()), m) {
 		return false
-	case class == compat.Native:
-		// An app gets the Version's own pick back once a browser's
-		// narrower choice is no longer needed.
-		if m.PickedFor() != string(compat.Browser) {
-			return false
-		}
-	default:
-		if ok, _ := compat.Playable(class, m.Info()); ok {
-			return false
-		}
 	}
 	for _, ss := range s.sessions.list() {
 		if ss.MovieID == m.ID {
@@ -54,6 +44,21 @@ func (s *Server) needsResolve(r *http.Request, m *catalog.Movie) bool {
 		}
 	}
 	return true
+}
+
+// wrongForClient: with direct play only, each kind of client gets a release
+// picked for it.
+func (s *Server) wrongForClient(class compat.Class, m *catalog.Movie) bool {
+	if !s.directPlayOnly() {
+		return false
+	}
+	if class == compat.Native {
+		// An app gets the Version's own pick back once a browser's
+		// narrower choice is no longer needed.
+		return m.Pick().Client == string(compat.Browser)
+	}
+	ok, _ := compat.Playable(class, m.Info())
+	return !ok
 }
 
 // browserRemux reports a browser request: with direct play only, browsers

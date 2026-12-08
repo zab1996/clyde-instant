@@ -3,6 +3,7 @@ package rank
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -94,7 +95,7 @@ var (
 	subtitleTagRe      = mustRe(`(?i)\b(?:[a-z]{1,6}subs?|subs?[a-z]{2,8}|vost[a-z]*|nordic)\b|\b(?:[a-z]+[ ._-])?sub(?:s|bed)?(?:[ ._-][a-z]+)?\b`)
 	titleWordRe        = mustRe(`[^\W_]+`)
 	movieEpisodeRe     = mustRe(`(?i)(s\d{2}|e\d{2}|season|episode)`)
-	yearRangeRe        = regexpMust(`\[(\d{4}).*?(\d{4})\]`)
+	yearRangeRe        = regexp.MustCompile(`\[(\d{4}).*?(\d{4})\]`)
 )
 
 const extraAudioBonusCap = 50.0
@@ -147,15 +148,6 @@ func audioLanguages(r *Release, detected []string, reparse AudioLanguageParser) 
 		out = append(out, strings.ToLower(l))
 	}
 	return out
-}
-
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 var maxResRank = map[string]int{"2160p": 4, "4k": 4, "1080p": 3, "1080i": 3, "720p": 2, "576p": 1, "480p": 1, "sd": 1}
@@ -473,31 +465,6 @@ func bitrateScore(kbps float64, resolution string, v Version) float64 {
 	}
 	factor = math.Max(0, math.Min(factor, 1))
 	return math.Pow(factor, 1.5) * 20
-}
-
-func containsInt(xs []int, x int) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
-}
-
-func anyNear(xs []int, x int) bool {
-	for _, y := range xs {
-		if abs(x-y) <= 1 {
-			return true
-		}
-	}
-	return false
-}
-
-func abs(x int) int {
-	if x < 0 {
-		return -x
-	}
-	return x
 }
 
 // Less orders releases as cli_debrid's sort key does:

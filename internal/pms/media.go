@@ -1,0 +1,301 @@
+package pms
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
+	"github.com/zab1996/clyde-instant/internal/lang"
+)
+
+// Movies and episodes as PMS describes them: media, parts and streams.
+
+// itemContainer wraps one movie or episode, naming the library it is in.
+func (s *Server) itemContainer(m *catalog.Movie) *Node {
+	id, title, uuid := moviesSectionID, "Movies", s.sectionUUID()
+	if m.IsEpisode() {
+		id, title, uuid = tvSectionID, "TV Shows", s.tvSectionUUID()
+	}
+	return Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", id),
+		A("librarySectionTitle", title), A("librarySectionUUID", uuid), A("mediaTagPrefix", mediaTagPrefix),
+		A("mediaTagVersion", mediaTagVersion))
+}
+
+// withMarkers adds Skip Intro / Skip Credits ranges when the client asks
+// (includeMarkers=1, sent when playback starts). PMS lists them in
+// timeline order with final="1" only on credits that run to the end.
+func (s *Server) withMarkers(r *http.Request, v *Node, m *catalog.Movie) *Node {
+	if r.URL.Query().Get("includeMarkers") != "1" || s.Markers == nil {
+		return v
+	}
+	for i, mk := range s.Markers(r.Context(), m) {
+		n := N("Marker", "Marker", A("id", childID(m, i+1)), A("type", mk.Type),
+			A("startTimeOffset", mk.StartMs), A("endTimeOffset", mk.EndMs))
+		if mk.Final {
+			n.Set("final", true)
+		}
+		v.Add(n)
+	}
+	return v
+}
+
+func partKey(m *catalog.Movie) string {
+	return fmt.Sprintf("/library/parts/%d/%d/file.%s", m.ID, m.AddedAt, m.Info().Container)
+}
+
+// movieNode renders a movie as PMS does. detail adds what /library/metadata
+// returns beyond list views: streams, summary and part flags.
+func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *Node {
+	mi := m.Info()
+	v := N("Video", "Metadata",
+		A("ratingKey", strconv.Itoa(m.ID)), A("key", fmt.Sprintf("/library/metadata/%d", m.ID)),
+		A("guid", fmt.Sprintf("com.plexapp.agents.themoviedb://%d?lang=en", m.TMDBID)),
+		A("type", "movie"), A("title", m.Title), A("librarySectionTitle", "Movies"),
+		A("librarySectionID", moviesSectionID), A("librarySectionKey", moviesSectionKey),
+		A("year", m.Year), A("duration", mi.DurationMs), A("addedAt", m.AddedAt), A("updatedAt", m.AddedAt))
+	if m.Studio != "" {
+		v.Set("studio", m.Studio)
+	}
+	if m.ContentRating != "" {
+		v.Set("contentRating", m.ContentRating)
+	}
+	if m.Summary != "" {
+		v.Set("summary", m.Summary)
+	}
+	if m.Tagline != "" {
+		v.Set("tagline", m.Tagline)
+	}
+	if m.Released != "" {
+		v.Set("originallyAvailableAt", m.Released)
+	}
+	if hasImage(m, "thumb") {
+		v.Set("thumb", imageURL(m, "thumb"))
+	}
+	if hasImage(m, "art") {
+		v.Set("art", imageURL(m, "art"))
+	}
+
+	v.Add(mediaNode(m, detail, s.directPlayOnly()))
+	if hasImage(m, "thumb") {
+		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
+	}
+	if hasImage(m, "art") {
+		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "background"), A("url", imageURL(m, "art"))))
+	}
+	for i, g := range m.Genres {
+		v.Add(N("Genre", "Genre", A("id", i+1), A("filter", fmt.Sprintf("genre=%d", i+1)), A("tag", g)))
+	}
+	s.watchAttrs(ctx, v, m)
+	if m.IsEpisode() {
+		s.episodeAttrs(v, m)
+	} else if detail && m.TMDBID != 0 {
+		v.Add(N("Guid", "Guid", A("id", fmt.Sprintf("tmdb://%d", m.TMDBID))))
+	}
+	return v
+}
+
+// mediaNode lists the media and, in detail, its streams. hideImageSubs
+// (direct play only) leaves out PGS/VobSub tracks: picking one makes Plex
+// convert the video to burn it in. A downloaded SRT stands in for them.
+func mediaNode(m *catalog.Movie, detail, hideImageSubs bool) *Node {
+	mi := m.Info()
+	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs), A("bitrate", mi.BitrateK),
+		A("container", mi.Container))
+	if vs := mi.Video(); vs != nil {
+		media.Set("width", vs.Width).Set("height", vs.Height).Set("videoCodec", vs.Codec).
+			Set("videoResolution", resolutionLabel(vs.Width, vs.Height)).Set("videoFrameRate", frameRateLabel(vs.FrameRate)).
+			Set("aspectRatio", aspect(vs.Width, vs.Height))
+		if vs.Profile != "" {
+			media.Set("videoProfile", vs.Profile)
+		}
+	}
+	if as := mi.Audio(); as != nil {
+		media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+	}
+	part := N("Part", "Part", A("id", m.ID), A("key", partKey(m)), A("duration", mi.DurationMs),
+		A("file", partFileName(m, mi)), A("size", mi.Size), A("container", mi.Container))
+	if vs := mi.Video(); vs != nil && vs.Profile != "" {
+		part.Set("videoProfile", vs.Profile)
+	}
+	if detail {
+		part.Set("accessible", true).Set("exists", true)
+		audioSelected := false
+		for i, st := range mi.Streams {
+			if hideImageSubs && st.Type == 3 && compat.ImageSubtitle(st.Codec) {
+				continue
+			}
+			selected := st.Type == 2 && !audioSelected
+			audioSelected = audioSelected || selected
+			part.Add(streamNode(childID(m, i+1), st, mi.BitrateK, selected))
+		}
+		for k, sc := range m.Sidecars() {
+			if k >= maxSidecars {
+				break
+			}
+			part.Add(sidecarNode(m, k, sc))
+		}
+	}
+	return media.Add(part)
+}
+
+// childID numbers an item's streams and markers. Plex Web is JavaScript,
+// where numbers above 2^53 lose their last digits: an episode's key times a
+// hundred would give all its streams one id. Cutting the key to 45 bits keeps
+// the result exact; films' keys fit as they are.
+func childID(m *catalog.Movie, n int) int { return m.ID%(1<<45)*100 + n }
+
+// Sidecar subtitles are numbered after the embedded tracks: 80 + k. The
+// address they are fetched from is text, so it keeps the whole item key.
+const (
+	sidecarBase = 80
+	maxSidecars = 19
+)
+
+func sidecarKey(m *catalog.Movie, k int) string {
+	return fmt.Sprintf("/library/streams/%d", m.ID*100+sidecarBase+k)
+}
+
+// sidecarNode is an external subtitle the way PMS lists a .srt beside a
+// file: no index, a key to fetch it from, codec and format srt.
+func sidecarNode(m *catalog.Movie, k int, sc catalog.Sidecar) *Node {
+	title := sc.Name + " (SRT External)"
+	if sc.HI {
+		title = sc.Name + " SDH (SRT External)"
+	}
+	n := N("Stream", "Stream", A("id", childID(m, sidecarBase+k)), A("streamType", 3), A("codec", "srt"), A("format", "srt"),
+		A("key", sidecarKey(m, k)), A("languageCode", sc.Code2), A("language", sc.Name),
+		A("languageTag", sc.Language), A("displayTitle", title), A("extendedDisplayTitle", title+" · "+sc.Provider),
+		A("title", sc.Provider))
+	if sc.HI {
+		n.Set("hearingImpaired", true)
+	}
+	if sc.Selected {
+		n.Set("selected", true)
+	}
+	return n
+}
+
+func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {
+	n := N("Stream", "Stream", A("id", id), A("streamType", st.Type), A("codec", st.Codec), A("index", st.Index))
+	name := languageName(st.Language)
+	if st.Language != "" && st.Language != "und" {
+		n.Set("languageCode", st.Language).Set("language", name)
+	}
+	switch st.Type {
+	case 1:
+		title := fmt.Sprintf("%s (%s)", resolutionName(st.Width, st.Height), strings.ToUpper(codecLabel(st.Codec)))
+		n.Set("bitrate", bitrateK).Set("width", st.Width).Set("height", st.Height).
+			Set("codedWidth", st.Width).Set("codedHeight", st.Height).Set("frameRate", st.FrameRate).
+			Set("bitDepth", st.BitDepth).Set("level", st.Level).Set("scanType", "progressive").
+			Set("displayTitle", title).Set("extendedDisplayTitle", title)
+		if st.Profile != "" {
+			n.Set("profile", st.Profile)
+		}
+	case 2:
+		title := fmt.Sprintf("%s (%s %s)", orUnknown(name), strings.ToUpper(st.Codec), channelLabel(st.Channels))
+		n.Set("channels", st.Channels).Set("samplingRate", st.SampleRate).Set("selected", selected).
+			Set("displayTitle", title).Set("extendedDisplayTitle", title)
+	case 3:
+		n.Set("displayTitle", orUnknown(name)).Set("extendedDisplayTitle", orUnknown(name))
+	}
+	return n
+}
+
+// resolutionLabel names a resolution the way PMS does: scope films
+// (1920x800) still count as 1080 because width decides as well.
+func resolutionLabel(w, h int) string {
+	switch {
+	case h >= 2000 || w >= 3800:
+		return "4k"
+	case h >= 1000 || w >= 1900:
+		return "1080"
+	case h >= 700 || w >= 1200:
+		return "720"
+	case h >= 560:
+		return "576"
+	case h >= 470:
+		return "480"
+	}
+	return "sd"
+}
+
+// resolutionName is the label as people read it: 4K, 1080p, SD.
+func resolutionName(w, h int) string {
+	switch l := resolutionLabel(w, h); l {
+	case "4k", "sd":
+		return strings.ToUpper(l)
+	default:
+		return l + "p"
+	}
+}
+
+func frameRateLabel(fps float64) string {
+	switch {
+	case fps > 49:
+		return "60p"
+	case fps > 29.5:
+		return "30p"
+	case fps > 24.5:
+		return "PAL"
+	case fps > 0:
+		return "24p"
+	}
+	return ""
+}
+
+func aspect(w, h int) float64 {
+	if h == 0 {
+		return 0
+	}
+	return float64(int(float64(w)/float64(h)*100+0.5)) / 100
+}
+
+func codecLabel(c string) string {
+	switch c {
+	case "h264":
+		return "H.264"
+	case "hevc":
+		return "HEVC"
+	}
+	return c
+}
+
+func channelLabel(ch int) string {
+	switch ch {
+	case 1:
+		return "Mono"
+	case 2:
+		return "Stereo"
+	case 6:
+		return "5.1"
+	case 8:
+		return "7.1"
+	}
+	return strconv.Itoa(ch) + "ch"
+}
+
+func languageName(code string) string {
+	if l, ok := lang.Find(code); ok {
+		return l.Name
+	}
+	return code
+}
+
+func orUnknown(s string) string {
+	if s == "" || s == "und" {
+		return "Unknown"
+	}
+	return s
+}
+
+func partFileName(m *catalog.Movie, mi *catalog.MediaInfo) string {
+	if !m.Remote() {
+		return filepath.Base(m.File)
+	}
+	return fmt.Sprintf("%s (%d).%s", m.Title, m.Year, mi.Container)
+}

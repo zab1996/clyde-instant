@@ -15,40 +15,67 @@ import (
 // first use (keys encode the TMDB ids, so any can be rebuilt).
 type tvState struct {
 	mu       sync.Mutex
-	shows    map[int]*catalog.Show    // by TMDB id
-	episodes map[int][]*catalog.Movie // by season key
+	shows    map[int]cachedShow     // by TMDB id
+	episodes map[int]cachedEpisodes // by season key
 	rows     map[string]cachedRow
 	fetching map[int]chan struct{} // season key -> in-flight fetch
 }
 
+// tvTTL is how long a show and its episodes are kept before they are looked
+// up again: an airing show gains episodes while the server runs. The TMDB
+// client's disk cache decides how often TMDB itself is asked.
+const tvTTL = time.Hour
+
+// retryAfter is when a failed refresh is tried again.
+const retryAfter = 5 * time.Minute
+
+type cachedShow struct {
+	show *catalog.Show
+	at   time.Time
+}
+
+type cachedEpisodes struct {
+	list []*catalog.Movie
+	at   time.Time
+}
+
 func (l *Library) tv() *tvState {
 	l.tvOnce.Do(func() {
-		l.tvs = &tvState{shows: map[int]*catalog.Show{}, episodes: map[int][]*catalog.Movie{},
+		l.tvs = &tvState{shows: map[int]cachedShow{}, episodes: map[int]cachedEpisodes{},
 			rows: map[string]cachedRow{}, fetching: map[int]chan struct{}{}}
 	})
 	return l.tvs
 }
 
-// Show returns a series by TMDB id, fetching it the first time.
+// Show returns a series by TMDB id, looking it up when it is not known or
+// its details are old. The old ones are kept when TMDB cannot be asked.
 func (l *Library) Show(ctx context.Context, tmdbID int) *catalog.Show {
 	tv := l.tv()
 	tv.mu.Lock()
-	s := tv.shows[tmdbID]
+	known := tv.shows[tmdbID]
 	tv.mu.Unlock()
-	if s != nil {
-		return s
+	if known.show != nil && time.Since(known.at) < tvTTL {
+		return known.show
 	}
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer cancel()
 	t, err := l.TMDB.Show(lctx, tmdbID)
 	if err != nil {
 		slog.Warn("tmdb show lookup failed", "tmdb", tmdbID, "err", err)
-		return nil
+		if known.show != nil {
+			tv.mu.Lock()
+			tv.shows[tmdbID] = cachedShow{known.show, time.Now().Add(retryAfter - tvTTL)}
+			tv.mu.Unlock()
+		}
+		return known.show
 	}
-	s = &catalog.Show{ID: catalog.ShowKey(t.ID), TMDBID: t.ID, IMDbID: t.ExternalIDs.IMDbID, TVDBID: t.ExternalIDs.TVDBID,
+	s := &catalog.Show{ID: catalog.ShowKey(t.ID), TMDBID: t.ID, IMDbID: t.ExternalIDs.IMDbID, TVDBID: t.ExternalIDs.TVDBID,
 		Title: t.Name, Year: t.Year(), Summary: t.Overview, Released: t.FirstAirDate, Genres: t.GenreNames(),
 		OriginalLanguage: t.OriginalLanguage, PosterPath: t.PosterPath, ArtPath: t.BackdropPath,
 		Runtime: t.Runtime(), AddedAt: time.Now().Unix()}
+	if known.show != nil {
+		s.AddedAt = known.show.AddedAt // part of the artwork's address
+	}
 	if len(t.Networks) > 0 {
 		s.Studio = t.Networks[0].Name
 	}
@@ -71,25 +98,28 @@ func (l *Library) Show(ctx context.Context, tmdbID int) *catalog.Show {
 			Poster: se.PosterPath, Episodes: se.EpisodeCount})
 	}
 	tv.mu.Lock()
-	if existing := tv.shows[tmdbID]; existing != nil {
-		s = existing
+	if other := tv.shows[tmdbID]; other.show != known.show {
+		s = other.show // looked up meanwhile by another request
 	} else {
-		tv.shows[tmdbID] = s
+		tv.shows[tmdbID] = cachedShow{s, time.Now()}
 	}
 	tv.mu.Unlock()
 	return s
 }
 
-// Episodes returns a season's aired episodes as playable items, fetching
-// the season from TMDB the first time.
+// Episodes returns a season's aired episodes as playable items, looked up
+// when not known or old. An episode that has a release keeps its item: it
+// may be playing.
 func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*catalog.Movie {
 	tv := l.tv()
 	key := catalog.SeasonKey(s.TMDBID, season)
+	var known cachedEpisodes
 	for {
 		tv.mu.Lock()
-		if eps, ok := tv.episodes[key]; ok {
+		known = tv.episodes[key]
+		if known.list != nil && time.Since(known.at) < tvTTL {
 			tv.mu.Unlock()
-			return eps
+			return known.list
 		}
 		wait, busy := tv.fetching[key]
 		if !busy {
@@ -105,10 +135,25 @@ func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*
 			return nil
 		}
 	}
-	eps := l.fetchEpisodes(ctx, s, season)
+	eps, at := l.fetchEpisodes(ctx, s, season), time.Now()
+	if eps == nil {
+		eps, at = known.list, at.Add(retryAfter-tvTTL)
+	} else {
+		playing := map[int]*catalog.Movie{}
+		for _, m := range known.list {
+			if m.StreamURL() != "" {
+				playing[m.ID] = m
+			}
+		}
+		for i, m := range eps {
+			if old := playing[m.ID]; old != nil {
+				eps[i] = old
+			}
+		}
+	}
 	tv.mu.Lock()
 	if eps != nil {
-		tv.episodes[key] = eps
+		tv.episodes[key] = cachedEpisodes{eps, at}
 	}
 	close(tv.fetching[key])
 	delete(tv.fetching, key)
@@ -117,6 +162,9 @@ func (l *Library) Episodes(ctx context.Context, s *catalog.Show, season int) []*
 }
 
 func (l *Library) fetchEpisodes(ctx context.Context, s *catalog.Show, season int) []*catalog.Movie {
+	// Detached: someone leaving the page must not waste the lookup.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
 	t, err := l.TMDB.Season(ctx, s.TMDBID, season)
 	if err != nil {
 		slog.Warn("tmdb season lookup failed", "show", s.Title, "season", season, "err", err)
@@ -164,22 +212,10 @@ func (l *Library) Episode(ctx context.Context, id int) *catalog.Movie {
 	return nil
 }
 
-func (l *Library) shows(ctx context.Context, ids []int) []*catalog.Show {
-	out := make([]*catalog.Show, len(ids))
-	sem := make(chan struct{}, fetchWorkers)
-	var wg sync.WaitGroup
-	for i, id := range ids {
-		wg.Add(1)
-		go func(i, id int) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			out[i] = l.Show(ctx, id)
-		}(i, id)
-	}
-	wg.Wait()
+// Shows resolves TMDB ids to the series to show in Plex.
+func (l *Library) Shows(ctx context.Context, ids []int) []*catalog.Show {
 	var kept []*catalog.Show
-	for _, s := range out {
+	for _, s := range inParallel(ids, func(id int) *catalog.Show { return l.Show(ctx, id) }) {
 		// Without an IMDb id nothing can be searched; without a season
 		// nothing has aired.
 		if s != nil && s.IMDbID != "" && len(s.Seasons) > 0 {
@@ -220,7 +256,7 @@ func (l *Library) showRow(ctx context.Context, name string, fetch func(context.C
 			tv.mu.Unlock()
 		}
 	}
-	return l.shows(ctx, cr.ids)
+	return l.Shows(ctx, cr.ids)
 }
 
 // AllShows is the TV library: trending then popular (the whole catalogue
@@ -253,5 +289,5 @@ func (l *Library) SearchShows(ctx context.Context, q string) []*catalog.Show {
 	if len(ids) > 10 {
 		ids = ids[:10]
 	}
-	return l.shows(ctx, ids)
+	return l.Shows(ctx, ids)
 }

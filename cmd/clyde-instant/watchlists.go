@@ -20,7 +20,7 @@ const watchlistTTL = 10 * time.Minute
 // watchlists reads each viewer's own Plex watchlist with the token their
 // app sends, for the "Your Watchlist" rows in Movies and TV Shows.
 type watchlists struct {
-	lib      func() *library.Library
+	lib      *library.Library
 	clientID string
 
 	mu      sync.Mutex
@@ -34,7 +34,7 @@ type viewerList struct {
 	at            time.Time
 }
 
-func newWatchlists(lib func() *library.Library, clientID string) *watchlists {
+func newWatchlists(lib *library.Library, clientID string) *watchlists {
 	return &watchlists{lib: lib, clientID: clientID, byToken: map[string]*viewerList{}}
 }
 
@@ -46,8 +46,7 @@ func tokenKey(t string) string {
 // For returns the viewer's watchlist movies and shows (TMDB details from
 // the library's cache).
 func (w *watchlists) For(ctx context.Context, token string) ([]*catalog.Movie, []*catalog.Show) {
-	lib := w.lib()
-	if lib == nil || token == "" {
+	if token == "" {
 		return nil, nil
 	}
 	k := tokenKey(token)
@@ -74,12 +73,5 @@ func (w *watchlists) For(ctx context.Context, token string) ([]*catalog.Movie, [
 	movieIDs, showIDs := vl.movies, vl.shows
 	vl.mu.Unlock()
 
-	movies := lib.Movies(ctx, movieIDs)
-	var shows []*catalog.Show
-	for _, id := range showIDs {
-		if sh := lib.Show(ctx, id); sh != nil {
-			shows = append(shows, sh)
-		}
-	}
-	return movies, shows
+	return w.lib.Playable(ctx, movieIDs), w.lib.Shows(ctx, showIDs)
 }

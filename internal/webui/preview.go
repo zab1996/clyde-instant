@@ -83,9 +83,14 @@ func (p *previewApp) Record(id int) (resolve.Record, bool) {
 }
 func (p *previewApp) Versions() (map[string]rank.Version, string) { return p.versions, p.active }
 func (p *previewApp) SaveVersion(n string, v rank.Version) error  { p.versions[n] = v; return nil }
-func (p *previewApp) DeleteVersion(n string) error                { delete(p.versions, n); return nil }
-func (p *previewApp) SetActiveVersion(n string) error             { p.active = n; return nil }
-func (p *previewApp) Library() *library.Library                   { return p.lib }
+func (p *previewApp) RenameVersion(from, to string, v rank.Version) error {
+	delete(p.versions, from)
+	p.versions[to] = v
+	return nil
+}
+func (p *previewApp) DeleteVersion(n string) error    { delete(p.versions, n); return nil }
+func (p *previewApp) SetActiveVersion(n string) error { p.active = n; return nil }
+func (p *previewApp) Library() *library.Library       { return p.lib }
 func (p *previewApp) Resolve(context.Context, *catalog.Movie) error {
 	return nil
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -57,7 +59,7 @@ func (u *usenetSource) seasonSearch(ctx context.Context, ix config.Indexer, m re
 		return nil, err
 	}
 	u.smu.Lock()
-	if u.seasons == nil || len(u.seasons) > 500 {
+	if len(u.seasons) > 500 {
 		u.seasons = map[string]seasonHit{}
 	}
 	u.seasons[k] = seasonHit{rs, time.Now()}
@@ -70,23 +72,24 @@ func newUsenetSource(ctx context.Context, cfg *config.Store) (*usenetSource, err
 	if err != nil {
 		return nil, err
 	}
-	u := &usenetSource{cfg: cfg, pool: usenet.NewPool(articleCacheBytes), srv: srv}
+	u := &usenetSource{cfg: cfg, pool: usenet.NewPool(articleCacheBytes), srv: srv, seasons: map[string]seasonHit{}}
+	// Never a reason not to start: the settings page is where it gets fixed.
 	if err := u.pool.Configure(ctx, cfg.Get().Usenet, cfg.Get().UsenetMode); err != nil {
-		return nil, err
+		slog.Warn("usenet providers", "err", err)
 	}
 	st := cfg.Get().Storage
 	if err := u.pool.ConfigureCache(st.CacheDir, st.CacheMaxGB); err != nil {
-		slogWarn("usenet disk cache", err)
+		slog.Warn("usenet disk cache", "err", err)
 	}
 	cfg.OnChange(func(old, cur config.Config) {
 		if old.Storage.CacheDir != cur.Storage.CacheDir || old.Storage.CacheMaxGB != cur.Storage.CacheMaxGB {
 			if err := u.pool.ConfigureCache(cur.Storage.CacheDir, cur.Storage.CacheMaxGB); err != nil {
-				slogWarn("usenet disk cache", err)
+				slog.Warn("usenet disk cache", "err", err)
 			}
 		}
-		if fmt.Sprint(old.Usenet) != fmt.Sprint(cur.Usenet) || old.UsenetMode != cur.UsenetMode {
+		if !slices.Equal(old.Usenet, cur.Usenet) || old.UsenetMode != cur.UsenetMode {
 			if err := u.pool.Configure(ctx, cur.Usenet, cur.UsenetMode); err != nil {
-				slogWarn("usenet providers", err)
+				slog.Warn("usenet providers", "err", err)
 			}
 		}
 	})
@@ -199,13 +202,23 @@ func (u *usenetSource) Open(ctx context.Context, res scrape.Result) (*resolve.Re
 }
 
 // registerIndexers puts every indexer under the request budget: one search
-// every two seconds at most, and its daily limit when one is set.
-func registerIndexers(ixs []config.Indexer) {
+// every two seconds at most, and its daily limit when one is set. One whose
+// key or address changed since old is asked again at once, not after the pause
+// the old key earned it.
+func registerIndexers(old, ixs []config.Indexer) {
+	was := map[string]config.Indexer{}
+	for _, ix := range old {
+		was[ix.ID] = ix
+	}
 	for _, ix := range ixs {
 		u, err := url.Parse(ix.URL)
-		if err != nil || u.Hostname() == "" {
+		if err != nil || u.Host == "" {
 			continue
 		}
-		budget.Default.Register(newznab.ServiceName(ix), budget.Rule{PerSecond: 0.5, Burst: 3, Daily: ix.DailyLimit}, u.Hostname())
+		// host:port: local indexer managers share an address with scrapers.
+		s := budget.Default.Register(newznab.ServiceName(ix), budget.Rule{PerSecond: 0.5, Burst: 3, Daily: ix.DailyLimit}, u.Host)
+		if o, ok := was[ix.ID]; ok && (o.APIKey != ix.APIKey || o.URL != ix.URL) {
+			s.Resume()
+		}
 	}
 }

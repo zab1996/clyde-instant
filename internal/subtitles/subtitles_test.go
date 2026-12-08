@@ -13,6 +13,8 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/config"
 	"golang.org/x/text/encoding/charmap"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 const srt = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nThere\n\n3\n00:00:05,000 --> 00:00:06,000\nCafé\n"
@@ -25,7 +27,7 @@ type fakeProvider struct {
 }
 
 func (f *fakeProvider) Name() string { return f.name }
-func (f *fakeProvider) Search(_ context.Context, _ Query, l Lang) ([]Candidate, error) {
+func (f *fakeProvider) Search(_ context.Context, _ Query, l lang.Language) ([]Candidate, error) {
 	f.searches++
 	var out []Candidate
 	for _, c := range f.cands {
@@ -37,7 +39,7 @@ func (f *fakeProvider) Search(_ context.Context, _ Query, l Lang) ([]Candidate, 
 }
 
 func cand(provider, release string, data []byte, err error, fetches *int) Candidate {
-	en, _ := Find("en")
+	en, _ := lang.Find("en")
 	return Candidate{Provider: provider, Lang: en, Release: release, fetch: func(context.Context) ([]byte, error) {
 		*fetches++
 		return data, err
@@ -45,7 +47,7 @@ func cand(provider, release string, data []byte, err error, fetches *int) Candid
 }
 
 func TestRankPrefersTheSameRelease(t *testing.T) {
-	en, _ := Find("en")
+	en, _ := lang.Find("en")
 	cs := []Candidate{
 		{Release: "Dune.Part.Two.2024.720p.HDTV.x264-OTHER", Lang: en, Downloads: 90000},
 		{Release: "Dune.Part.Two.2024.1080p.WEB-DL.DDP5.1.H.264-FLUX", Lang: en, Downloads: 10},
@@ -163,7 +165,7 @@ func TestOpenSubtitlesAPI(t *testing.T) {
 	}))
 	defer srv.Close()
 	o := &OpenSubtitles{Key: "KEY", Base: srv.URL}
-	en, _ := Find("en")
+	en, _ := lang.Find("en")
 	cs, err := o.Search(context.Background(), Query{IMDbID: "tt0903747", Season: 1, Episode: 2}, en)
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("got %+v, %v (the other episode must be dropped)", cs, err)
@@ -193,7 +195,7 @@ func TestSubDLAPI(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := &SubDL{Key: "k", Base: srv.URL + "/api/v1", Download: srv.URL}
-	en, _ := Find("en")
+	en, _ := lang.Find("en")
 	cs, err := s.Search(context.Background(), Query{IMDbID: "tt1375666"}, en)
 	if err != nil || len(cs) != 1 {
 		t.Fatalf("got %+v, %v", cs, err)

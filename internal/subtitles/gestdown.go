@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // Gestdown (api.gestdown.info) serves Addic7ed's TV subtitles without its
@@ -25,18 +27,7 @@ func (g *Gestdown) base() string {
 	return "https://api.gestdown.info"
 }
 
-// gestdownLang is the ISO 639-3 code Gestdown takes (fra, deu: the
-// terminology codes, not 639-2/B).
-func gestdownLang(l Lang) string {
-	for t, b := range alt2 {
-		if b == l.Code2 && len(t) == 3 && t != "nob" && t != "nno" {
-			return t
-		}
-	}
-	return l.Code2
-}
-
-func (g *Gestdown) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, error) {
+func (g *Gestdown) Search(ctx context.Context, q Query, l lang.Language) ([]Candidate, error) {
 	if !q.IsEpisode() {
 		return nil, nil
 	}
@@ -74,7 +65,7 @@ func (g *Gestdown) Search(ctx context.Context, q Query, lang Lang) ([]Candidate,
 	if showID == "" {
 		return nil, nil
 	}
-	body, status, err = get(ctx, fmt.Sprintf("%s/subtitles/get/%s/%d/%d/%s", g.base(), url.PathEscape(showID), q.Season, q.Episode, gestdownLang(lang)), hdr)
+	body, status, err = get(ctx, fmt.Sprintf("%s/subtitles/get/%s/%d/%d/%s", g.base(), url.PathEscape(showID), q.Season, q.Episode, l.Terminology()), hdr)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +94,7 @@ func (g *Gestdown) Search(ctx context.Context, q Query, lang Lang) ([]Candidate,
 			continue
 		}
 		link := g.base() + s.DownloadURI
-		out = append(out, Candidate{Provider: g.Name(), ID: s.ID, Lang: lang, Release: s.Version, HI: s.HI, Downloads: s.Downloads,
+		out = append(out, Candidate{Provider: g.Name(), ID: s.ID, Lang: l, Release: s.Version, HI: s.HI, Downloads: s.Downloads,
 			fetch: func(ctx context.Context) ([]byte, error) {
 				data, status, err := get(ctx, link, nil)
 				if err == nil && status != http.StatusOK {

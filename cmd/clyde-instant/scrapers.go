@@ -38,3 +38,25 @@ func buildSources(list []config.Scraper) []scrape.Source {
 	}
 	return out
 }
+
+// renamed reports whether a scraper or indexer got another name.
+func renamed(old, cur config.Config) bool {
+	names := map[string]string{}
+	for _, x := range old.ScraperList() {
+		names["s"+x.ID] = x.Name
+	}
+	for _, x := range old.Indexers {
+		names["i"+x.ID] = x.Name
+	}
+	for _, x := range cur.ScraperList() {
+		if n, ok := names["s"+x.ID]; ok && n != x.Name {
+			return true
+		}
+	}
+	for _, x := range cur.Indexers {
+		if n, ok := names["i"+x.ID]; ok && n != x.Name {
+			return true
+		}
+	}
+	return false
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/scrape"
@@ -68,7 +69,7 @@ func TestSearchIsCached(t *testing.T) {
 	if _, err := r.Resolve(context.Background(), m, "Another Version", v); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Again(context.Background(), m, "1080p", v, title); err != nil {
+	if _, err := r.Again(context.Background(), m, "1080p", v, "", title); err != nil {
 		t.Fatal(err)
 	}
 	if u.searches != 1 {
@@ -118,7 +119,7 @@ func TestOptionsNarrowTheRanking(t *testing.T) {
 	if rec := r.Records()[0]; rec.Client != "browser" || rec.TopPick != best || !strings.Contains(rec.TopPickWhy, "DTS") {
 		t.Fatalf("record should say the Version's top pick and why: %+v", rec)
 	}
-	r.Forget(m, "1080p (browser)")
+	r.ForgetPicks()
 	opts.Exclude[browser] = true
 	got, err = r.ResolveWith(context.Background(), m, "1080p", v, opts)
 	if err != nil || got.Release != other {
@@ -183,5 +184,27 @@ func TestFallbackVersion(t *testing.T) {
 	}
 	if _, _, err := r.ResolveFallback(context.Background(), m, "loop A", versions["loop A"], lookup, Options{}); err == nil {
 		t.Fatal("a loop of Versions with nothing playable must end in an error")
+	}
+}
+
+// slowUsenet answers after the torrent scrapers have.
+type slowUsenet struct{ *fakeUsenet }
+
+func (s slowUsenet) Search(ctx context.Context, m Movie) ([]scrape.Result, error) {
+	time.Sleep(30 * time.Millisecond)
+	return s.fakeUsenet.Search(ctx, m)
+}
+
+// A season pack is opened for the wanted episode, also when the indexers
+// answer last: without it the pack's largest file would play.
+func TestUsenetResultsCarryTheEpisode(t *testing.T) {
+	r := New(scrape.NewTorrentio(), nil, rank.Settings{})
+	r.Usenet = slowUsenet{&fakeUsenet{results: []scrape.Result{{Title: "Show.S02.1080p.WEB-DL", NZBURL: "u"}}}}
+	_, nzbs, _, err := r.search(context.Background(), Movie{IMDbID: "tt1", Title: "Show", Season: 2, Episode: 3, Absolute: 15})
+	if err != nil || len(nzbs) != 1 {
+		t.Fatalf("%v, %v", nzbs, err)
+	}
+	if n := nzbs[0]; n.Season != 2 || n.Episode != 3 || n.Absolute != 15 {
+		t.Errorf("result is for S%02dE%02d (%d), want S02E03 (15)", n.Season, n.Episode, n.Absolute)
 	}
 }

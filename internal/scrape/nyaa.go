@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/redact"
 )
 
 // NyaaURL is nyaa.si, the main index of anime torrents.
@@ -24,7 +26,7 @@ func (c *Client) Nyaa(ctx context.Context, query string) ([]Result, error) {
 	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("nyaa: %w", redact.Err(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -75,3 +77,13 @@ func nyaaSize(s string) float64 {
 	}
 	return 0
 }
+
+// NyaaSource is nyaa.si as a configured scraper. It answers anime searches
+// only (the resolver asks it by absolute episode number), so Search is empty.
+type NyaaSource struct {
+	*Client
+	Instance string
+}
+
+func (n NyaaSource) Name() string                                    { return n.Instance }
+func (n NyaaSource) Search(context.Context, Query) ([]Result, error) { return nil, nil }

@@ -76,11 +76,19 @@ func (p *Pool) Configure(ctx context.Context, providers []config.UsenetProvider,
 	})
 	var next *nntppool.Client
 	if len(list) > 0 {
+		// nntppool refuses a setup without a main provider and two providers
+		// of one name; neither is a reason to stream nothing.
+		allBackfill := list[0].Backfill // main providers sort first
+		names := map[string]bool{}
 		var cfgs []nntppool.Provider
 		for _, pr := range list {
+			for base, n := pr.Name, 2; names[pr.Name]; n++ {
+				pr.Name = fmt.Sprintf("%s (%d)", base, n)
+			}
+			names[pr.Name] = true
 			addr := net.JoinHostPort(pr.Host, strconv.Itoa(pr.Port))
 			c := nntppool.Provider{Host: addr, Name: pr.Name, Connections: pr.Connections,
-				Auth: nntppool.Auth{Username: pr.Username, Password: pr.Password}, Backup: pr.Backfill}
+				Auth: nntppool.Auth{Username: pr.Username, Password: pr.Password}, Backup: pr.Backfill && !allBackfill}
 			if pr.TLS {
 				c.TLSConfig = &tls.Config{ServerName: pr.Host, ClientSessionCache: tls.NewLRUClientSessionCache(0)}
 			}

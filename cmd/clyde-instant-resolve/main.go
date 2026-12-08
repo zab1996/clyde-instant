@@ -5,16 +5,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/debrid"
+	"github.com/zab1996/clyde-instant/internal/fsutil"
 	"github.com/zab1996/clyde-instant/internal/rank"
 	"github.com/zab1996/clyde-instant/internal/resolve"
 	"github.com/zab1996/clyde-instant/internal/scrape"
@@ -22,17 +24,16 @@ import (
 )
 
 func main() {
-	secretsPath := flag.String("secrets", "data/secrets.json", "API keys file")
-	versionsPath := flag.String("versions", "data/versions.json", "cli_debrid Versions (Scraping.versions)")
+	dataDir := flag.String("data", "data", "data folder of the server: its keys (config.json) and Versions are used")
 	version := flag.String("version", "1080p", "Version name")
 	tmdbID := flag.Int("tmdb", 0, "TMDB movie id")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
 
-	var secrets map[string]string
-	mustJSON(*secretsPath, &secrets)
+	var cfg config.Config
+	mustJSON(filepath.Join(*dataDir, "config.json"), &cfg)
 	var versions map[string]rank.Version
-	mustJSON(*versionsPath, &versions)
+	mustJSON(filepath.Join(*dataDir, "versions.json"), &versions)
 	v, ok := versions[*version]
 	if !ok {
 		fail("unknown version %q", *version)
@@ -40,15 +41,15 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	m, err := tmdb.New(secrets["tmdb"]).Movie(ctx, *tmdbID)
+	m, err := tmdb.New(cfg.Keys["tmdb"]).Movie(ctx, *tmdbID)
 	if err != nil {
 		fail("tmdb: %v", err)
 	}
 	var providers []debrid.Provider
-	if k := secrets["torbox"]; k != "" {
+	if k := cfg.Keys["torbox"]; k != "" {
 		providers = append(providers, debrid.NewTorboxClient(k))
 	}
-	if k := secrets["realdebrid"]; k != "" {
+	if k := cfg.Keys["realdebrid"]; k != "" {
 		providers = append(providers, debrid.NewRealDebridClient(k))
 	}
 	r := resolve.New(scrape.NewTorrentio(), providers, rank.Settings{FilterTrash: true, ExactTitlePasses: true})
@@ -82,11 +83,7 @@ func main() {
 }
 
 func mustJSON(path string, v any) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		fail("%v", err)
-	}
-	if err := json.Unmarshal(b, v); err != nil {
+	if err := fsutil.ReadJSON(path, v); err != nil {
 		fail("%s: %v", path, err)
 	}
 }

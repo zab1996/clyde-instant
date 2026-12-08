@@ -2,22 +2,22 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/anime"
-	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/compat"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/debrid"
+	"github.com/zab1996/clyde-instant/internal/fsutil"
 	"github.com/zab1996/clyde-instant/internal/library"
 	"github.com/zab1996/clyde-instant/internal/lru"
 	"github.com/zab1996/clyde-instant/internal/pms"
@@ -44,6 +44,7 @@ type onDemand struct {
 
 	mu       sync.Mutex
 	versions map[string]rank.Version
+	revision int // counts changes of the Versions or the active one
 	settings settings
 
 	imageCache *lru.Cache[image] // posters and art, bounded (imageCacheBytes)
@@ -65,37 +66,16 @@ type image struct {
 	ctype string
 }
 
-func readJSON(path string, v any) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, v)
-}
-
-// writeJSON replaces a file atomically with the given mode.
-func writeJSON(path string, v any, mode os.FileMode) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
 func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versionFlag string, cat *catalog.Catalog) (*onDemand, error) {
 	od := &onDemand{dataDir: dataDir, cfg: cfg, imageCache: lru.New[image](imageCacheBytes), versions: map[string]rank.Version{}}
 	od.subs = newSubtitleHooks(od)
-	if err := readJSON(od.path("versions.json"), &od.versions); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := fsutil.ReadJSON(od.path("versions.json"), &od.versions); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if len(od.versions) == 0 {
 		od.versions["Default"] = rank.Version{"max_resolution": "1080p", "resolution_wanted": "<=", "language_code": "en"}
 	}
-	if err := readJSON(od.path("settings.json"), &od.settings); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := fsutil.ReadJSON(od.path("settings.json"), &od.settings); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	if versionFlag != "" && od.settings.ActiveVersion == "" {
@@ -131,7 +111,8 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 			}
 			t, err := od.tmdb.Movie(ctx, m.TMDBID)
 			if err != nil {
-				return nil, fmt.Errorf("tmdb %d: %w", m.TMDBID, err)
+				slog.Warn("no TMDB details for a title in catalog.json", "title", m.Title, "err", err)
+				continue
 			}
 			full := library.FromTMDB(m.ID, t)
 			m.IMDbID, m.Title, m.Year, m.Runtime = full.IMDbID, full.Title, full.Year, full.Runtime
@@ -148,20 +129,16 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 
 func (od *onDemand) path(name string) string { return filepath.Join(od.dataDir, name) }
 
+// firstName is the first Version by name, "" without any.
 func firstName(m map[string]rank.Version) string {
-	var names []string
-	for n := range m {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	if len(names) == 0 {
+	if len(m) == 0 {
 		return ""
 	}
-	return names[0]
+	return slices.Min(slices.Collect(maps.Keys(m)))
 }
 
 func (od *onDemand) saveSettingsLocked() error {
-	return writeJSON(od.path("settings.json"), od.settings, 0o600)
+	return fsutil.WriteJSON(od.path("settings.json"), od.settings)
 }
 
 // providers builds debrid clients from the current keys.
@@ -176,13 +153,35 @@ func (od *onDemand) providers() []debrid.Provider {
 	return ps
 }
 
-func (od *onDemand) catalog(cat *catalog.Catalog) pms.Library { return od.lib }
-
-func (od *onDemand) activeVersion() (string, rank.Version) {
+// activeVersion is the Version titles are picked with, and the revision of
+// the Versions it was read at.
+func (od *onDemand) activeVersion() (name string, v rank.Version, revision int) {
 	od.mu.Lock()
 	defer od.mu.Unlock()
-	name := od.settings.ActiveVersion
-	return name, od.versions[name]
+	name = od.settings.ActiveVersion
+	return name, od.versions[name], od.revision
+}
+
+func (od *onDemand) version(name string) (rank.Version, bool) {
+	od.mu.Lock()
+	defer od.mu.Unlock()
+	v, ok := od.versions[name]
+	return v, ok
+}
+
+// outdated reports a title whose release was picked before the Versions
+// changed: the same title may now get another.
+func (od *onDemand) outdated(m *catalog.Movie) bool {
+	od.mu.Lock()
+	defer od.mu.Unlock()
+	return m.Pick().Revision != od.revision
+}
+
+// versionsChangedLocked makes every title be picked again when next opened.
+// Searches are cached, so this asks no scraper or indexer.
+func (od *onDemand) versionsChangedLocked() {
+	od.revision++
+	od.resolver.ForgetPicks()
 }
 
 // target is what the resolver searches for: the movie, or for an episode
@@ -205,8 +204,11 @@ func target(m *catalog.Movie) resolve.Movie {
 // giving up (each costs a debrid add and a probe).
 const browserTries = 4
 
+// browserKey keeps a browser's picks apart from the apps' in the resolver.
+const browserKey = " (browser)"
+
 func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
-	name, v := od.activeVersion()
+	name, v, revision := od.activeVersion()
 	if v == nil {
 		return fmt.Errorf("no active Version")
 	}
@@ -217,7 +219,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	probe := func(ctx context.Context, res *resolve.Resolution) *catalog.MediaInfo {
 		info, err := catalog.Probe(ctx, res.URL)
 		if err != nil {
-			slog.Warn("probe of resolved stream failed; using placeholder media", "movie", m.Title, "err", err)
+			slog.Warn("probe of resolved stream failed; using placeholder media", "title", m.DisplayTitle(), "err", err)
 			info = catalog.Placeholder(m.Runtime)
 			info.Placeholder = false
 		}
@@ -231,19 +233,19 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	if browser {
 		// The Version's ranking narrowed to what a browser plays as it is,
 		// each working link probed before it is taken.
-		opts = resolve.Options{Key: " (browser)", MaxAccept: browserTries,
+		opts = resolve.Options{Key: browserKey, MaxAccept: browserTries,
 			Allow: func(title, file string) (bool, string, float64) { return compat.NameAllows(class, title, file) },
 			Accept: func(ctx context.Context, res *resolve.Resolution) error {
 				info := probe(ctx, res)
 				if ok, why := compat.Playable(class, info); !ok {
-					slog.Info("release not playable in a browser as it is; trying the next", "movie", m.Title, "release", res.Release, "why", why)
+					slog.Info("release not playable in a browser as it is; trying the next", "title", m.DisplayTitle(), "release", res.Release, "why", why)
 					return errors.New(why)
 				}
 				probed = info
 				return nil
 			}}
 	}
-	res, used, err := od.resolveWithFallback(ctx, target(m), name, v, opts)
+	res, used, err := od.resolver.ResolveFallback(ctx, target(m), name, v, od.version, opts)
 	if err != nil {
 		if browser {
 			return fmt.Errorf("no release this browser can play directly (direct play only): %w", err)
@@ -251,7 +253,7 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 		return err
 	}
 	if used != name {
-		slog.Info("played with the fallback Version", "title", m.Title, "version", name, "fallback", used)
+		slog.Info("played with the fallback Version", "title", m.DisplayTitle(), "version", name, "fallback", used)
 	}
 	info := probed
 	if info == nil {
@@ -259,23 +261,15 @@ func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
 	}
 	m.SetStream(res.URL, info)
 	m.SetOrigin(res.Release, res.Provider)
-	m.SetPickedFor(map[bool]string{true: string(compat.Browser), false: ""}[browser])
-	od.subs.resolved(m)
-	slog.Info("playing", "movie", m.Title, "release", res.Release, "provider", res.Provider,
-		"container", info.Container, "size", info.Size, "client", map[bool]string{true: "browser", false: "app"}[browser])
-	return nil
-}
-
-// resolveWithFallback resolves with a Version and, when it plays nothing,
-// with its fallback Versions (see resolve.Resolver.ResolveFallback).
-func (od *onDemand) resolveWithFallback(ctx context.Context, m resolve.Movie, name string, v rank.Version, opts resolve.Options) (*resolve.Resolution, string, error) {
-	lookup := func(n string) (rank.Version, bool) {
-		od.mu.Lock()
-		defer od.mu.Unlock()
-		x, ok := od.versions[n]
-		return x, ok
+	pick, client := catalog.Pick{Version: used, Revision: revision}, "app"
+	if browser {
+		pick.Client, client = string(compat.Browser), "browser"
 	}
-	return od.resolver.ResolveFallback(ctx, m, name, v, lookup, opts)
+	m.SetPick(pick)
+	od.subs.resolved(m)
+	slog.Info("ready to play", "title", m.DisplayTitle(), "release", res.Release, "provider", res.Provider,
+		"container", info.Container, "size", info.Size, "client", client)
+	return nil
 }
 
 // refresh is same-release failover: a fresh link for the release already
@@ -286,10 +280,19 @@ func (od *onDemand) refresh(ctx context.Context, m *catalog.Movie) error {
 	if release == "" {
 		return fmt.Errorf("no release recorded")
 	}
-	name, v := od.activeVersion()
+	// The Version and kind of client it was picked for: another Version's
+	// filters may not let this release through at all.
+	pick, optsKey := m.Pick(), ""
+	v, ok := od.version(pick.Version)
+	if !ok {
+		pick.Version, v, _ = od.activeVersion()
+	}
+	if pick.Client == string(compat.Browser) {
+		optsKey = browserKey
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	defer cancel()
-	res, err := od.resolver.Again(ctx, target(m), name, v, release)
+	res, err := od.resolver.Again(ctx, target(m), pick.Version, v, optsKey, release)
 	if err != nil {
 		return err
 	}
@@ -298,7 +301,7 @@ func (od *onDemand) refresh(ctx context.Context, m *catalog.Movie) error {
 	}
 	m.SetStream(res.URL, m.Info())
 	m.SetOrigin(res.Release, res.Provider)
-	slog.Info("failover: fresh link", "movie", m.Title, "release", res.Release, "provider", res.Provider)
+	slog.Info("failover: fresh link", "title", m.DisplayTitle(), "release", res.Release, "provider", res.Provider)
 	return nil
 }
 
@@ -320,108 +323,4 @@ func (od *onDemand) images(ctx context.Context, m *catalog.Movie, kind string) (
 	}
 	od.imageCache.Put(key, image{data, ctype}, int64(len(data)))
 	return data, ctype, nil
-}
-
-// --- webui.App ------------------------------------------------------------
-
-func (od *onDemand) Status(ctx context.Context) webui.Status {
-	st := webui.Status{}
-	if od.status != nil {
-		st = od.status(ctx)
-	}
-	st.ActiveVersion, _ = od.activeVersion()
-	keys := od.Keys()
-	c := od.cfg.Get()
-	usenet := false
-	for _, p := range c.Usenet {
-		usenet = usenet || p.Enabled
-	}
-	st.Providers = []webui.ProviderStatus{{Name: "TorBox", Configured: keys["torbox"]}, {Name: "Real-Debrid", Configured: keys["realdebrid"]},
-		{Name: "Usenet", Configured: usenet}}
-	st.Resolves = len(od.resolver.Records())
-	st.Budget = budget.Default.Stats()
-	return st
-}
-
-func (od *onDemand) Streams() []webui.StreamStatus {
-	if od.streams == nil {
-		return nil
-	}
-	return od.streams()
-}
-
-func (od *onDemand) Records() []resolve.Record                           { return od.resolver.Records() }
-func (od *onDemand) Record(id int) (resolve.Record, bool)                { return od.resolver.Record(id) }
-func (od *onDemand) Library() *library.Library                           { return od.lib }
-func (od *onDemand) Resolve(ctx context.Context, m *catalog.Movie) error { return od.resolve(ctx, m) }
-
-func (od *onDemand) Versions() (map[string]rank.Version, string) {
-	od.mu.Lock()
-	defer od.mu.Unlock()
-	out := make(map[string]rank.Version, len(od.versions))
-	for k, v := range od.versions {
-		out[k] = v
-	}
-	return out, od.settings.ActiveVersion
-}
-
-func (od *onDemand) SaveVersion(name string, v rank.Version) error {
-	if name == "" {
-		return errors.New("a Version needs a name")
-	}
-	od.mu.Lock()
-	defer od.mu.Unlock()
-	od.versions[name] = v
-	return writeJSON(od.path("versions.json"), od.versions, 0o600)
-}
-
-func (od *onDemand) DeleteVersion(name string) error {
-	od.mu.Lock()
-	defer od.mu.Unlock()
-	if name == od.settings.ActiveVersion {
-		return errors.New("the active Version cannot be deleted")
-	}
-	delete(od.versions, name)
-	return writeJSON(od.path("versions.json"), od.versions, 0o600)
-}
-
-func (od *onDemand) SetActiveVersion(name string) error {
-	od.mu.Lock()
-	defer od.mu.Unlock()
-	if _, ok := od.versions[name]; !ok {
-		return fmt.Errorf("no Version %q", name)
-	}
-	od.settings.ActiveVersion = name
-	return od.saveSettingsLocked()
-}
-
-func (od *onDemand) key(name string) string { return od.cfg.Get().Keys[name] }
-
-func (od *onDemand) Keys() map[string]bool {
-	out := map[string]bool{}
-	for k, v := range od.cfg.Get().Keys {
-		out[k] = v != ""
-	}
-	return out
-}
-
-func (od *onDemand) SetKey(name, value string) error {
-	err := od.cfg.Update(func(c *config.Config) error {
-		if value == "" {
-			delete(c.Keys, name)
-		} else {
-			c.Keys[name] = value
-		}
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-	switch name {
-	case "tmdb":
-		od.tmdb.Key = value
-	case "torbox", "realdebrid":
-		od.resolver.SetProviders(od.providers())
-	}
-	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -22,6 +23,10 @@ type playQueue struct {
 	items    []int // ratingKeys
 	selected int   // index into items
 }
+
+// keepQueues is how many play queues are remembered; a client asks again only
+// for the one it is playing.
+const keepQueues = 500
 
 func (pq *playQueue) itemID(i int) int { return pq.id*1000 + i + 1 }
 
@@ -63,6 +68,7 @@ func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
 		pq.items = append(pq.items, it.ID)
 	}
 	s.playQueues[pq.id] = pq
+	delete(s.playQueues, pq.id-keepQueues)
 	s.mu.Unlock()
 	writeNode(w, r, s.playQueueNode(r, pq, items))
 }
@@ -175,9 +181,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureResolved(w, r, m) {
 		return
 	}
-	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", moviesSectionID),
-		A("librarySectionTitle", "Movies"), A("librarySectionUUID", s.sectionUUID()),
-		A("mediaTagPrefix", mediaTagPrefix), A("mediaTagVersion", mediaTagVersion))
+	c := s.itemContainer(m)
 	rs := q.Get("X-Plex-Session-Identifier")
 	if rs == "" {
 		rs = q.Get("session")
@@ -315,8 +319,9 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dur := fmt.Sprintf("PT%.3fS", float64(m.Info().DurationMs)/1000)
+	id := html.EscapeString(url.PathEscape(session)) // the client chose it
 	tmpl := fmt.Sprintf(`<SegmentTemplate timescale="1" duration="%d" initialization="session/%s/$RepresentationID$/header" media="session/%s/$RepresentationID$/$Number$.m4s" startNumber="%d"></SegmentTemplate>`,
-		stream.SegmentSeconds, session, session, int(offset)/stream.SegmentSeconds)
+		stream.SegmentSeconds, id, id, int(offset)/stream.SegmentSeconds)
 	var b strings.Builder
 	fmt.Fprintf(&b, `<?xml version="1.0" encoding="utf-8"?>
 <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011" type="static" mediaPresentationDuration="%s" maxSegmentDuration="PT%dS" minBufferTime="PT%dS">
@@ -337,7 +342,7 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		vs.Width, vs.Height, tmpl, codecsString(as), as.SampleRate, as.Channels)
 	w.Header().Set("Content-Type", "application/dash+xml")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Write([]byte(b.String()))
+	_, _ = w.Write([]byte(b.String()))
 }
 
 func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
@@ -380,10 +385,19 @@ func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(s.countSegment(w, session), r, path)
 }
 
+// pingTranscode is what a paused player sends so its session is kept.
+func (s *Server) pingTranscode(w http.ResponseWriter, r *http.Request) {
+	if id := r.URL.Query().Get("session"); id != "" {
+		s.Streams.Touch(id)
+		s.HLS.Touch(id)
+	}
+	empty(w, r)
+}
+
 func (s *Server) stopTranscode(w http.ResponseWriter, r *http.Request) {
 	if id := r.URL.Query().Get("session"); id != "" {
 		s.Streams.Stop(id)
-		s.HLS.Close(id)
+		s.HLS.Stop(id)
 		s.sessions.stopTranscode(id)
 	}
 	writeNode(w, r, Container(A("size", 0)))
@@ -441,7 +455,7 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-cache")
-	fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"\nsession/%s/base/index.m3u8%s\n",
+	_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"\nsession/%s/base/index.m3u8%s\n",
 		m.Info().BitrateK*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), url.PathEscape(session), tokenQuery(r))
 }
 
@@ -459,7 +473,7 @@ func (s *Server) hlsPath(w http.ResponseWriter, r *http.Request, session, name s
 		}
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-cache")
-		w.Write([]byte(playlist))
+		_, _ = w.Write([]byte(playlist))
 		return
 	}
 	n, err := strconv.Atoi(strings.TrimSuffix(name, ".ts"))
@@ -498,7 +512,7 @@ func (s *Server) ensureResolved(w http.ResponseWriter, r *http.Request, m *catal
 	}
 	if err := s.Resolve(r.Context(), m); err != nil {
 		slog.Warn("resolve failed", "movie", m.Title, "err", err)
-		http.Error(w, "no playable release: "+err.Error(), http.StatusServiceUnavailable)
+		http.Error(w, "no playable release (see Activity on the server's web page)", http.StatusServiceUnavailable)
 		return false
 	}
 	return true

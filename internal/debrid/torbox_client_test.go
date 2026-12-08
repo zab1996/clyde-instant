@@ -7,6 +7,7 @@ package debrid
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseTorboxCheckCachedResponseHashKeyedObject(t *testing.T) {
@@ -133,5 +134,29 @@ func TestParseTorboxTorrentInfoResponseDoesNotExposeRawBody(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "sensitive-account-id") {
 		t.Fatalf("error exposed raw response body: %v", err)
+	}
+}
+
+// Adding a torrent TorBox already has answers with that torrent: it must be
+// told apart from one this server just added, or it would be removed.
+func TestTorboxWasThere(t *testing.T) {
+	c := NewTorboxClient("k")
+	since := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	for added, want := range map[string]bool{
+		"2026-12-08T12:00:01Z":        false,
+		"2026-12-08T12:00:01.123456Z": false,
+		"2026-12-08T11:59:50Z":        false, // clocks differ a little
+		"2026-12-08T12:00:01":         false,
+		"2026-12-08T11:00:00Z":        true,
+		"2026-01-02T03:04:05+00:00":   true,
+		"":                            true, // cannot tell: leave it alone
+		"yesterday":                   true,
+	} {
+		if got := c.WasThere(&TorrentInfo{Added: added}, since); got != want {
+			t.Errorf("added %q: WasThere = %v, want %v", added, got, want)
+		}
+	}
+	if !c.WasThere(nil, since) {
+		t.Error("without info the torrent must be left alone")
 	}
 }

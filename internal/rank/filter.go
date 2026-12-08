@@ -2,13 +2,9 @@ package rank
 
 import (
 	"fmt"
-	"github.com/zab1996/clyde-instant/internal/epmatch"
 	"math"
 	"regexp"
-	"sort"
-	"strconv"
 	"strings"
-	"unicode"
 )
 
 // Port of cli_debrid scraper/functions/filter_results.py:filter_results,
@@ -31,15 +27,6 @@ type FilterQuery struct {
 	// Episode, when set, makes this an episode request: Title is the show,
 	// Runtime the episode's length.
 	Episode *EpisodeTarget
-}
-
-// EpisodeTarget is the episode wanted and how many episodes each season
-// has (for sizing packs per episode).
-type EpisodeTarget struct {
-	Season, Episode int
-	SeasonCounts    map[int]int
-	Anime           bool
-	Absolute        int // anime: episode counted from the start of the show
 }
 
 // Settings are the global Scraping settings filter_results reads.
@@ -81,6 +68,7 @@ type SeasonEpisodeInfo struct {
 var (
 	simpleRe         = regexp.MustCompile(`[^a-z0-9]`)
 	titleWordSplitRe = regexp.MustCompile(`[^a-z0-9]+`)
+	notLetterRe      = regexp.MustCompile(`[^a-z]`)
 	dragonBallWords  = []string{"z", "gt", "super", "kai", "daima", "1986", "1989", "1996", "2009", "2015", "2024"}
 	titleFiller      = map[string]bool{"the": true, "a": true, "an": true, "and": true, "amp": true, "of": true, "in": true, "on": true, "to": true}
 	countryCodeMap   = map[string]string{"gb": "UK", "us": "US", "au": "AU", "ca": "CA", "nz": "NZ"}
@@ -90,150 +78,6 @@ var (
 	titleEndRe       = mustRe(`(?i)(?:^|[\s._-])(?:s\d{1,2}(?:[\s._-]*e\d{1,3})?|season[\s._-]*\d|\d{1,2}x\d{1,3}|(?:19|20)\d{2}|\d{3,4}p)(?=$|[\s._\-\])])`)
 	titleCutRe       = mustRe(`[\s._\-\[\]()]+`)
 )
-
-var adultTerms = []string{
-	"xxx", "porn", "hentai", "brazzers", "playboy", "penthouse",
-	"bangbros", "naughtyamerica", "blacked", "tushy", "vixen", "pornhub",
-	"xvideos", "xhamster", "redtube", "youporn", "eporner", "xnxx", "spankbang",
-	"pornhd", "xmovies", "beeg", "porntrex", "chaturbate", "myfreecams",
-	"cam4", "camsoda", "livejasmin", "streamate", "stripchat", "bongacams",
-	"adultfriendfinder", "fling", "ashleymadison", "seekingarrangement",
-	"onlyfans", "manyvids", "clips4sale", "pornhubpremium", "brazzersnetwork",
-	"realitykings", "mofos", "digitalplayground", "twistys", "evilangel", "kink",
-	"gfrevenge", "puba", "fakehub", "naughtyamerica", "teamskeet", "bangbros",
-	"blacked", "blackedraw", "tushy", "tushyraw", "vixen", "sweetsinner",
-	"sweetheartvideo", "girlsway", "whiteghetto", "devilsfilm", "peternorth",
-	"roccocontent", "julesjordan", "manuelferrara", "legalpornonetwork", "vivid",
-	"wickedpictures", "hustler", "penthouse", "playboy", "playboyplus", "adulttime",
-	"brazzers", "realitykings", "mofos", "digitalplayground", "fakehub",
-}
-
-var adultRe = regexp.MustCompile(`(?i)` + strings.Join(adultTerms, "|"))
-
-// pyFloat formats a float like Python's str(float): 0.8, 1.0, inf.
-func pyFloat(f float64) string {
-	if math.IsInf(f, 1) {
-		return "inf"
-	}
-	s := strconv.FormatFloat(f, 'g', -1, 64)
-	if !strings.ContainsAny(s, ".e") {
-		s += ".0"
-	}
-	return s
-}
-
-// pyIntList formats []int like Python's repr of a list: [1999, 2003].
-func pyIntList(xs []int) string {
-	parts := make([]string, len(xs))
-	for i, x := range xs {
-		parts[i] = strconv.Itoa(x)
-	}
-	return "[" + strings.Join(parts, ", ") + "]"
-}
-
-func isDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !pyDigit(r) {
-			return false
-		}
-	}
-	return true
-}
-
-func titleWords(normalized string) map[string]bool {
-	out := map[string]bool{}
-	for _, w := range titleWordSplitRe.Split(normalized, -1) {
-		if w != "" && !isDigits(w) && !titleFiller[w] {
-			out[w] = true
-		}
-	}
-	return out
-}
-
-func sortedJoin(m map[string]bool) string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sortStrings(keys)
-	return strings.Join(keys, "")
-}
-
-// swapsATitleWord is _swaps_a_title_word.
-func swapsATitleWord(parsed, target string) bool {
-	pw, tw := titleWords(parsed), titleWords(target)
-	if len(pw) == 0 || len(tw) == 0 {
-		return false
-	}
-	letters := regexp.MustCompile(`[^a-z]`)
-	if sortedJoin(pw) == sortedJoin(tw) || letters.ReplaceAllString(parsed, "") == letters.ReplaceAllString(target, "") {
-		return false
-	}
-	unmatched := func(words, others map[string]bool) bool {
-		for w := range words {
-			found := false
-			for o := range others {
-				if w == o || Ratio(w, o) >= 85 {
-					found = true
-					break
-				}
-			}
-			if !found {
-				return true
-			}
-		}
-		return false
-	}
-	return unmatched(pw, tw) && unmatched(tw, pw)
-}
-
-// insertsATitleWord is _inserts_a_title_word.
-func insertsATitleWord(parsed, target string) bool {
-	words := func(s string) []string {
-		var out []string
-		for _, w := range titleWordSplitRe.Split(s, -1) {
-			if w != "" && !titleFiller[w] && !isDigits(w) {
-				out = append(out, w)
-			}
-		}
-		return out
-	}
-	p, t := words(parsed), words(target)
-	if len(t) < 2 || len(p) <= len(t) {
-		return false
-	}
-	var positions []int
-	j := 0
-	for _, w := range t {
-		for j < len(p) && p[j] != w {
-			j++
-		}
-		if j == len(p) {
-			return false
-		}
-		positions = append(positions, j)
-		j++
-	}
-	return positions[len(positions)-1]-positions[0]+1 > len(t)
-}
-
-// titleBeforeMarkers is ptt_parser.title_before_markers.
-func titleBeforeMarkers(title string) string {
-	name := title
-	if m, _ := wrappedRe.FindStringMatch(title); m != nil {
-		name = m.GroupByName("inner").String()
-	}
-	name, _ = leadingTagsRe.Replace(name, "", -1, 1)
-	m, _ := titleEndRe.FindStringMatch(name)
-	if m == nil {
-		return ""
-	}
-	cut, _ := titleCutRe.Replace(string([]rune(name)[:m.Index]), " ", -1, -1)
-	return strings.TrimSpace(cut)
-}
 
 func resolutionValue(res string) int {
 	switch strings.ToLower(res) {
@@ -280,12 +124,6 @@ func calculateBitrate(sizeGB float64, runtimeMinutes int) float64 {
 	bits := sizeGB * 8 * 1024 * 1024 * 1024
 	kbps := (bits / float64(runtimeMinutes*60)) / 1000
 	return pyRound2(kbps)
-}
-
-// pyRound2 is round(x, 2) for the values bitrate and score totals take.
-func pyRound2(x float64) float64 {
-	r, _ := strconv.ParseFloat(strconv.FormatFloat(x, 'f', 2, 64), 64)
-	return r
 }
 
 // Filter applies filter_results' movie checks to each candidate, setting
@@ -422,10 +260,6 @@ func filterOne(c *Candidate, q FilterQuery, v Version, s Settings, st filterStat
 	var mainSort, mainSim float64
 	if nParsed != "" {
 		mainSort = float64(TokenSortRatio(nParsed, st.nq)) / 100
-		mainSim = (mainSet + mainSort) / 2
-	} else {
-		mainSort = mainSet
-		mainSim = mainSet
 	}
 	qLen := len(st.nq)
 	sortPenalty, setPenalty := false, false
@@ -509,8 +343,6 @@ func filterOne(c *Candidate, q FilterQuery, v Version, s Settings, st filterStat
 	if nParen != "" {
 		parenSim = (float64(TokenSetRatio(st.nq, nParen))/100 + float64(TokenSortRatio(st.nq, nParen))/100) / 2
 	}
-	bestSim := max(mainSim, bestAlias, translatedSim, parenSim)
-
 	// Aliases from the metadata source.
 	var apiSims []float64
 	var apiNormalized []string
@@ -550,7 +382,7 @@ func filterOne(c *Candidate, q FilterQuery, v Version, s Settings, st filterStat
 		aliasSims = append(aliasSims, apiSims...)
 		bestAlias = maxOf(aliasSims)
 	}
-	bestSim = max(mainSim, bestAlias, translatedSim, parenSim)
+	bestSim := max(mainSim, bestAlias, translatedSim, parenSim)
 
 	if st.isAnime && bestSim >= threshold {
 		qChars, rChars := runeSet(strings.ReplaceAll(st.nq, ".", "")), runeSet(strings.ReplaceAll(nResult, ".", ""))
@@ -798,290 +630,7 @@ func filterOne(c *Candidate, q FilterQuery, v Version, s Settings, st filterStat
 	return ""
 }
 
-var f1RaceTerms = []string{
-	"race", "grand prix", "round", "fp", "qualifying", "sprint", "testing",
-	"pre-race", "post-race", "pre-qualifying", "post-qualifying", "pre-sprint", "post-sprint",
-	"weekend warm-up", "drivers press conference", "jolyon palmers analysis",
-	"australian grand prix", "chinese grand prix", "japanese grand prix", "bahrain grand prix",
-	"saudi arabian grand prix", "emilia romagna grand prix", "monaco grand prix", "spanish grand prix",
-	"british grand prix", "belgian grand prix", "hungarian grand prix", "miami grand prix",
-	"austrian grand prix", "dutch grand prix", "italian grand prix", "azerbaijan grand prix",
-	"singapore grand prix", "united states grand prix", "mexico grand prix", "sao paulo grand prix",
-	"las vegas grand prix", "qatar grand prix", "abu dhabi grand prix",
-}
-
-type dbSeries struct {
-	name string
-	ids  []string
-}
-
-var dragonBallSeries = []dbSeries{
-	{"daima", []string{"dragon ball daima", "dragonball daima", "dbdaima", "ドラゴンボールdaima", "dragon ball daima 2024", "dragonball daima 2024"}},
-	{"super", []string{"dragon ball super", "dragonball super", "dbs", "ドラゴンボールsuper", "dragon ball super 2015", "dragonball super 2015"}},
-	{"kai", []string{"dragon ball kai", "dragonball kai", "dbkai", "ドラゴンボールkai", "dragon ball kai 2009", "dragonball kai 2009", "dragon ball z kai", "dragonball z kai", "dbz kai"}},
-	{"gt", []string{"dragon ball gt", "dragonball gt", "dbgt", "ドラゴンボールgt", "dragon ball gt 1996", "dragonball gt 1996"}},
-	{"z", []string{"dragon ball z", "dragonball z", "dbz", "ドラゴンボールz", "ドラゴンボールz", "dragon ball z 1989", "dragonball z 1989"}},
-	{"original", []string{"dragon ball", "dragonball", "ドラゴンボール", "dragon ball 1986", "dragonball 1986"}},
-}
-
-// dragonBallMismatch is filter_results' Dragon Ball series check (anime).
-// The ambiguity penalty it applies only changes a value that is not read
-// again, so only the rejection matters.
 // episodeGate keeps a release that holds the wanted episode: that exact
 // episode (or a multi-episode file containing it), a pack of its season,
 // or a complete-series pack. It sets Pack and NumItems. This is a
 // simplified stand-in for cli_debrid's episode path, not a port of it.
-// completeRe is "complete series" in the languages packs are named in.
-var completeRe = regexpMust(`(?i)\b(complete|completa|completo|kompletna|komplett|int[eé]grale|compl[eè]te)\b`)
-
-func episodeGate(c *Candidate, t EpisodeTarget) string {
-	var seasons, episodes []int
-	for _, s := range c.SeasonInfo.Seasons {
-		if n, ok := s.(int); ok {
-			seasons = append(seasons, n)
-		}
-	}
-	for _, e := range c.SeasonInfo.Episodes {
-		if n, ok := e.(int); ok {
-			episodes = append(episodes, n)
-		}
-	}
-	c.NumItems, c.Pack, c.FileMatch = 1, false, false
-	// The scraper pointed at one file: if that file is the episode, the
-	// release is that episode whatever the torrent's name says.
-	if c.File != "" && (epmatch.Is(c.File, t.Season, t.Episode) || (t.Absolute > 0 && epmatch.IsAbsolute(c.File, t.Absolute))) {
-		c.FileMatch = true
-		return ""
-	}
-	if t.Anime && t.Absolute > 0 && containsInt(episodes, t.Absolute) && len(seasons) <= 1 {
-		return "" // absolute numbering: "[Group] Show - 001"
-	}
-	complete := c.Parsed.Complete || completeRe.MatchString(c.Title)
-	switch {
-	case len(seasons) == 0 && len(episodes) == 0:
-		if !complete {
-			return "No season or episode info"
-		}
-		c.Pack, c.NumItems = true, 0
-		for s, n := range t.SeasonCounts {
-			if s > 0 {
-				c.NumItems += n
-			}
-		}
-	case len(seasons) > 0 && !containsInt(seasons, t.Season):
-		return fmt.Sprintf("Season mismatch: %s (wanted %d)", pyIntList(seasons), t.Season)
-	case len(episodes) > 0:
-		if !containsInt(episodes, t.Episode) {
-			return fmt.Sprintf("Episode mismatch: %s (wanted %d)", pyIntList(episodes), t.Episode)
-		}
-		if len(episodes) > 1 {
-			c.Pack, c.NumItems = true, len(episodes)
-		}
-	default: // season pack(s)
-		c.Pack, c.NumItems = true, 0
-		for _, s := range seasons {
-			c.NumItems += t.SeasonCounts[s]
-		}
-	}
-	if c.NumItems < 1 {
-		c.NumItems = 1
-	}
-	return ""
-}
-
-func dragonBallMismatch(nq, nResult, nParsed string) string {
-	qn := strings.TrimSpace(strings.ReplaceAll(nq, ".", " "))
-	rn := strings.TrimSpace(strings.ReplaceAll(nResult, ".", " "))
-	pn := strings.TrimSpace(strings.ReplaceAll(nParsed, ".", " "))
-	querySeries, resultSeries := "", ""
-	for _, s := range dragonBallSeries {
-		if anySubstring(qn, s.ids) {
-			querySeries = s.name
-			break
-		}
-	}
-	for _, s := range dragonBallSeries {
-		if anySubstring(rn, s.ids) || (pn != "" && anySubstring(pn, s.ids)) {
-			resultSeries = s.name
-			break
-		}
-	}
-	if querySeries != "" && resultSeries != "" && querySeries != resultSeries {
-		return fmt.Sprintf("Dragon Ball series mismatch: searching for %s, found %s", strings.ToUpper(querySeries), strings.ToUpper(resultSeries))
-	}
-	return ""
-}
-
-func anySubstring(s string, subs []string) bool {
-	for _, x := range subs {
-		if strings.Contains(s, x) {
-			return true
-		}
-	}
-	return false
-}
-
-func setOf(xs []string) map[string]bool {
-	m := map[string]bool{}
-	for _, x := range xs {
-		m[x] = true
-	}
-	return m
-}
-
-func nonDigitWords(s string) map[string]bool {
-	m := map[string]bool{}
-	for _, w := range strings.Split(s, ".") {
-		if w != "" && !isDigits(w) {
-			m[strings.ToLower(w)] = true
-		}
-	}
-	return m
-}
-
-func minus(a, b map[string]bool) map[string]bool {
-	m := map[string]bool{}
-	for k := range a {
-		if !b[k] {
-			m[k] = true
-		}
-	}
-	return m
-}
-
-func keys(m map[string]bool) []string {
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
-func anyIn(xs, set []string) bool {
-	for _, x := range xs {
-		if contains(set, x) {
-			return true
-		}
-	}
-	return false
-}
-
-func maxOf(xs []float64) float64 {
-	m := 0.0
-	for i, x := range xs {
-		if i == 0 || x > m {
-			m = x
-		}
-	}
-	return m
-}
-
-func isAlpha(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !pyLetter(r) {
-			return false
-		}
-	}
-	return true
-}
-
-func runeSet(s string) map[rune]bool {
-	m := map[rune]bool{}
-	for _, r := range s {
-		m[r] = true
-	}
-	return m
-}
-
-func nonEmpty(xs []string) []string {
-	var out []string
-	for _, x := range xs {
-		if x != "" {
-			out = append(out, x)
-		}
-	}
-	return out
-}
-
-func sortStrings(xs []string) { sort.Strings(xs) }
-
-func pyLetter(r rune) bool { return unicode.IsLetter(r) }
-
-func regexpMust(p string) *regexp.Regexp { return regexp.MustCompile(p) }
-
-// Account sources scope a filter pattern to one debrid account; the names are
-// debrid.Provider.Name() values. cli_debrid only has both/nzb/debrid.
-var accountSources = map[string]bool{"realdebrid": true, "torbox": true, "alldebrid": true, "premiumize": true, "debridlink": true}
-
-func IsAccountSource(s string) bool { return accountSources[s] }
-
-// AccountAllows applies a Version's patterns scoped to one debrid account
-// (source "realdebrid", "torbox"...) to a release: a matching filter_out, or
-// filter_in patterns none of which match, rule the account out for it. Other
-// accounts are unaffected. Matching is the same as filter_results': the raw
-// name and filename first, then their normalized forms.
-func AccountAllows(title, filename string, v Version, account string) (bool, string) {
-	raw := []string{title, filename}
-	norm := []string{strings.ToLower(NormalizeTitle(title)), ""}
-	if filename != "" {
-		norm[1] = strings.ToLower(NormalizeTitle(filename))
-	}
-	matches := func(p string, fields []string) bool {
-		for _, f := range fields {
-			if f != "" && SmartSearch(p, f) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, fp := range v.FilterPatterns("filter_out") {
-		if fp.Source == account && (matches(fp.Pattern, raw) || matches(fp.Pattern, norm)) {
-			return false, "filter_out for " + account + ": " + fp.Pattern
-		}
-	}
-	scopedIn, matched := 0, false
-	for _, fp := range v.FilterPatterns("filter_in") {
-		if fp.Source == account {
-			scopedIn++
-			matched = matched || matches(fp.Pattern, norm)
-		}
-	}
-	if scopedIn > 0 && !matched {
-		return false, "no filter_in for " + account + " matches"
-	}
-	return true, ""
-}
-
-var wordRe = regexp.MustCompile(`[\p{L}\p{N}]+`)
-
-// otherShowYear rejects a release of another show with the same name: the
-// title followed by a year that is not this show's ("Doctor Who 2023" for
-// the 2005 show). Clyde does not check this; picking the wrong series plays
-// a wrong episode, so here it is an error, not a preference.
-func otherShowYear(release, title string, year int) string {
-	if year == 0 {
-		return ""
-	}
-	rel := wordRe.FindAllString(strings.ToLower(release), -1)
-	want := wordRe.FindAllString(strings.ToLower(title), -1)
-	if len(want) == 0 || len(rel) <= len(want) {
-		return ""
-	}
-	for i, w := range want {
-		if rel[i] != w {
-			return ""
-		}
-	}
-	next := rel[len(want)]
-	if len(next) != 4 || (next[:2] != "19" && next[:2] != "20") {
-		return ""
-	}
-	y, err := strconv.Atoi(next)
-	if err != nil || y == year || y == year-1 || y == year+1 {
-		return ""
-	}
-	return fmt.Sprintf("Another show with this name (%d, wanted %d)", y, year)
-}

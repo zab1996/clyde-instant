@@ -1,17 +1,10 @@
-// Package stream turns a media file into what Plex clients ask for.
-//
-// Browsers (Plex Web) cannot play MKV directly, so they request a DASH
-// "direct stream": the same audio and video, repackaged into fMP4 segments
-// without re-encoding. That is what ffmpeg's dash muxer with -c copy does.
 package stream
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -21,32 +14,32 @@ import (
 // SegmentSeconds matches the segment duration PMS advertises in its MPD.
 const SegmentSeconds = 5
 
-const (
-	waitTimeout = 30 * time.Second
-	idleTimeout = 2 * time.Minute
-)
-
-var ErrNoSession = errors.New("no such transcode session")
-
 type Manager struct {
 	dir string
 
 	mu       sync.Mutex
 	sessions map[string]*session
+	rewinds  sync.Mutex // one at a time, so video and audio share theirs
 }
 
 type session struct {
+	file     string
 	dir      string
 	startNum int // PMS segment number of ffmpeg's first segment
-	cancel   context.CancelFunc
-	done     chan struct{}
+	run      *run
 
 	mu       sync.Mutex
+	low      int // first of ffmpeg's segments (from 1) still on disk
+	wanted   int // the one asked for last
 	lastUsed time.Time
 }
 
+// rewindLead is how many segments before the one asked for a rewind starts:
+// video and audio are asked for separately and one may be a little behind.
+const rewindLead = 4
+
 func NewManager(dir string) (*Manager, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := prepare(dir, "dash-"); err != nil {
 		return nil, err
 	}
 	m := &Manager{dir: dir, sessions: map[string]*session{}}
@@ -71,9 +64,10 @@ func (m *Manager) Start(id, file string, offset float64) error {
 	m.Stop(id)
 
 	m.mu.Lock()
-	dir := filepath.Join(m.dir, sanitize(id))
+	parent := m.dir
 	m.mu.Unlock()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, err := os.MkdirTemp(parent, "dash-")
+	if err != nil {
 		return err
 	}
 	startNum := int(offset) / SegmentSeconds
@@ -81,7 +75,8 @@ func (m *Manager) Start(id, file string, offset float64) error {
 	if offset > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(offset, 'f', 3, 64), "-copyts")
 	}
-	args = append(args, "-i", file,
+	args = append(args, input(file)...)
+	args = append(args,
 		"-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
 		"-f", "dash", "-seg_duration", strconv.Itoa(SegmentSeconds),
 		"-use_template", "1", "-use_timeline", "0",
@@ -89,24 +84,17 @@ func (m *Manager) Start(id, file string, offset float64) error {
 		"-media_seg_name", "chunk-$RepresentationID$-$Number$.m4s",
 		filepath.Join(dir, "ffmpeg.mpd"))
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.Stderr = redactingStderr{}
-	if err := cmd.Start(); err != nil {
-		cancel()
+	s := &session{file: file, dir: dir, startNum: startNum, low: 1, wanted: 1, lastUsed: time.Now()}
+	if s.run, err = start(args, s.lead); err != nil {
+		_ = os.RemoveAll(dir)
 		return err
 	}
-	s := &session{dir: dir, startNum: startNum, cancel: cancel, done: make(chan struct{}), lastUsed: time.Now()}
-	go func() {
-		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-			slog.Warn("ffmpeg exited", "session", id, "err", err)
-		}
-		close(s.done)
-	}()
 
 	m.mu.Lock()
+	other := m.sessions[id] // started meanwhile by a repeated request
 	m.sessions[id] = s
 	m.mu.Unlock()
+	other.stop()
 	slog.Info("dash session started", "session", id, "offset", offset)
 	return nil
 }
@@ -116,12 +104,26 @@ func (m *Manager) Stop(id string) {
 	s := m.sessions[id]
 	delete(m.sessions, id)
 	m.mu.Unlock()
+	s.stop()
+}
+
+// Close stops every session (at shutdown).
+func (m *Manager) Close() {
+	m.mu.Lock()
+	all := m.sessions
+	m.sessions = map[string]*session{}
+	m.mu.Unlock()
+	for _, s := range all {
+		s.stop()
+	}
+}
+
+func (s *session) stop() {
 	if s == nil {
 		return
 	}
-	s.cancel()
-	<-s.done
-	os.RemoveAll(s.dir)
+	s.run.stop()
+	_ = os.RemoveAll(s.dir)
 }
 
 func (m *Manager) get(id string) (*session, error) {
@@ -143,57 +145,91 @@ func (m *Manager) Header(ctx context.Context, id string, rep int) (string, error
 	if err != nil {
 		return "", err
 	}
-	// The init segment is final once the first media segment exists.
-	first := filepath.Join(s.dir, fmt.Sprintf("chunk-%d-1.m4s", rep))
-	if err := s.waitReady(ctx, first, filepath.Join(s.dir, fmt.Sprintf("chunk-%d-2.m4s", rep))); err != nil {
-		return "", err
+	// The init segment is final once the first media segment is.
+	s.mu.Lock()
+	first := s.low == 1
+	s.mu.Unlock()
+	if first {
+		if err := waitSegment(ctx, s.path(rep, 1), s.path(rep, 2), s.run.done); err != nil {
+			return "", err
+		}
 	}
 	return filepath.Join(s.dir, fmt.Sprintf("init-%d.m4s", rep)), nil
 }
 
-// Segment returns PMS segment n of a representation.
+// Segment returns PMS segment n of a representation. One from before what is
+// on disk (a rewind) starts ffmpeg again there.
 func (m *Manager) Segment(ctx context.Context, id string, rep, n int) (string, error) {
 	s, err := m.get(id)
 	if err != nil {
 		return "", err
 	}
-	k := n - s.startNum + 1
-	if k < 1 {
-		return "", fmt.Errorf("segment %d is before session start %d", n, s.startNum)
+	if !s.want(n) {
+		if s, err = m.rewind(id, n); err != nil {
+			return "", err
+		}
 	}
-	path := filepath.Join(s.dir, fmt.Sprintf("chunk-%d-%d.m4s", rep, k))
-	next := filepath.Join(s.dir, fmt.Sprintf("chunk-%d-%d.m4s", rep, k+1))
-	if err := s.waitReady(ctx, path, next); err != nil {
+	k := n - s.startNum + 1
+	if err := waitSegment(ctx, s.path(rep, k), s.path(rep, k+1), s.run.done); err != nil {
 		return "", err
 	}
-	return path, nil
+	return s.path(rep, k), nil
 }
 
-// waitReady waits until path is complete: ffmpeg has started the following
-// segment, or ffmpeg has finished.
-func (s *session) waitReady(ctx context.Context, path, next string) error {
-	deadline := time.NewTimer(waitTimeout)
-	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		if exists(next) {
-			return nil
-		}
-		select {
-		case <-s.done:
-			if exists(path) {
-				return nil
-			}
-			return fmt.Errorf("%s was never written", filepath.Base(path))
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return fmt.Errorf("timed out waiting for %s", filepath.Base(path))
-		case <-tick.C:
+func (m *Manager) rewind(id string, n int) (*session, error) {
+	m.rewinds.Lock()
+	defer m.rewinds.Unlock()
+	s, err := m.get(id)
+	if err != nil || s.want(n) { // the other representation's request did it
+		return s, err
+	}
+	if n < 0 {
+		return nil, fmt.Errorf("segment %d does not exist", n)
+	}
+	if err := m.Start(id, s.file, float64(max(0, n-rewindLead)*SegmentSeconds)); err != nil {
+		return nil, err
+	}
+	if s, err = m.get(id); err == nil {
+		s.want(n)
+	}
+	return s, err
+}
+
+// want records that segment n was asked for and deletes what lies far behind
+// it. It reports false for a segment this run does not have (any more).
+func (s *session) want(n int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := n - s.startNum + 1
+	if k < s.low {
+		return false
+	}
+	s.wanted = k
+	for ; s.low < k-behindSegments; s.low++ {
+		for rep := range 2 {
+			_ = os.Remove(s.path(rep, s.low))
 		}
 	}
+	return true
 }
+
+func (s *session) path(rep, k int) string {
+	return filepath.Join(s.dir, fmt.Sprintf("chunk-%d-%d.m4s", rep, k))
+}
+
+// lead is how many finished segments lie past the one asked for last.
+func (s *session) lead() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := s.low
+	for exists(s.path(0, k+1)) && exists(s.path(1, k+1)) {
+		k++
+	}
+	return k - 1 - s.wanted
+}
+
+// Touch keeps a session alive while its viewer has paused.
+func (m *Manager) Touch(id string) { _, _ = m.get(id) }
 
 func (m *Manager) reapIdle() {
 	for range time.Tick(30 * time.Second) {
@@ -212,19 +248,4 @@ func (m *Manager) reapIdle() {
 			m.Stop(id)
 		}
 	}
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
-}
-
-func sanitize(id string) string {
-	out := make([]rune, 0, len(id))
-	for _, r := range id {
-		if r == '-' || r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-			out = append(out, r)
-		}
-	}
-	return string(out)
 }

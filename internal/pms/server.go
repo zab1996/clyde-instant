@@ -56,6 +56,9 @@ type Server struct {
 	// with this token, in order; nil keeps the built-in rows.
 	LibraryRows func(ctx context.Context, section, token string) []LibraryRow
 	Images      func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
+	// Outdated reports a movie whose release was picked before the owner
+	// changed the Versions, so it is picked again (optional).
+	Outdated func(m *catalog.Movie) bool
 	// Refresh replaces a remote movie's failing link with a fresh one for
 	// the same file (same release, same size); optional.
 	Refresh func(ctx context.Context, m *catalog.Movie) error
@@ -94,9 +97,12 @@ func (s *Server) identityNames() (name, owner string) {
 // Sessions lists what clients are playing now.
 func (s *Server) Sessions() []Session { return s.sessions.list() }
 
-func (s *Server) sectionUUID() string {
-	sum := sha1.Sum([]byte(s.MachineID + "/movies"))
-	h := fmt.Sprintf("%x", sum)
+func (s *Server) sectionUUID() string   { return s.libraryUUID("movies") }
+func (s *Server) tvSectionUUID() string { return s.libraryUUID("tv") }
+
+// libraryUUID is a library's fixed id, derived from the server's.
+func (s *Server) libraryUUID(name string) string {
+	h := fmt.Sprintf("%x", sha1.Sum([]byte(s.MachineID+"/"+name)))
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
 }
 
@@ -146,7 +152,7 @@ func (s *Server) Handler() http.Handler {
 	get("/video/:/transcode/universal/start.m3u8", s.startM3U8)
 	get("/video/:/transcode/universal/session/{session}/{rep}/{seg}", s.segment)
 	get("/video/:/transcode/universal/stop", s.stopTranscode)
-	get("/video/:/transcode/universal/ping", empty)
+	get("/video/:/transcode/universal/ping", s.pingTranscode)
 
 	// Endpoints Plex Web polls whose real content Clyde Instant does not have yet.
 	for _, p := range []string{
@@ -171,7 +177,7 @@ func token(r *http.Request) string {
 	return r.URL.Query().Get("X-Plex-Token")
 }
 
-// auth allows only the owner account. /identity is public, as on PMS.
+// auth lets in the viewers Authorize accepts. /identity is public, as on PMS.
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodOptions || r.URL.Path == "/identity" {
@@ -225,6 +231,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 	})
 }
 
+// statusWriter remembers the status for the request log.
 type statusWriter struct {
 	http.ResponseWriter
 	status int

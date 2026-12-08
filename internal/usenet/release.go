@@ -23,21 +23,16 @@ import (
 // or encrypted archives, 7z, no video). It is not damaged, just skipped.
 var ErrUnsupported = errors.New("usenet: release format not supported")
 
-var videoExts = map[string]bool{".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".ts": true,
-	".m2ts": true, ".mov": true, ".wmv": true, ".webm": true, ".mpg": true}
-
 var (
 	rarPart = regexp.MustCompile(`(?i)^(.*)\.part(\d+)\.rar$`)
 	rarOld  = regexp.MustCompile(`(?i)^(.*)\.(rar|r(\d{2,3}))$`)
 )
 
-func isVideo(name string) bool { return videoExts[strings.ToLower(path.Ext(name))] }
-
 func isRAR(name string) bool { return rarPart.MatchString(name) || rarOld.MatchString(name) }
 
 // looksUseful reports whether a subject-derived name says what the file is.
 func looksUseful(name string) bool {
-	return isVideo(name) || isRAR(name) || strings.HasSuffix(strings.ToLower(name), ".par2")
+	return epmatch.IsVideo(name) || isRAR(name) || strings.HasSuffix(strings.ToLower(name), ".par2")
 }
 
 // Media is the playable file found in a release.
@@ -74,7 +69,7 @@ func Open(ctx context.Context, src fetcher, nzb *NZB, t Target) (*Media, error) 
 	var videos, rars []File
 	for _, f := range files {
 		switch {
-		case isVideo(f.Name):
+		case epmatch.IsVideo(f.Name):
 			videos = append(videos, f)
 		case isRAR(f.Name):
 			rars = append(rars, f)
@@ -123,7 +118,7 @@ func onlyEpisode(files []File, t Target) []File {
 
 func anyUseful(files []File) bool {
 	for _, f := range files {
-		if isVideo(f.Name) || isRAR(f.Name) {
+		if epmatch.IsVideo(f.Name) || isRAR(f.Name) {
 			return true
 		}
 	}
@@ -245,7 +240,7 @@ func openRAR(ctx context.Context, src fetcher, set []File, password string, t Ta
 	var pick *rardecode.ArchiveFileInfo
 	var vids []int
 	for i := range infos {
-		if isVideo(infos[i].Name) {
+		if epmatch.IsVideo(infos[i].Name) {
 			vids = append(vids, i)
 		}
 	}

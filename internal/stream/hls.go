@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,27 +55,6 @@ func Segments(keyframes []float64, duration float64) []Segment {
 
 // fixedSegmentSeconds is the segment length planned for remote files.
 const fixedSegmentSeconds = 6.0
-
-// tokenRe finds credentials in links (debrid tokens, API keys).
-var tokenRe = regexp.MustCompile(`(?i)((?:token|apikey|api_key|key)=)[^&\s'"]+`)
-
-// redactingStderr passes ffmpeg's messages to stderr with tokens hidden:
-// they quote the input link, which can carry a debrid token.
-type redactingStderr struct{}
-
-func (redactingStderr) Write(p []byte) (int, error) {
-	os.Stderr.Write(tokenRe.ReplaceAll(p, []byte("${1}…")))
-	return len(p), nil
-}
-
-// logName is a file's name for logs: a link's query (which can hold a
-// debrid token) is dropped.
-func logName(file string) string {
-	if i := strings.IndexByte(file, '?'); i >= 0 {
-		file = file[:i]
-	}
-	return filepath.Base(file)
-}
 
 func remote(file string) bool {
 	return strings.HasPrefix(file, "http://") || strings.HasPrefix(file, "https://")
@@ -132,14 +110,15 @@ type hlsSession struct {
 	dir  string
 
 	mu       sync.Mutex
-	from     int // first segment the running ffmpeg produces
-	cancel   context.CancelFunc
-	done     chan struct{}
+	closed   bool
+	run      *run
+	low      int // first segment of the current run still on disk
+	wanted   int // the segment asked for last
 	lastUsed time.Time
 }
 
 func NewHLS(dir string) (*HLS, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := prepare(dir, "hls-"); err != nil {
 		return nil, err
 	}
 	h := &HLS{dir: dir, plans: map[string][]Segment{}, sessions: map[string]*hlsSession{}}
@@ -147,13 +126,10 @@ func NewHLS(dir string) (*HLS, error) {
 	return h, nil
 }
 
-// Plan returns (and caches) the segment layout for a file.
+// Plan returns the segment layout for a file; a local file's is cached.
 func (h *HLS) Plan(ctx context.Context, file string, duration float64) ([]Segment, error) {
-	h.mu.Lock()
-	segs, ok := h.plans[file]
-	h.mu.Unlock()
-	if ok {
-		return segs, nil
+	if duration <= 0 {
+		return nil, errors.New("hls: unknown duration")
 	}
 	if remote(file) {
 		// A debrid link or Usenet stream: listing every keyframe means
@@ -161,17 +137,19 @@ func (h *HLS) Plan(ctx context.Context, file string, duration float64) ([]Segmen
 		// player waits. Fixed segments need nothing read; ffmpeg cuts each
 		// at the next keyframe and the copied timestamps keep players in
 		// time.
-		segs = FixedSegments(duration, fixedSegmentSeconds)
-	} else {
-		kf, err := Keyframes(ctx, file)
-		if err != nil {
-			return nil, err
-		}
-		segs = Segments(kf, duration)
+		return FixedSegments(duration, fixedSegmentSeconds), nil
 	}
-	if len(segs) == 0 {
-		return nil, errors.New("hls: unknown duration")
+	h.mu.Lock()
+	segs, ok := h.plans[file]
+	h.mu.Unlock()
+	if ok {
+		return segs, nil
 	}
+	kf, err := Keyframes(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	segs = Segments(kf, duration)
 	h.mu.Lock()
 	h.plans[file] = segs
 	h.mu.Unlock()
@@ -210,31 +188,50 @@ func (h *HLS) Open(ctx context.Context, id, file string, duration float64) error
 	if err != nil {
 		return err
 	}
-	h.Close(id)
 	h.mu.Lock()
-	dir := filepath.Join(h.dir, "hls-"+sanitize(id))
+	parent := h.dir
 	h.mu.Unlock()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, err := os.MkdirTemp(parent, "hls-")
+	if err != nil {
 		return err
 	}
 	h.mu.Lock()
-	h.sessions[id] = &hlsSession{file: file, segs: segs, dir: dir, from: -1, lastUsed: time.Now()}
+	old := h.sessions[id]
+	h.sessions[id] = &hlsSession{file: file, segs: segs, dir: dir, lastUsed: time.Now()}
 	h.mu.Unlock()
+	old.close()
 	return nil
 }
 
-func (h *HLS) Close(id string) {
+// Stop ends a session and removes its segments.
+func (h *HLS) Stop(id string) {
 	h.mu.Lock()
 	s := h.sessions[id]
 	delete(h.sessions, id)
 	h.mu.Unlock()
+	s.close()
+}
+
+// Close stops every session (at shutdown).
+func (h *HLS) Close() {
+	h.mu.Lock()
+	all := h.sessions
+	h.sessions = map[string]*hlsSession{}
+	h.mu.Unlock()
+	for _, s := range all {
+		s.close()
+	}
+}
+
+func (s *hlsSession) close() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	s.stopLocked()
-	s.mu.Unlock()
-	os.RemoveAll(s.dir)
+	defer s.mu.Unlock()
+	s.closed = true
+	s.run.stop()
+	_ = os.RemoveAll(s.dir)
 }
 
 // SessionSegments returns the plan of an open session.
@@ -260,59 +257,65 @@ func (h *HLS) Segment(ctx context.Context, id string, n int) (string, error) {
 	if n < 0 || n >= len(s.segs) {
 		return "", fmt.Errorf("segment %d out of range", n)
 	}
-	path := filepath.Join(s.dir, fmt.Sprintf("%d.ts", n))
-	next := filepath.Join(s.dir, fmt.Sprintf("%d.ts", n+1))
-
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return "", ErrNoSession
+	}
 	s.lastUsed = time.Now()
-	if !(exists(next) || (n == len(s.segs)-1 && exists(path) && s.finishedLocked())) {
-		if s.from < 0 || n < s.from || n > s.producedLocked()+restartAhead {
-			if err := s.startLocked(n); err != nil {
-				s.mu.Unlock()
-				return "", err
-			}
+	s.wanted = n
+	if s.run == nil || n < s.low || n > s.producedLocked()+restartAhead || (s.run.failed() && !exists(s.path(n))) {
+		if err := s.startLocked(n); err != nil {
+			s.mu.Unlock()
+			return "", err
 		}
 	}
-	done := s.done
+	for ; s.low < n-behindSegments; s.low++ {
+		_ = os.Remove(s.path(s.low))
+	}
+	done := s.run.done
 	s.mu.Unlock()
 
-	if err := waitSegment(ctx, path, next, done); err != nil {
+	if err := waitSegment(ctx, s.path(n), s.path(n+1), done); err != nil {
 		return "", err
 	}
-	return path, nil
+	return s.path(n), nil
 }
 
-func (s *hlsSession) finishedLocked() bool {
-	if s.done == nil {
-		return false
-	}
-	select {
-	case <-s.done:
-		return true
-	default:
-		return false
+// Touch keeps a session alive while its viewer has paused.
+func (h *HLS) Touch(id string) {
+	h.mu.Lock()
+	s := h.sessions[id]
+	h.mu.Unlock()
+	if s != nil {
+		s.mu.Lock()
+		s.lastUsed = time.Now()
+		s.mu.Unlock()
 	}
 }
 
-// producedLocked is the highest segment index on disk from the current run.
+func (s *hlsSession) path(n int) string { return filepath.Join(s.dir, strconv.Itoa(n)+".ts") }
+
+// producedLocked is the highest segment index on disk from the current run
+// (the one being written included).
 func (s *hlsSession) producedLocked() int {
-	i := s.from
-	for exists(filepath.Join(s.dir, fmt.Sprintf("%d.ts", i+1))) {
+	i := s.low
+	for exists(s.path(i + 1)) {
 		i++
 	}
 	return i
 }
 
-func (s *hlsSession) stopLocked() {
-	if s.cancel != nil {
-		s.cancel()
-		<-s.done
-		s.cancel = nil
-	}
+// lead is how many finished segments lie past the one asked for last.
+func (s *hlsSession) lead() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.producedLocked() - 1 - s.wanted
 }
 
 func (s *hlsSession) startLocked(n int) error {
-	s.stopLocked()
+	s.run.stop()
+	s.run = nil
 	seg := s.segs[n]
 	// Aim inside the first keyframe interval so ffmpeg lands on seg.Start.
 	seek := seg.Start + math.Min(seg.Duration/2, 1.0)
@@ -327,7 +330,9 @@ func (s *hlsSession) startLocked(n int) error {
 	if seek > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(seek, 'f', 3, 64))
 	}
-	args = append(args, "-copyts", "-i", s.file, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+	args = append(args, "-copyts")
+	args = append(args, input(s.file)...)
+	args = append(args, "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
 		"-muxdelay", "0", "-muxpreload", "0", "-f", "segment", "-segment_format", "mpegts",
 		"-segment_start_number", strconv.Itoa(n), "-reset_timestamps", "0")
 	if len(splits) > 0 {
@@ -337,51 +342,19 @@ func (s *hlsSession) startLocked(n int) error {
 	}
 	args = append(args, filepath.Join(s.dir, "%d.ts"))
 
-	// Files from an earlier run past n may not line up with this one.
-	for i := n; i < len(s.segs); i++ {
-		os.Remove(filepath.Join(s.dir, fmt.Sprintf("%d.ts", i)))
+	// Segments of an earlier run may not line up with this one's.
+	old, _ := filepath.Glob(filepath.Join(s.dir, "*.ts"))
+	for _, f := range old {
+		_ = os.Remove(f)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
-	cmd.Stderr = redactingStderr{}
-	if err := cmd.Start(); err != nil {
-		cancel()
+	s.low = n
+	r, err := start(args, s.lead)
+	if err != nil {
 		return err
 	}
-	done := make(chan struct{})
-	go func() {
-		if err := cmd.Wait(); err != nil && ctx.Err() == nil {
-			slog.Warn("ffmpeg (hls) exited", "file", logName(s.file), "err", err)
-		}
-		close(done)
-	}()
-	s.from, s.cancel, s.done = n, cancel, done
+	s.run = r
 	slog.Info("hls segmenter started", "file", logName(s.file), "segment", n, "at", seg.Start)
 	return nil
-}
-
-func waitSegment(ctx context.Context, path, next string, done chan struct{}) error {
-	deadline := time.NewTimer(waitTimeout)
-	defer deadline.Stop()
-	tick := time.NewTicker(50 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		if exists(next) {
-			return nil
-		}
-		select {
-		case <-done:
-			if exists(path) {
-				return nil
-			}
-			return fmt.Errorf("%s was never written", filepath.Base(path))
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadline.C:
-			return fmt.Errorf("timed out waiting for %s", filepath.Base(path))
-		case <-tick.C:
-		}
-	}
 }
 
 func (h *HLS) reapIdle() {
@@ -398,7 +371,7 @@ func (h *HLS) reapIdle() {
 		h.mu.Unlock()
 		for _, id := range idle {
 			slog.Info("hls session idle, stopping", "session", id)
-			h.Close(id)
+			h.Stop(id)
 		}
 	}
 }

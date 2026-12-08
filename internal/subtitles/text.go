@@ -7,12 +7,15 @@ import (
 	"io"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/unicode"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // maxFile bounds a downloaded subtitle or archive.
@@ -22,15 +25,16 @@ var errNoSubtitle = errors.New("no subtitle file in the download")
 
 // normalize turns a provider's download into UTF-8 SRT: it unpacks a zip
 // (picking the entry that best matches the episode), converts WebVTT, and
-// re-encodes legacy code pages. lang picks the likely code page.
-func normalize(data []byte, lang string, season, episode int) ([]byte, error) {
+// re-encodes legacy code pages. code (the
+// language) picks the likely code page.
+func normalize(data []byte, code string, season, episode int) ([]byte, error) {
 	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
 		var err error
 		if data, err = fromZip(data, season, episode); err != nil {
 			return nil, err
 		}
 	}
-	text := toUTF8(data, lang)
+	text := toUTF8(data, code)
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if strings.HasPrefix(strings.TrimSpace(text), "WEBVTT") {
 		text = vttToSRT(text)
@@ -87,22 +91,13 @@ func matchesEpisode(name string, season, episode int) bool {
 		if s == "" {
 			s, e = m[3], m[4]
 		}
-		if atoi(s) == season && atoi(e) == episode {
+		sn, _ := strconv.Atoi(s)
+		en, _ := strconv.Atoi(e)
+		if sn == season && en == episode {
 			return true
 		}
 	}
 	return false
-}
-
-func atoi(s string) int {
-	n := 0
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return 0
-		}
-		n = n*10 + int(c-'0')
-	}
-	return n
 }
 
 // codePages are the usual legacy encodings of subtitles by language.
@@ -117,7 +112,7 @@ var codePages = map[string]encoding.Encoding{
 	"vi": charmap.Windows1258, "th": charmap.Windows874,
 }
 
-func toUTF8(data []byte, lang string) string {
+func toUTF8(data []byte, code string) string {
 	switch {
 	case bytes.HasPrefix(data, []byte{0xEF, 0xBB, 0xBF}):
 		return string(data[3:])
@@ -129,7 +124,7 @@ func toUTF8(data []byte, lang string) string {
 		return string(data)
 	}
 	enc := encoding.Encoding(charmap.Windows1252)
-	if l, ok := Find(lang); ok {
+	if l, ok := lang.Find(code); ok {
 		if cp := codePages[l.Code1]; cp != nil {
 			enc = cp
 		}
@@ -155,7 +150,7 @@ func vttToSRT(s string) string {
 				continue
 			}
 			n++
-			out.WriteString(itoa(n) + "\n" + srtClock(m[1]) + "," + m[2] + " --> " + srtClock(m[3]) + "," + m[4] + "\n")
+			out.WriteString(strconv.Itoa(n) + "\n" + srtClock(m[1]) + "," + m[2] + " --> " + srtClock(m[3]) + "," + m[4] + "\n")
 			out.WriteString(strings.Join(lines[i+1:], "\n") + "\n\n")
 			break
 		}
@@ -168,18 +163,4 @@ func srtClock(t string) string {
 		return "00:" + t
 	}
 	return t
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(b[i:])
 }

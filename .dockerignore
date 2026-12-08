@@ -2,3 +2,6 @@
 bin
 data
 *.log
+docs
+testdata
+tools

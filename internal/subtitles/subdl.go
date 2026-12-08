@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/zab1996/clyde-instant/internal/lang"
 )
 
 // SubDL (subdl.com): searched by IMDb id; downloads are zips. A free key
@@ -19,7 +21,7 @@ type SubDL struct {
 
 func (s *SubDL) Name() string { return "SubDL" }
 
-func (s *SubDL) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, error) {
+func (s *SubDL) Search(ctx context.Context, q Query, l lang.Language) ([]Candidate, error) {
 	base, dl := s.Base, s.Download
 	if base == "" {
 		base = "https://api.subdl.com/api/v1"
@@ -27,7 +29,7 @@ func (s *SubDL) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, er
 	if dl == "" {
 		dl = "https://dl.subdl.com"
 	}
-	v := url.Values{"api_key": {s.Key}, "imdb_id": {q.IMDbID}, "languages": {strings.ToUpper(lang.Code1)}, "subs_per_page": {"30"}}
+	v := url.Values{"api_key": {s.Key}, "imdb_id": {q.IMDbID}, "languages": {strings.ToUpper(l.Code1)}, "subs_per_page": {"30"}}
 	if q.IsEpisode() {
 		v.Set("type", "tv")
 		v.Set("season_number", strconv.Itoa(q.Season))
@@ -66,14 +68,14 @@ func (s *SubDL) Search(ctx context.Context, q Query, lang Lang) ([]Candidate, er
 	}
 	var out []Candidate
 	for _, d := range doc.Subtitles {
-		if d.URL == "" || d.FullSeason || !(Same(d.Language, lang.Code1) || Same(d.Lang, lang.Code1)) {
+		if d.URL == "" || d.FullSeason || !(lang.Same(d.Language, l.Code1) || lang.Same(d.Lang, l.Code1)) {
 			continue
 		}
 		if q.IsEpisode() && d.Episode != 0 && (d.Season != q.Season || d.Episode != q.Episode) {
 			continue
 		}
 		link := dl + d.URL
-		out = append(out, Candidate{Provider: s.Name(), ID: d.URL, Lang: lang, Release: d.ReleaseName, HI: d.HI,
+		out = append(out, Candidate{Provider: s.Name(), ID: d.URL, Lang: l, Release: d.ReleaseName, HI: d.HI,
 			fetch: func(ctx context.Context) ([]byte, error) {
 				data, status, err := get(ctx, link, nil)
 				if err == nil && status != http.StatusOK {
