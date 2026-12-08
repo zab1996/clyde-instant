@@ -77,6 +77,8 @@ type Subtitles struct {
 	// Gestdown (Addic7ed mirror, TV only) needs no account; off by default
 	// so nothing is asked without being chosen.
 	Gestdown bool `json:"gestdown,omitempty"`
+	// TVsubtitles (tvsubtitles.net): TV only, no account.
+	TVsubtitles bool `json:"tvsubtitles,omitempty"`
 
 	Languages []string `json:"languages"` // ISO 639-1, e.g. en, fr
 	// Auto downloads subtitles when a title starts playing.
@@ -92,7 +94,7 @@ type Subtitles struct {
 
 // AnyProvider reports whether some subtitle provider can be asked.
 func (s Subtitles) AnyProvider() bool {
-	return s.APIKey != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown
+	return s.APIKey != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown || s.TVsubtitles
 }
 
 // Scraper is one torrent scraper. Name is its instance name, as Clyde

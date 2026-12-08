@@ -41,6 +41,7 @@ type Service struct {
 	searches map[string]searchHit
 	os       *OpenSubtitles
 	osKey    string
+	tvs      *TVsubtitles
 	// overrides replace the real providers (tests).
 	overrides []Provider
 }
@@ -79,6 +80,14 @@ func (s *Service) providers(c config.Subtitles) []Provider {
 	}
 	if c.Gestdown {
 		ps = append(ps, &Gestdown{})
+	}
+	if c.TVsubtitles {
+		s.mu.Lock()
+		if s.tvs == nil {
+			s.tvs = &TVsubtitles{} // kept: it remembers show ids
+		}
+		ps = append(ps, s.tvs)
+		s.mu.Unlock()
 	}
 	return ps
 }

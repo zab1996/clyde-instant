@@ -664,6 +664,9 @@ func testSubtitleProvider(ctx context.Context, kind string, o config.Subtitles) 
 			return "", errors.New("paste a SubSource key first")
 		}
 		p = &subtitles.SubSource{Key: o.SubSourceKey}
+	case "tvsubtitles":
+		p = &subtitles.TVsubtitles{}
+		q = subtitles.Query{IMDbID: "tt0903747", Title: "Breaking Bad", Year: 2008, Season: 1, Episode: 1}
 	default:
 		p = &subtitles.Gestdown{}
 		q = subtitles.Query{IMDbID: "tt0903747", TVDBID: 81189, Title: "Breaking Bad", Season: 1, Episode: 1}
@@ -692,7 +695,7 @@ func subsFromForm(r *http.Request) config.Subtitles {
 		Username: strings.TrimSpace(r.FormValue("username")), Password: r.FormValue("password"), Languages: langs,
 		Auto: r.FormValue("auto") == "on", AddWhenEmbedded: r.FormValue("add_when_embedded") == "on", HearingImpaired: hi,
 		SubDLKey: strings.TrimSpace(r.FormValue("subdl_key")), SubSourceKey: strings.TrimSpace(r.FormValue("subsource_key")),
-		Gestdown: r.FormValue("gestdown") == "on", Select: selectMode(r)}
+		Gestdown: r.FormValue("gestdown") == "on", TVsubtitles: r.FormValue("tvsubtitles") == "on", Select: selectMode(r)}
 }
 
 // testAction runs a Test button against the values in its form, falling
@@ -737,7 +740,7 @@ func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
 		}
 		sc.Enabled = true
 		msg, err = testScraper(ctx, sc)
-	case "subdl", "subsource", "gestdown":
+	case "subdl", "subsource", "gestdown", "tvsubtitles":
 		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
 		msg, err = testSubtitleProvider(ctx, r.FormValue("kind"), o)
 	case "indexer":

@@ -300,6 +300,7 @@ var builtin = []struct {
 	{"SubDL", Rule{PerSecond: 1, Burst: 3, Daily: 1900}, []string{"api.subdl.com", "dl.subdl.com"}},
 	{"SubSource", Rule{PerSecond: 0.8, Burst: 3}, []string{"api.subsource.net"}},
 	{"Gestdown", Rule{PerSecond: 1, Burst: 3}, []string{"api.gestdown.info"}},
+	{"TVsubtitles", Rule{PerSecond: 1, Burst: 3}, []string{"www.tvsubtitles.net", "tvsubtitles.net"}},
 	{"Plex", Rule{PerSecond: 5, Burst: 10}, []string{"plex.tv", "api.plex.tv", "app.plex.tv", "servers.plex.tv", "discover.provider.plex.tv"}},
 }
 
