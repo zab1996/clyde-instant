@@ -335,3 +335,30 @@ func TestSubtitleSwitchesAndLanguages(t *testing.T) {
 		t.Error("subtitles page lacks the language picker or the switch")
 	}
 }
+
+func TestScraperSettings(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	ret := "/instant/settings?section=scrapers"
+	if n := len(s.Config.Get().ScraperList()); n != 2 {
+		t.Fatalf("defaults: %d scrapers, want Torrentio and Nyaa", n)
+	}
+	post(t, h, cookie, "/instant/settings/scrapers", url.Values{"return": {ret}, "type": {"stremio"}, "name": {"Comet_1"},
+		"url": {"http://192.168.1.5:8000/SECRETCONFIG/manifest.json"}, "enabled": {"on"}})
+	list := s.Config.Get().ScraperList()
+	if len(list) != 3 || list[2].Name != "Comet_1" {
+		t.Fatalf("after add: %+v", list)
+	}
+	body := get200(t, h, cookie, ret)
+	if strings.Contains(body, "SECRETCONFIG") || !strings.Contains(body, "http://192.168.1.5:8000/…") {
+		t.Error("the add-on URL's configuration must not be shown")
+	}
+	// Editing without a URL keeps the saved one.
+	post(t, h, cookie, "/instant/settings/scrapers", url.Values{"return": {ret}, "id": {list[2].ID}, "type": {"stremio"}, "name": {"Comet_1"}})
+	if got := s.Config.Get().ScraperList()[2]; got.URL == "" || got.Enabled {
+		t.Errorf("after edit: %+v (URL kept, now disabled)", got)
+	}
+	post(t, h, cookie, "/instant/settings/scrapers", url.Values{"return": {ret}, "id": {list[0].ID}, "action": {"delete"}})
+	if n := len(s.Config.Get().ScraperList()); n != 2 {
+		t.Errorf("after delete: %d", n)
+	}
+}

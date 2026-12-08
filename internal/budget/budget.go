@@ -480,7 +480,12 @@ func (r *Registry) Wrap(base http.RoundTripper) http.RoundTripper {
 }
 
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	s := t.Reg.ForHost(req.URL.Hostname())
+	// host:port first: local services (Zilean, Comet, Jackett) often share
+	// one address on different ports.
+	s := t.Reg.ForHost(req.URL.Host)
+	if s == nil {
+		s = t.Reg.ForHost(req.URL.Hostname())
+	}
 	if s == nil {
 		return t.Base.RoundTrip(req)
 	}

@@ -45,6 +45,9 @@ type Result struct {
 	Filename   string
 	BingeGroup string
 	Languages  []string
+	// ScraperType is the kind of scraper that found it (Torrentio, Comet,
+	// Zilean, Jackett, Nyaa, Newznab).
+	ScraperType string
 }
 
 type Client struct {

@@ -30,6 +30,9 @@ type Config struct {
 	UsenetMode string    `json:"usenet_mode,omitempty"`
 	Subs       Subtitles `json:"opensubtitles"`
 	Indexers   []Indexer `json:"indexers"`
+	// Scrapers find torrents for the debrid accounts. nil means the
+	// defaults (Torrentio and Nyaa); see ScraperList.
+	Scrapers []Scraper `json:"scrapers"`
 	// SetupDone is set when the setup wizard finishes. Until then the web
 	// UI sends the owner to the wizard.
 	SetupDone bool `json:"setup_done"`
@@ -90,6 +93,40 @@ type Subtitles struct {
 // AnyProvider reports whether some subtitle provider can be asked.
 func (s Subtitles) AnyProvider() bool {
 	return s.APIKey != "" || s.SubDLKey != "" || s.SubSourceKey != "" || s.Gestdown
+}
+
+// Scraper is one torrent scraper. Name is its instance name, as Clyde
+// names them (Zilean_1), which Version scraper priorities refer to.
+type Scraper struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Type    string `json:"type"` // torrentio, stremio, zilean, jackett, nyaa
+	URL     string `json:"url"`  // stremio: the add-on's manifest URL
+	APIKey  string `json:"api_key,omitempty"`
+	Enabled bool   `json:"enabled"`
+}
+
+// ScraperTypes are the kinds of scraper, with a label for the UI.
+var ScraperTypes = []struct{ Type, Label, Help string }{
+	{"torrentio", "Torrentio", "Public Stremio add-on. URL optional: paste your Torrentio manifest URL to use your own options."},
+	{"stremio", "Stremio add-on", "Any Stremio stream add-on: Comet, MediaFusion, AIOStreams, ... Paste its manifest URL."},
+	{"zilean", "Zilean", "Your Zilean instance (DMM hash lists), e.g. http://192.168.1.10:8181."},
+	{"jackett", "Jackett", "Your Jackett instance and its API key; every indexer in it is searched."},
+	{"nyaa", "Nyaa", "nyaa.si, used for anime only."},
+}
+
+// DefaultScrapers are what a fresh install searches.
+func DefaultScrapers() []Scraper {
+	return []Scraper{{ID: "torrentio", Name: "Torrentio_1", Type: "torrentio", Enabled: true},
+		{ID: "nyaa", Name: "Nyaa_1", Type: "nyaa", Enabled: true}}
+}
+
+// ScraperList is the scrapers in use: the defaults until any is saved.
+func (c Config) ScraperList() []Scraper {
+	if c.Scrapers == nil {
+		return DefaultScrapers()
+	}
+	return c.Scrapers
 }
 
 type UsenetProvider struct {
@@ -181,6 +218,9 @@ func (c Config) clone() Config {
 	}
 	out.Usenet = append([]UsenetProvider(nil), c.Usenet...)
 	out.Indexers = append([]Indexer(nil), c.Indexers...)
+	if c.Scrapers != nil { // empty (all removed) stays distinct from nil (defaults)
+		out.Scrapers = append(make([]Scraper, 0, len(c.Scrapers)), c.Scrapers...)
+	}
 	out.Subs.Languages = append([]string(nil), c.Subs.Languages...)
 	return out
 }

@@ -68,7 +68,9 @@ type Usenet interface {
 }
 
 type Resolver struct {
-	Scraper   *scrape.Client
+	Scraper *scrape.Client // Torrentio and Nyaa when Sources is nil (tests)
+	// Sources are the enabled torrent scrapers, asked in parallel.
+	Sources   func() []scrape.Source
 	Providers []debrid.Provider // tried in order
 	Settings  rank.Settings
 	Usenet    Usenet // optional
@@ -427,20 +429,7 @@ func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape
 		}()
 	}
 	if len(r.providers()) > 0 {
-		if m.IsEpisode() {
-			torrents, terr = r.Scraper.Episode(ctx, m.IMDbID, m.Season, m.Episode)
-			if m.Anime && m.Absolute > 0 {
-				if r.KitsuID != nil {
-					torrents = append(torrents, r.kitsuResults(ctx, m)...)
-				}
-				torrents = append(torrents, r.nyaaResults(ctx, m)...)
-				if len(torrents) > 0 {
-					terr = nil
-				}
-			}
-		} else {
-			torrents, terr = r.Scraper.Movie(ctx, m.IMDbID)
-		}
+		torrents, terr = r.torrentSearch(ctx, m)
 	}
 	for i := range torrents {
 		torrents[i].Season, torrents[i].Episode, torrents[i].Absolute = m.Season, m.Episode, m.Absolute
@@ -470,18 +459,73 @@ func (r *Resolver) search(ctx context.Context, m Movie) (torrents, nzbs []scrape
 	return torrents, nzbs, terr != nil || nerr != nil, nil
 }
 
-func scraperOf(r scrape.Result) string {
-	if r.Source == "Nyaa" {
-		return "nyaa"
-	}
-	return "torrentio"
-}
+func scraperOf(r scrape.Result) string { return strings.ToLower(scraperTypeOf(r)) }
 
 func scraperTypeOf(r scrape.Result) string {
-	if r.Source == "Nyaa" {
+	switch {
+	case r.ScraperType != "":
+		return r.ScraperType
+	case r.Source == "Nyaa":
 		return "Nyaa"
 	}
 	return "Torrentio"
+}
+
+func (r *Resolver) sources() []scrape.Source {
+	if r.Sources != nil {
+		return r.Sources()
+	}
+	return []scrape.Source{scrape.TorrentioSource{Client: r.Scraper}, scrape.NyaaSource{Client: r.Scraper, Instance: "Nyaa"}}
+}
+
+// torrentSearch asks every scraper at once; anime episodes also by Kitsu
+// id (Torrentio) and absolute number (Nyaa). It fails only when every
+// scraper did and nothing was found.
+func (r *Resolver) torrentSearch(ctx context.Context, m Movie) ([]scrape.Result, error) {
+	q := scrape.Query{IMDbID: m.IMDbID, Title: m.Title, Year: m.Year, Season: m.Season, Episode: m.Episode}
+	srcs := r.sources()
+	var (
+		mu   sync.Mutex
+		out  []scrape.Result
+		errs []error
+		wg   sync.WaitGroup
+	)
+	add := func(rs []scrape.Result, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			errs = append(errs, err)
+		}
+		out = append(out, rs...)
+	}
+	for _, src := range srcs {
+		wg.Add(1)
+		go func(src scrape.Source) {
+			defer wg.Done()
+			rs, err := src.Search(ctx, q)
+			if err != nil {
+				slog.Warn("scraper failed", "scraper", src.Name(), "title", m.Title, "err", err)
+			}
+			add(rs, err)
+		}(src)
+		if m.Anime && m.Absolute > 0 {
+			switch s := src.(type) {
+			case scrape.TorrentioSource:
+				if r.KitsuID != nil {
+					wg.Add(1)
+					go func() { defer wg.Done(); add(r.kitsuResults(ctx, s.Client, m), nil) }()
+				}
+			case scrape.NyaaSource:
+				wg.Add(1)
+				go func() { defer wg.Done(); add(r.nyaaResults(ctx, s.Client, m), nil) }()
+			}
+		}
+	}
+	wg.Wait()
+	if len(out) == 0 && len(errs) > 0 && len(errs) >= len(srcs) {
+		return nil, errors.Join(errs...)
+	}
+	return out, nil
 }
 
 // dedupeTorrents drops repeats of one torrent file (IMDb and Kitsu lists
@@ -505,7 +549,7 @@ func dedupeTorrents(rs []scrape.Result) []scrape.Result {
 
 // nyaaResults searches nyaa.si for an anime episode: by absolute number
 // ("Dragon Ball 001") and by title (season and series batches).
-func (r *Resolver) nyaaResults(ctx context.Context, m Movie) []scrape.Result {
+func (r *Resolver) nyaaResults(ctx context.Context, c *scrape.Client, m Movie) []scrape.Result {
 	pad := "%s %02d"
 	n := 0
 	for s, c := range m.SeasonCounts {
@@ -518,7 +562,7 @@ func (r *Resolver) nyaaResults(ctx context.Context, m Movie) []scrape.Result {
 	}
 	var out []scrape.Result
 	for _, q := range []string{fmt.Sprintf(pad, m.Title, m.Absolute), m.Title} {
-		rs, err := r.Scraper.Nyaa(ctx, q)
+		rs, err := c.Nyaa(ctx, q)
 		if err != nil {
 			slog.Warn("nyaa search failed", "query", q, "err", err)
 			continue
@@ -530,7 +574,7 @@ func (r *Resolver) nyaaResults(ctx context.Context, m Movie) []scrape.Result {
 
 // kitsuResults asks Torrentio for an anime episode by Kitsu id and
 // absolute number; nothing when Kitsu does not know the show.
-func (r *Resolver) kitsuResults(ctx context.Context, m Movie) []scrape.Result {
+func (r *Resolver) kitsuResults(ctx context.Context, c *scrape.Client, m Movie) []scrape.Result {
 	id, err := r.KitsuID(ctx, m.Title, m.Year)
 	if err != nil || id == 0 {
 		if err != nil {
@@ -538,7 +582,7 @@ func (r *Resolver) kitsuResults(ctx context.Context, m Movie) []scrape.Result {
 		}
 		return nil
 	}
-	rs, err := r.Scraper.Kitsu(ctx, id, m.Absolute)
+	rs, err := c.Kitsu(ctx, id, m.Absolute)
 	if err != nil {
 		slog.Warn("torrentio kitsu search failed", "show", m.Title, "kitsu", id, "err", err)
 	}

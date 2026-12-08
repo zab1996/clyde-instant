@@ -13,6 +13,9 @@
   {{else if eq .Cur.Key "debrid"}}
     <div class="note">Torrents are found with Torrentio and played from your debrid account's cache, so playback starts in seconds. Add one or both; each release is tried on every account at once.</div>
     {{template "sec_keys" .}}
+  {{else if eq .Cur.Key "scrapers"}}
+    <div class="note">Every enabled scraper is asked at once when a title plays, and its answer is reused for 6 hours. Torrentio and Nyaa need no setup; Zilean, Jackett and Stremio add-ons such as Comet point at your own instances.</div>
+    {{template "sec_scrapers" .}}
   {{else if eq .Cur.Key "usenet"}}{{template "sec_usenet" .}}
   {{else if eq .Cur.Key "indexers"}}{{template "sec_indexers" .}}
   {{else if eq .Cur.Key "metadata"}}{{template "sec_keys" .}}

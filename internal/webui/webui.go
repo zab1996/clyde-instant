@@ -154,6 +154,7 @@ func (s *Server) init() {
 			"other":     otherScore,
 			"bytes":     humanBytes,
 			"hasPrefix": strings.HasPrefix,
+			"shortURL":  shortURL,
 			"icon":      icon,
 			"add":       func(a, b int) int { return a + b },
 			"clock":     clock,

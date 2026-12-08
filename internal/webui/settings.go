@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/budget"
 	"github.com/zab1996/clyde-instant/internal/check"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/scrape"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
 
@@ -75,6 +77,17 @@ func (s *Server) settingsData(r *http.Request, ret string) map[string]any {
 		}
 		data["EditUsenet"] = p
 	}
+	data["Scrapers"] = c.ScraperList()
+	data["ScraperTypes"] = config.ScraperTypes
+	if id := q.Get("scraper"); id != "" {
+		sc := config.Scraper{Enabled: true, Type: "zilean"}
+		for _, x := range c.ScraperList() {
+			if x.ID == id {
+				sc = x
+			}
+		}
+		data["EditScraper"] = sc
+	}
 	if id := q.Get("indexer"); id != "" {
 		ix := config.Indexer{Enabled: true}
 		for _, x := range c.Indexers {
@@ -97,8 +110,9 @@ var settingsSections = []settingsSection{
 	{Key: "server", Title: "Server", Sub: "Name in Plex apps and the addresses they connect to", Group: "General", Icon: "server"},
 	{Key: "playback", Title: "Playback", Sub: "How Plex apps play what Clyde Instant streams", Group: "General", Icon: "play"},
 	{Key: "debrid", Title: "Debrid accounts", Sub: "Real-Debrid and TorBox: cached torrents play instantly", Group: "Sources", Icon: "cloud"},
+	{Key: "scrapers", Title: "Scrapers", Sub: "Where torrents for the debrid accounts are found", Group: "Sources", Icon: "search"},
 	{Key: "usenet", Title: "Usenet providers", Sub: "Servers releases are streamed from", Group: "Sources", Icon: "net"},
-	{Key: "indexers", Title: "Indexers", Sub: "Newznab indexers searched for Usenet releases", Group: "Sources", Icon: "search"},
+	{Key: "indexers", Title: "Indexers", Sub: "Newznab indexers searched for Usenet releases", Group: "Sources", Icon: "net"},
 	{Key: "metadata", Title: "Metadata", Sub: "TMDB for the catalogue, TVDB for episode orders", Group: "Media", Icon: "film"},
 	{Key: "subtitles", Title: "Subtitles", Sub: "Automatic subtitles for whatever plays", Group: "Media", Icon: "subs"},
 	{Key: "storage", Title: "Storage", Sub: "Usenet cache and repackaging folders", Group: "System", Icon: "disk"},
@@ -128,6 +142,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	c, keys := s.Config.Get(), s.App.Keys()
 	dots := map[string]bool{
 		"debrid":    keys["realdebrid"] || keys["torbox"],
+		"scrapers":  len(buildable(c.ScraperList())) > 0,
 		"usenet":    hasEnabledUsenet(c),
 		"indexers":  hasEnabledIndexer(c),
 		"metadata":  keys["tmdb"],
@@ -297,6 +312,8 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 		msg, err = s.saveUsenet(r)
 	case "indexers":
 		msg, err = s.saveIndexer(r)
+	case "scrapers":
+		msg, err = s.saveScraper(r)
 	case "usenet_mode":
 		err = s.Config.Update(func(c *config.Config) error {
 			c.UsenetMode = ""
@@ -501,6 +518,101 @@ func (s *Server) saveIndexer(r *http.Request) (string, error) {
 	})
 }
 
+func (s *Server) saveScraper(r *http.Request) (string, error) {
+	id := r.FormValue("id")
+	if r.FormValue("action") == "delete" {
+		return "Scraper removed", s.Config.Update(func(c *config.Config) error {
+			out := []config.Scraper{}
+			for _, x := range c.ScraperList() {
+				if x.ID != id {
+					out = append(out, x)
+				}
+			}
+			c.Scrapers = out
+			return nil
+		})
+	}
+	sc := scraperFromForm(r)
+	if sc.Type != "torrentio" && sc.Type != "nyaa" && sc.URL == "" && id == "" {
+		return "", errors.New("the scraper needs a URL")
+	}
+	return "Scraper saved", s.Config.Update(func(c *config.Config) error {
+		list := append([]config.Scraper{}, c.ScraperList()...)
+		for i, x := range list {
+			if x.ID == id && id != "" {
+				if sc.URL == "" {
+					sc.URL = x.URL
+				}
+				if sc.APIKey == "" {
+					sc.APIKey = x.APIKey
+				}
+				sc.ID = id
+				list[i] = sc
+				c.Scrapers = list
+				return nil
+			}
+		}
+		sc.ID = config.NewID()
+		c.Scrapers = append(list, sc)
+		return nil
+	})
+}
+
+func scraperFromForm(r *http.Request) config.Scraper {
+	sc := config.Scraper{Name: strings.TrimSpace(r.FormValue("name")), Type: r.FormValue("type"),
+		URL: strings.TrimSpace(r.FormValue("url")), APIKey: strings.TrimSpace(r.FormValue("api_key")), Enabled: r.FormValue("enabled") == "on"}
+	valid := false
+	for _, t := range config.ScraperTypes {
+		valid = valid || t.Type == sc.Type
+	}
+	if !valid {
+		sc.Type = "stremio"
+	}
+	if sc.Name == "" {
+		sc.Name = strings.ToUpper(sc.Type[:1]) + sc.Type[1:] + "_1"
+	}
+	return sc
+}
+
+// testScraper searches one well-known film to prove the scraper answers.
+func testScraper(ctx context.Context, sc config.Scraper) (string, error) {
+	src := scrape.FromConfig(sc.Type, sc.Name, sc.URL, sc.APIKey)
+	if src == nil {
+		return "", errors.New("unknown scraper type")
+	}
+	if sc.Type == "nyaa" {
+		rs, err := src.(scrape.NyaaSource).Nyaa(ctx, "Frieren")
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Nyaa answered: %d releases for Frieren (used for anime only)", len(rs)), nil
+	}
+	rs, err := src.Search(ctx, scrape.Query{IMDbID: "tt0133093", Title: "The Matrix", Year: 1999})
+	if err != nil {
+		return "", err
+	}
+	if len(rs) == 0 {
+		return "", errors.New("answered, but found nothing for The Matrix (1999)")
+	}
+	return fmt.Sprintf("%s answered: %d releases for The Matrix (1999)", src.Name(), len(rs)), nil
+}
+
+// shortURL shows where a scraper points without the path, which for
+// Stremio add-ons holds configuration and debrid tokens.
+func shortURL(u string) string {
+	if u == "" {
+		return ""
+	}
+	p, err := url.Parse(scrape.StremioBase(u))
+	if err != nil || p.Host == "" {
+		return "set"
+	}
+	if strings.Trim(p.Path, "/") != "" {
+		return p.Scheme + "://" + p.Host + "/…"
+	}
+	return p.Scheme + "://" + p.Host
+}
+
 func indexerFromForm(r *http.Request) config.Indexer {
 	prio, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("priority")))
 	ix := config.Indexer{Name: strings.TrimSpace(r.FormValue("name")), URL: strings.TrimSpace(r.FormValue("url")),
@@ -611,6 +723,20 @@ func (s *Server) testAction(w http.ResponseWriter, r *http.Request) {
 	case "subtitles":
 		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
 		msg, err = check.OpenSubtitles(ctx, o)
+	case "scraper":
+		sc := scraperFromForm(r)
+		for _, x := range c.ScraperList() {
+			if x.ID == r.FormValue("id") {
+				if sc.URL == "" {
+					sc.URL = x.URL
+				}
+				if sc.APIKey == "" {
+					sc.APIKey = x.APIKey
+				}
+			}
+		}
+		sc.Enabled = true
+		msg, err = testScraper(ctx, sc)
 	case "subdl", "subsource", "gestdown":
 		o := keepSubSecrets(subsFromForm(r), c.Subs, r)
 		msg, err = testSubtitleProvider(ctx, r.FormValue("kind"), o)
@@ -654,4 +780,14 @@ func selectMode(r *http.Request) string {
 		return ""
 	}
 	return "never"
+}
+
+func buildable(list []config.Scraper) []config.Scraper {
+	var out []config.Scraper
+	for _, sc := range list {
+		if sc.Enabled {
+			out = append(out, sc)
+		}
+	}
+	return out
 }

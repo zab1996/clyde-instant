@@ -106,6 +106,7 @@ func setupOnDemand(ctx context.Context, dataDir string, cfg *config.Store, versi
 
 	od.tmdb = tmdb.New(od.key("tmdb"))
 	od.resolver = resolve.New(scrape.NewTorrentio(), od.providers(), rank.Settings{FilterTrash: true, ExactTitlePasses: true})
+	od.resolver.Sources = func() []scrape.Source { return buildSources(od.cfg.Get().ScraperList()) }
 	od.resolver.KitsuID = anime.NewKitsu().ID
 	od.lib = library.New(cat, od.tmdb)
 	od.lib.Load(od.settings.Pinned, od.settings.Hidden)

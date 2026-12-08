@@ -135,6 +135,56 @@
 </div>
 {{end}}
 
+{{define "sec_scrapers"}}
+<div class="panel">
+<div class="panel-head"><h2>Torrent scrapers</h2>
+  {{if not .EditScraper}}<div class="right"><a class="btn small primary" href="?{{.Q}}scraper=new">+ Add scraper</a></div>{{end}}</div>
+{{if .Scrapers}}<div class="table-wrap"><table>
+<tr><th>Scraper</th><th>Type</th><th>Address</th><th></th></tr>
+{{range .Scrapers}}<tr>
+  <td><b>{{.Name}}</b>{{if not .Enabled}} <span class="pill">off</span>{{end}}</td>
+  <td>{{.Type}}</td>
+  <td class="mono muted">{{with shortURL .URL}}{{.}}{{else}}{{if eq .Type "torrentio"}}torrentio.strem.fun (default options){{else if eq .Type "nyaa"}}nyaa.si{{end}}{{end}}</td>
+  <td><div class="actions" style="justify-content:flex-end">
+    <a class="btn small" href="?{{$.Q}}scraper={{.ID}}">Edit</a>
+    <form method="post" action="/instant/settings/scrapers"><input type="hidden" name="return" value="{{$.Return}}">
+      <input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="action" value="delete">
+      <button class="small danger" onclick="return confirm('Remove {{.Name}}?')">Remove</button></form>
+  </div></td>
+</tr>{{end}}
+</table></div>{{else if not .EditScraper}}<div class="panel-body"><p class="muted">No scraper: debrid accounts have nothing to play.</p></div>{{end}}
+{{with .EditScraper}}
+<form method="post" action="/instant/settings/scrapers" style="border-top:1px solid var(--line)">
+<input type="hidden" name="return" value="{{$.Return}}"><input type="hidden" name="id" value="{{.ID}}">
+<div class="panel-body"><div class="fields">
+  <div><label>Type</label><select name="type" id="sc_type" onchange="scHelp()">
+    {{$t := .Type}}{{range $.ScraperTypes}}<option value="{{.Type}}" data-help="{{.Help}}" {{if eq .Type $t}}selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <div class="help" id="sc_help"></div></div>
+  <div><label>Name</label><input type="text" name="name" value="{{.Name}}" placeholder="e.g. Zilean_1">
+    <div class="help">Versions' scraper priorities refer to this name, as in Clyde.</div></div>
+  <div class="wide"><label>URL</label><input type="text" name="url" placeholder="{{if .URL}}Leave empty to keep ({{shortURL .URL}}){{else}}http://… or the add-on's manifest URL{{end}}" autocomplete="off">
+    <div class="help">Add-on URLs can hold your debrid token, so they are never shown again.</div></div>
+  <div id="sc_key_row"><label>API key</label><input type="password" name="api_key" placeholder="{{if .APIKey}}Leave empty to keep{{end}}" autocomplete="off"></div>
+  <div class="wide"><div class="check"><input type="checkbox" id="sc_enabled" name="enabled" {{if .Enabled}}checked{{end}}><label for="sc_enabled">Enabled</label></div></div>
+</div><div class="help test-result"></div></div>
+<div class="panel-foot">
+  <button class="primary">{{if .ID}}Save scraper{{else}}Add scraper{{end}}</button>
+  <button type="button" data-test="scraper">Test</button>
+  <a class="btn" href="{{$.Return}}">Cancel</a>
+</div>
+</form>
+<script>
+function scHelp() {
+  const sel = document.getElementById("sc_type"), o = sel.options[sel.selectedIndex];
+  document.getElementById("sc_help").textContent = o.dataset.help;
+  document.getElementById("sc_key_row").style.display = sel.value === "jackett" ? "" : "none";
+}
+scHelp();
+</script>
+{{end}}
+</div>
+{{end}}
+
 {{define "sec_indexers"}}
 <div class="panel">
 <div class="panel-head"><h2>Newznab indexers</h2>
