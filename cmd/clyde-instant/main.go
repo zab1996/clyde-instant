@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -97,6 +98,11 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return err
+	}
+	if ok, err := webui.ApplyRestore(dataDir); err != nil {
+		return fmt.Errorf("restoring the backup: %w", err)
+	} else if ok {
+		slog.Info("settings restored from a backup")
 	}
 	statePath := filepath.Join(dataDir, "state.json")
 	st, err := loadState(statePath)
@@ -294,8 +300,13 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		SessionsPath: filepath.Join(dataDir, "ui_sessions.json"),
 		Logs:         logRing,
 		Viewers:      own.viewers,
-		Private:      func() []string { return []string{own.get().ServerToken} },
-		Claimed:      own.claimed,
+		DataDir:      dataDir,
+		Restart: func() {
+			slog.Info("restarting to restore a backup")
+			go func() { time.Sleep(time.Second); stop() }()
+		},
+		Private: func() []string { return []string{own.get().ServerToken} },
+		Claimed: own.claimed,
 		Claim: func(ctx context.Context, userToken string) error {
 			tok, err := own.tv.ClaimToken(ctx, userToken)
 			if err != nil {

@@ -22,6 +22,16 @@
   {{else if eq .Cur.Key "subtitles"}}{{template "sec_subtitles" .}}
   {{else if eq .Cur.Key "storage"}}{{template "sec_storage" .}}
   {{else if eq .Cur.Key "limits"}}{{template "sec_limits" .}}
+  {{else if eq .Cur.Key "backup"}}
+  <div class="panel"><div class="panel-head"><h2>Download a backup</h2></div>
+  <div class="panel-body"><p>One file with your settings and keys, Versions, everyone's Version and rows, this server's Plex registration, watch history and pinned releases. Caches (posters, TMDB details, Usenet) are left out; they fill again by themselves.</p>
+  <p class="muted">It holds your keys and logins: keep it somewhere private.</p></div>
+  <div class="panel-foot"><a class="btn primary" href="/instant/backup">Download backup</a></div></div>
+  <form method="post" action="/instant/backup/restore" enctype="multipart/form-data" class="panel" onsubmit="return confirm('Replace every setting with the backup and restart Clyde Instant?')">
+  <div class="panel-head"><h2>Restore</h2></div>
+  <div class="panel-body"><p>Replaces the settings with a backup's, then restarts Clyde Instant. What is there now is kept in a <span class="mono">before-restore-…</span> folder in the data folder. You sign in again afterwards.</p>
+  <input type="file" name="file" accept=".zip,application/zip" required></div>
+  <div class="panel-foot"><button class="primary">Restore and restart</button></div></form>
   {{else if eq .Cur.Key "plex"}}
   <div class="panel"><div class="panel-head"><h2>plex.tv</h2></div>
   <div class="panel-body"><div class="grid">

@@ -105,6 +105,7 @@ var settingsSections = []settingsSection{
 	{Key: "storage", Title: "Storage", Sub: "Usenet cache and repackaging folders", Group: "System", Icon: "disk"},
 	{Key: "limits", Title: "Request limits", Sub: "What each service was asked today", Group: "System", Icon: "gauge"},
 	{Key: "plex", Title: "Plex", Sub: "This server's registration with plex.tv", Group: "System", Icon: "plex"},
+	{Key: "backup", Title: "Backup", Sub: "Save your settings, or bring them back", Group: "System", Icon: "disk"},
 }
 
 func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {

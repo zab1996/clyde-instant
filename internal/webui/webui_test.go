@@ -80,7 +80,7 @@ func newTest(t *testing.T) (*Server, *fakeApp, http.Handler, *http.Cookie) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{App: app, MachineID: "abc", Config: store,
+	s := &Server{App: app, MachineID: "abc", Config: store, DataDir: dir,
 		Authorize: func(context.Context, string) (bool, error) { return true, nil }}
 	h := s.Handler()
 	rec := httptest.NewRecorder()
@@ -93,7 +93,8 @@ func TestPagesRender(t *testing.T) {
 	for _, path := range []string{"/instant/", "/instant/library", "/instant/versions", "/instant/versions/edit?name=1080p",
 		"/instant/log", "/instant/log/1", "/instant/settings", "/instant/settings?usenet=new",
 		"/instant/settings?indexer=new", "/instant/setup", "/instant/setup?step=sources&usenet=new",
-		"/instant/setup?step=metadata", "/instant/setup?step=storage"} {
+		"/instant/setup?step=metadata", "/instant/setup?step=storage", "/instant/settings?section=backup",
+		"/instant/settings?section=playback"} {
 		req := httptest.NewRequest("GET", path, nil)
 		req.AddCookie(cookie)
 		rec := httptest.NewRecorder()

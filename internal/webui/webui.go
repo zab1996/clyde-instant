@@ -113,6 +113,11 @@ type Server struct {
 	PasteSite string
 	// Logs is the recent log, for the Logs page (nil: no page content).
 	Logs *logbuf.Ring
+	// DataDir is the data folder, for backups.
+	DataDir string
+	// Restart stops the server so it starts again (Docker's restart
+	// policy); nil when it cannot.
+	Restart func()
 
 	HTTP *http.Client
 
@@ -221,6 +226,8 @@ func (s *Server) Handler() http.Handler {
 	page("GET "+prefix+"/logs/share", func(w http.ResponseWriter, r *http.Request) { s.logsDownload(w, r, false) })
 	page("POST "+prefix+"/logs/share", s.logsShare)
 	page("GET "+prefix+"/settings", s.settingsPage)
+	page("GET "+prefix+"/backup", s.backupDownload)
+	page("POST "+prefix+"/backup/restore", s.backupRestore)
 	page("POST "+prefix+"/settings/{section}", s.settingsSave)
 	page("POST "+prefix+"/test", s.testAction)
 	page("GET "+prefix+"/setup", s.setupPage)

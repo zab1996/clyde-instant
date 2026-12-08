@@ -7,7 +7,7 @@ Clyde-style **Versions** and streams it straight from your debrid account or
 Usenet.
 
 > **Status: pre-alpha.** It plays movies and TV in Plex apps and Plex Web, but
-> expect rough edges. Back up `/data` before updating.
+> expect rough edges. Download a backup (Settings → Backup) before updating.
 
 Not affiliated with Plex, Inc.
 
@@ -312,6 +312,12 @@ Everything lives in `/data` (Docker) or the `-data` folder:
 | `pins.json` | releases pinned to titles |
 
 Keep it private: it holds your keys.
+
+**Settings → Backup** downloads the files that matter (settings and keys,
+Versions, everyone's Version and rows, the Plex registration, watch history,
+pins) as one zip, and restores one: Clyde Instant restarts with it, keeping
+what it replaced in a `before-restore-…` folder. Docker starts it again by
+itself; without Docker, start it again.
 
 ## Troubleshooting
 
