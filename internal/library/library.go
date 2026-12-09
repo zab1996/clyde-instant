@@ -393,7 +393,22 @@ func (l *Library) Search(ctx context.Context, q string) []*catalog.Movie {
 		slog.Warn("tmdb search failed", "query", q, "err", err)
 		return l.Base.Search(ctx, q)
 	}
-	return l.many(ctx, ids)
+	// Films only in cinemas cannot be played (every copy is a recording):
+	// nothing shows that nobody can play.
+	found := l.many(ctx, ids)
+	kept := found[:0]
+	for _, m := range found {
+		if l.Released(m) {
+			kept = append(kept, m)
+		}
+	}
+	return kept
+}
+
+// Released reports whether a film can be streamed or bought by now (a day
+// early, see EarlyDays). Films without TMDB dates count as released.
+func (l *Library) Released(m *catalog.Movie) bool {
+	return m.AvailableFrom == "" || m.AvailableFrom <= l.now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
 }
 
 // now is the time in the owner's time zone.
