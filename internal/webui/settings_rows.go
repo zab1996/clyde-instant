@@ -194,6 +194,9 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 			return "", fmt.Errorf("no such person")
 		}
 	}
+	if action == "copy" {
+		return s.copyRows(r, user, name)
+	}
 	err := s.Config.Update(func(c *config.Config) error {
 		if action == "region" {
 			c.Rows.Region = strings.ToUpper(strings.TrimSpace(r.FormValue("region")))
@@ -245,6 +248,60 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 		return nil
 	})
 	return msg, err
+}
+
+// copyRows gives the rows of both libraries that user (or everyone, "")
+// sees to someone else: one person, everyone ("*"), or all people ("all").
+// They become the target's own rows, as if set up by hand.
+func (s *Server) copyRows(r *http.Request, user, name string) (string, error) {
+	to := r.FormValue("to")
+	viewers := s.rowViewers(r.Context())
+	type target struct{ id, name string }
+	var targets []target
+	switch to {
+	case "":
+		return "", fmt.Errorf("choose who to copy the rows to")
+	case "*":
+		if user == "" {
+			return "", fmt.Errorf("these are everyone's rows already")
+		}
+		targets = []target{{"", "everyone"}}
+	case "all":
+		for _, v := range viewers {
+			if v.ID != user {
+				targets = append(targets, target{v.ID, v.Name})
+			}
+		}
+	default:
+		for _, v := range viewers {
+			if v.ID == to && to != user {
+				targets = []target{{v.ID, v.Name}}
+			}
+		}
+		if len(targets) == 0 {
+			return "", fmt.Errorf("no such person")
+		}
+	}
+	if len(targets) == 0 {
+		return "", fmt.Errorf("nobody else to copy the rows to")
+	}
+	err := s.Config.Update(func(c *config.Config) error {
+		for _, section := range []string{"movies", "tv"} {
+			rows, _ := c.RowsForUser(section, user)
+			for _, t := range targets {
+				c.SetRows(section, t.id, t.name, append([]config.LibraryRow{}, rows...))
+			}
+		}
+		return nil
+	})
+	from := "Everyone's rows"
+	if user != "" {
+		from = name + "'s rows"
+	}
+	if len(targets) == 1 {
+		return from + " copied to " + targets[0].name, err
+	}
+	return fmt.Sprintf("%s copied to %d people", from, len(targets)), err
 }
 
 func rowFromForm(r *http.Request, section string) (config.LibraryRow, error) {

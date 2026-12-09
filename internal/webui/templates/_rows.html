@@ -5,6 +5,15 @@
   {{else}}What people see unless they have rows of their own.{{end}}</p>
 {{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.MoviesOwn}}
 {{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.TVOwn}}
+{{if or $d.User (gt (len $d.Tabs) 0)}}<form method="post" action="/instant/settings/rows" class="panel">
+<input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="action" value="copy"><input type="hidden" name="user" value="{{$d.User}}">
+<div class="panel-head"><h2>Copy rows</h2></div>
+<div class="panel-body"><div class="fields"><div><label>Copy {{if $d.User}}{{$d.UserName}}'s{{else}}these{{end}} Movies and TV Shows rows to</label>
+  <select name="to"><option value="">Choose…</option>{{if $d.User}}<option value="*">Everyone</option>{{end}}<option value="all">All people</option>
+  {{range $d.Tabs}}{{if ne .ID $d.User}}<option value="{{.ID}}">{{.Name}}</option>{{end}}{{end}}</select>
+  <div class="help">They get their own copy: later changes here don't reach them, and theirs can be changed on their own.</div></div></div></div>
+<div class="panel-foot"><button class="primary small">Copy rows</button></div>
+</form>{{end}}
 {{if not $d.User}}<form method="post" action="/instant/settings/rows" class="panel">
 <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="action" value="region">
 <div class="panel-head"><h2>Streaming region</h2></div>

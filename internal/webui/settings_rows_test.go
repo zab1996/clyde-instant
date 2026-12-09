@@ -63,3 +63,61 @@ func TestReorderKeepsEveryRow(t *testing.T) {
 		t.Fatalf("got %s, want cab", got)
 	}
 }
+
+// One person's rows can be copied to another, to everyone, or to all.
+func TestCopyRowsToOthers(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	s.Viewers = func(context.Context) ([]Viewer, error) {
+		return []Viewer{{ID: "1", Name: "Owner"}, {ID: "2", Name: "Alex"}, {ID: "3", Name: "Sam"}}, nil
+	}
+	do := func(user string, form url.Values) string {
+		form.Set("return", "/instant/users?user="+user)
+		form.Set("library", "movies")
+		form.Set("user", user)
+		loc, _ := url.QueryUnescape(post(t, h, cookie, "/instant/settings/rows", form).Header().Get("Location"))
+		return loc
+	}
+	do("2", url.Values{"action": {"toggle"}, "id": {"trending"}})
+	do("2", url.Values{"action": {"add"}, "kind": {"tmdb_list"}, "list": {"8295"}, "title": {"Nineties"}})
+	titles := func(section, user string) string {
+		rows, _ := s.Config.Get().RowsForUser(section, user)
+		var out []string
+		for _, r := range rows {
+			if r.Enabled {
+				out = append(out, r.Title)
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	alex := titles("movies", "2")
+	if loc := do("2", url.Values{"action": {"copy"}, "to": {"3"}}); !strings.Contains(loc, "copied to Sam") {
+		t.Fatalf("copy to Sam: %s", loc)
+	}
+	if titles("movies", "3") != alex || !strings.Contains(alex, "Nineties") {
+		t.Fatalf("Sam got %q, Alex has %q", titles("movies", "3"), alex)
+	}
+	if _, own := s.Config.Get().RowsForUser("tv", "3"); !own {
+		t.Error("both libraries are copied")
+	}
+	if titles("movies", "1") == alex {
+		t.Error("the owner was not asked for")
+	}
+	// Sam's copy is their own: a later change to Alex's does not reach it.
+	do("2", url.Values{"action": {"toggle"}, "id": {"popular"}})
+	if titles("movies", "3") != alex {
+		t.Error("Sam's copy followed Alex's later change")
+	}
+	do("2", url.Values{"action": {"copy"}, "to": {"*"}})
+	if titles("movies", "") != titles("movies", "2") {
+		t.Error("copy to everyone")
+	}
+	if loc := do("", url.Values{"action": {"copy"}, "to": {"all"}}); !strings.Contains(loc, "copied to 3 people") {
+		t.Errorf("copy everyone's to all: %s", loc)
+	}
+	if loc := do("2", url.Values{"action": {"copy"}, "to": {"2"}}); !strings.Contains(loc, "Not saved") {
+		t.Errorf("copying to the same person should be refused: %s", loc)
+	}
+	if body := get200(t, h, cookie, "/instant/users?user=2"); !strings.Contains(body, "Copy rows") || !strings.Contains(body, `<option value="3">Sam</option>`) {
+		t.Error("Users page lacks the Copy rows form")
+	}
+}
