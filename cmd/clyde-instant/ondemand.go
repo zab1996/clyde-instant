@@ -299,7 +299,25 @@ const fitTries = 3
 // browserKey keeps a browser's picks apart from the apps' in the resolver.
 const browserKey = " (browser)"
 
+// notOutYet says why a film cannot be played yet: it has no digital or disc
+// release (TMDB, by Clyde's rules: library.AvailableFrom). Releases of a film
+// only in cinemas are cams, whatever their names claim ("WEB-DL"), so none
+// is searched for. Episodes show from their air time and are not held here.
+func notOutYet(m *catalog.Movie, now time.Time) error {
+	if m.Show != nil || m.AvailableFrom == "" {
+		return nil
+	}
+	if m.AvailableFrom <= now.AddDate(0, 0, library.EarlyDays).Format("2006-01-02") {
+		return nil
+	}
+	return fmt.Errorf("%s is not out to stream or buy yet (expected around %s): copies now are cinema recordings", m.Title, m.AvailableFrom)
+}
+
 func (od *onDemand) resolve(ctx context.Context, m *catalog.Movie) error {
+	if err := notOutYet(m, time.Now().In(od.cfg.Get().Zone())); err != nil {
+		slog.Info("not playing", "title", m.DisplayTitle(), "reason", err)
+		return err
+	}
 	name, v, revision := od.versionFor(ctx)
 	if v == nil {
 		return fmt.Errorf("no active Version")
