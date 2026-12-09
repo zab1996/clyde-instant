@@ -43,6 +43,10 @@ type Config struct {
 	// UserVersions is the Version of each viewer with one of their own, by
 	// plex.tv account id; the others have the active one.
 	UserVersions map[string]string `json:"user_versions,omitempty"`
+	// AwayVersions is the Version used away from home (a request not from a
+	// private address), by plex.tv account id; "*" is everyone's. Without one
+	// the Version at home is used.
+	AwayVersions map[string]string `json:"away_versions,omitempty"`
 	// SetupDone is set when the setup wizard finishes. Until then the web
 	// UI sends the owner to the wizard.
 	SetupDone bool `json:"setup_done"`
@@ -286,6 +290,7 @@ func (c Config) clone() Config {
 	}
 	out.Rows = c.Rows.clone()
 	out.UserVersions = maps.Clone(c.UserVersions)
+	out.AwayVersions = maps.Clone(c.AwayVersions)
 	out.Subs.Languages = append([]string(nil), c.Subs.Languages...)
 	return out
 }

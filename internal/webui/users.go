@@ -17,6 +17,7 @@ type usersData struct {
 	Versions []string
 	Active   string // everyone's Version
 	Own      string // this person's, "" when they have everyone's
+	Away     string // the away-from-home Version of this person (or everyone's), "" as at home
 }
 
 func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
@@ -29,6 +30,9 @@ func (s *Server) usersPage(w http.ResponseWriter, r *http.Request) {
 	slices.Sort(d.Versions)
 	if v := c.UserVersions[d.Rows.User]; versions[v] != nil {
 		d.Own = v
+	}
+	if v := c.AwayVersions[awayKey(d.Rows.User)]; versions[v] != nil {
+		d.Away = v
 	}
 	s.render(w, r, "users", map[string]any{"U": d, "Rows": d.Rows, "Return": usersURL(d.Rows.User), "C": c})
 }
@@ -45,10 +49,46 @@ func usersURL(user string) string {
 func (s *Server) usersVersion(w http.ResponseWriter, r *http.Request) {
 	user, version := r.FormValue("user"), r.FormValue("version")
 	msg, err := s.saveUserVersion(r, user, version)
+	if err == nil && r.Form.Has("away") {
+		var away string
+		away, err = s.saveAwayVersion(r, user, r.FormValue("away"))
+		msg += ". " + away
+	}
 	if err != nil {
 		msg = "Not saved: " + err.Error()
 	}
 	back(w, r, usersURL(user), msg)
+}
+
+// awayKey is where AwayVersions keeps a person's away Version ("*" everyone).
+func awayKey(user string) string {
+	if user == "" {
+		return "*"
+	}
+	return user
+}
+
+// saveAwayVersion sets the Version used away from home for everyone (user "")
+// or one person; "" means the same as at home.
+func (s *Server) saveAwayVersion(r *http.Request, user, version string) (string, error) {
+	if versions, _ := s.App.Versions(); version != "" && versions[version] == nil {
+		return "", errors.New("no such Version")
+	}
+	err := s.Config.Update(func(c *config.Config) error {
+		if version == "" {
+			delete(c.AwayVersions, awayKey(user))
+			return nil
+		}
+		if c.AwayVersions == nil {
+			c.AwayVersions = map[string]string{}
+		}
+		c.AwayVersions[awayKey(user)] = version
+		return nil
+	})
+	if version == "" {
+		return "Away from home: same as at home", err
+	}
+	return "Away from home: " + version, err
 }
 
 func (s *Server) saveUserVersion(r *http.Request, user, version string) (string, error) {

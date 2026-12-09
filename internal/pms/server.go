@@ -268,7 +268,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			}
 			r = r.WithContext(ctx)
 		}
-		r = withClientClass(r)
+		r = withAway(withClientClass(r))
 		next.ServeHTTP(w, r)
 	})
 }

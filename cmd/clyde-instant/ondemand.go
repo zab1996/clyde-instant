@@ -208,20 +208,37 @@ func (od *onDemand) activeVersion() (name string, v rank.Version, revision int) 
 	return name, od.versions[name], od.revision
 }
 
-// versionFor is the Version of the viewer a request is for: their own, else
-// the active one.
+// versionFor is the Version of the viewer a request is for. At home: their
+// own, else the active one. Away from home (pms.Away): their own away
+// Version; else, for someone with their own Version, that one; else
+// everyone's away Version; else as at home.
 func (od *onDemand) versionFor(ctx context.Context) (name string, v rank.Version, revision int) {
-	if id := pms.ViewerID(ctx); id != 0 {
-		own := od.cfg.Get().UserVersions[strconv.FormatInt(id, 10)]
-		od.mu.Lock()
-		v, ok := od.versions[own]
-		revision := od.revision
-		od.mu.Unlock()
-		if ok {
-			return own, v, revision
+	c := od.cfg.Get()
+	id := ""
+	if n := pms.ViewerID(ctx); n != 0 {
+		id = strconv.FormatInt(n, 10)
+	}
+	var tries []string
+	if pms.Away(ctx) {
+		if id != "" {
+			tries = append(tries, c.AwayVersions[id])
+		}
+		if id == "" || c.UserVersions[id] == "" {
+			tries = append(tries, c.AwayVersions["*"])
 		}
 	}
-	return od.activeVersion()
+	if id != "" {
+		tries = append(tries, c.UserVersions[id])
+	}
+	od.mu.Lock()
+	defer od.mu.Unlock()
+	for _, n := range tries {
+		if v, ok := od.versions[n]; ok && n != "" {
+			return n, v, od.revision
+		}
+	}
+	name = od.settings.ActiveVersion
+	return name, od.versions[name], od.revision
 }
 
 // versionName is versionFor's name.

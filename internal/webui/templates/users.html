@@ -16,6 +16,13 @@
     {{range $u.Versions}}<option value="{{.}}" {{if $d.User}}{{if eq . $u.Own}}selected{{end}}{{else if eq . $u.Active}}selected{{end}}>{{.}}</option>{{end}}
   </select>
   <div class="help">{{if $d.User}}Applies to the next title {{$d.UserName}} opens. Two people can watch the same title with different Versions; it is searched only once.{{else}}The active Version: for everyone without one of their own.{{end}} Make and edit them under <a href="/instant/versions">Versions</a>.</div>
+</div><div>
+  <label for="away_version">Away from home{{if $d.User}}, {{$d.UserName}} plays with{{else}}, everyone plays with{{end}}</label>
+  <select id="away_version" name="away">
+    <option value="" {{if not $u.Away}}selected{{end}}>Same as at home</option>
+    {{range $u.Versions}}<option value="{{.}}" {{if eq . $u.Away}}selected{{end}}>{{.}}</option>{{end}}
+  </select>
+  <div class="help">Away from home is anywhere but your own network: friends at their houses, phones on mobile data, anyone coming in through remote access or Plex's relay. For example 4K at home and 1080p away. {{if $d.User}}Without one, {{$d.UserName}} gets their own Version above if they have one, else everyone's away Version.{{else}}People with a Version of their own keep it away from home unless they get their own away Version.{{end}}</div>
 </div></div></div>
 <div class="panel-foot"><button class="primary">Save Version</button></div>
 </form>

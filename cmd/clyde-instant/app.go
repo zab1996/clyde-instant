@@ -144,17 +144,21 @@ func (od *onDemand) DeleteVersion(name string) error {
 // moveUsers gives the viewers who have Version from the Version to; "" means
 // everyone's.
 func (od *onDemand) moveUsers(from, to string) error {
-	if !slices.Contains(slices.Collect(maps.Values(od.cfg.Get().UserVersions)), from) {
+	c := od.cfg.Get()
+	if !slices.Contains(slices.Collect(maps.Values(c.UserVersions)), from) &&
+		!slices.Contains(slices.Collect(maps.Values(c.AwayVersions)), from) {
 		return nil
 	}
 	return od.cfg.Update(func(c *config.Config) error {
-		for id, name := range c.UserVersions {
-			switch {
-			case name != from:
-			case to == "":
-				delete(c.UserVersions, id)
-			default:
-				c.UserVersions[id] = to
+		for _, m := range []map[string]string{c.UserVersions, c.AwayVersions} {
+			for id, name := range m {
+				switch {
+				case name != from:
+				case to == "":
+					delete(m, id)
+				default:
+					m[id] = to
+				}
 			}
 		}
 		return nil
