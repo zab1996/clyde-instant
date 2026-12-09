@@ -86,3 +86,27 @@ func TestKnownTokensOutliveAnOutage(t *testing.T) {
 		t.Errorf("token last seen days ago: %d %v, want an error", id, err)
 	}
 }
+
+// Manage Library Access offers only the libraries a server registered: they
+// go to servers.xml as Directory siblings of the Server, as PMS writes them.
+func TestRegisterServerSendsTheLibraries(t *testing.T) {
+	var body string
+	c := New("mid", "1.0", "p")
+	c.HTTP = &http.Client{Transport: answers(func(r *http.Request) (int, string, error) {
+		raw, _ := io.ReadAll(r.Body)
+		body = string(raw)
+		return 201, "", nil
+	})}
+	c.Sections = func() []Section {
+		return []Section{{1, "movie", "Movies", "u1"}, {2, "show", "TV & Shows", "u2"}}
+	}
+	if err := c.RegisterServer(context.Background(), "tok", "Clyde Instant", 32400); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`<MediaContainer size="3">`, `machineIdentifier="mid"`, `</Server><Directory key="1" type="movie" title="Movies" uuid="u1"`,
+		`<Directory key="2" type="show" title="TV &amp; Shows" uuid="u2"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("registration lacks %s:\n%s", want, body)
+		}
+	}
+}

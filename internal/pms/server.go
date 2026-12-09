@@ -11,6 +11,7 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/markers"
+	"github.com/zab1996/clyde-instant/internal/plextv"
 	"github.com/zab1996/clyde-instant/internal/stream"
 	"github.com/zab1996/clyde-instant/internal/watch"
 )
@@ -138,6 +139,16 @@ func (s *Server) Sessions() []Session { return s.sessions.list() }
 
 func (s *Server) sectionUUID() string   { return s.libraryUUID("movies") }
 func (s *Server) tvSectionUUID() string { return s.libraryUUID("tv") }
+
+// Sections are the libraries, as registered with plex.tv (key, type, title,
+// uuid), so the owner can share them.
+func (s *Server) Sections() []plextv.Section {
+	out := []plextv.Section{{Key: moviesSectionID, Type: "movie", Title: "Movies", UUID: s.sectionUUID()}}
+	if s.TV != nil {
+		out = append(out, plextv.Section{Key: tvSectionID, Type: "show", Title: "TV Shows", UUID: s.tvSectionUUID()})
+	}
+	return out
+}
 
 // libraryUUID is a library's fixed id, derived from the server's.
 func (s *Server) libraryUUID(name string) string {

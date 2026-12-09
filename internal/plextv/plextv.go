@@ -41,6 +41,9 @@ type Client struct {
 	Version   string
 	Product   string
 	HTTP      *http.Client
+	// Sections are the libraries registered with the server; plex.tv offers
+	// only these when the owner shares the server. Optional.
+	Sections func() []Section
 
 	mu      sync.Mutex
 	tokens  map[string]tokenCheck
@@ -275,18 +278,42 @@ func (c *Client) Publish(ctx context.Context, serverToken string, uris []string,
 	return nil
 }
 
-// RegisterServer sends the server info a PMS posts to servers.xml. Until a
-// freshly claimed token has been through this call, plex.tv rejects it on
-// server endpoints (1080) and lists the server without an accessToken, so the
-// Plex apps report "Not authorized". plex.tv answers 422 here even for a real
-// PMS; the registration still takes effect, so 422 is not an error.
+// Section is a library as plex.tv knows it: Manage Library Access lists a
+// server's registered sections and nothing else.
+type Section struct {
+	Key         int
+	Type, Title string
+	UUID        string
+}
+
+// RegisterServer sends the server info a PMS posts to servers.xml: one Server
+// followed by its libraries as Directory siblings (as PMS 1.43 writes it).
+// Until a freshly claimed token has been through this call, plex.tv rejects
+// it on server endpoints (1080) and lists the server without an accessToken,
+// so the Plex apps report "Not authorized". plex.tv answers 422 to some
+// bodies even from a real PMS; the registration still takes effect, so 422
+// is not an error.
 func (c *Client) RegisterServer(ctx context.Context, serverToken, name string, port int) error {
+	var sections []Section
+	if c.Sections != nil {
+		sections = c.Sections()
+	}
 	var b strings.Builder
-	b.WriteString(`<MediaContainer size="1"><Server name="`)
+	fmt.Fprintf(&b, `<MediaContainer size="%d"><Server name="`, 1+len(sections))
 	_ = xml.EscapeText(&b, []byte(name)) // a Builder does not fail
 	fmt.Fprintf(&b, `" port="%d" machineIdentifier="%s" version="`, port, c.MachineID)
 	_ = xml.EscapeText(&b, []byte(c.Version))
-	b.WriteString(`"/></MediaContainer>`)
+	b.WriteString(`"></Server>`)
+	for _, sec := range sections {
+		fmt.Fprintf(&b, `<Directory key="%d" type="`, sec.Key)
+		_ = xml.EscapeText(&b, []byte(sec.Type))
+		b.WriteString(`" title="`)
+		_ = xml.EscapeText(&b, []byte(sec.Title))
+		b.WriteString(`" uuid="`)
+		_ = xml.EscapeText(&b, []byte(sec.UUID))
+		b.WriteString(`" language="en-US"></Directory>`)
+	}
+	b.WriteString(`</MediaContainer>`)
 
 	u := "https://servers.plex.tv/servers.xml?auth_token=" + url.QueryEscape(serverToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, strings.NewReader(b.String()))

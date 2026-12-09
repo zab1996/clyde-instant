@@ -229,6 +229,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 			s := own.get()
 			srv.SetIdentity(cfgStore.Get().Server.Name, s.OwnerUsername)
 			go rem.keepCertificate(ctx, republish)
+			own.tv.Sections = srv.Sections
 			go own.tv.KeepPublished(ctx, s.ServerToken, func() (string, int, []string, bool) {
 				c := cfgStore.Get()
 				uris := c.Server.Publish
