@@ -46,7 +46,9 @@ debrid and Usenet.
 - **Per person:** each person (you, your Plex Home and friends you share
   the server with) can have their own
   Version and library rows. Two people can watch one title with different
-  Versions; it is searched once. Rows can be copied from one person to others.
+  Versions; it is searched once. Each person (or everyone) can also get a
+  different Version away from home, e.g. 4K at home and 1080p remote. Rows
+  can be copied from one person to others.
 - **Your rows:** choose, order and add the rows of the Movies and TV Shows
   libraries (genre, streaming service, years, TMDB and public MDBList lists).
 - **Subtitles:** downloaded on Play from OpenSubtitles (login only, no API key),
