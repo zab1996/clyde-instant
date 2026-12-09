@@ -17,7 +17,7 @@ type LibraryRow struct {
 	YearTo   int    `json:"year_to,omitempty"`
 	Sort     string `json:"sort,omitempty"` // popular, rating, newest
 	MinVotes int    `json:"min_votes,omitempty"`
-	List     string `json:"list,omitempty"` // TMDB list id
+	List     string `json:"list,omitempty"` // TMDB list id, or MDBList "user/list"
 }
 
 // LibraryRows are the rows of both libraries. A nil list means the defaults;
@@ -126,6 +126,7 @@ var RowKinds = []RowKind{
 	{"decade", "Years", "Popular titles from a range of years (a decade).", true, true, false},
 	{"discover", "Custom mix", "Genre, service, years, sort and minimum votes together.", true, true, false},
 	{"tmdb_list", "TMDB list", "A public list on themoviedb.org, by its number.", true, true, false},
+	{"mdblist", "MDBList list", "A public list on mdblist.com, by its address.", true, true, false},
 }
 
 // KindOf finds a row kind.

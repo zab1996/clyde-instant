@@ -7,6 +7,7 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/mdblist"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
 )
 
@@ -49,9 +50,13 @@ func (l *Library) fetchFor(tv bool, r config.LibraryRow, region string) func(con
 		}
 	case "genre", "provider", "decade", "discover":
 		return func(ctx context.Context) ([]int, error) { return l.TMDB.DiscoverIDs(ctx, d) }
-	case "tmdb_list":
+	case "tmdb_list", "mdblist":
 		return func(ctx context.Context) ([]int, error) {
-			movies, shows, err := l.TMDB.ListItems(ctx, r.List)
+			items := l.TMDB.ListItems
+			if r.Kind == "mdblist" {
+				items = l.mdbList()
+			}
+			movies, shows, err := items(ctx, r.List)
 			if tv {
 				return shows, err
 			}
@@ -81,4 +86,12 @@ func (l *Library) RowShows(ctx context.Context, r config.LibraryRow, region stri
 		return nil
 	}
 	return l.showRow(ctx, rowKey(true, r, region), fetch)
+}
+
+// mdbList reads an MDBList list (MDBList, or mdblist.com when nil).
+func (l *Library) mdbList() func(ctx context.Context, path string) (movies, shows []int, err error) {
+	if l.MDBList != nil {
+		return l.MDBList
+	}
+	return mdblist.Items
 }

@@ -370,6 +370,8 @@ var builtin = []struct {
 	{"Torrentio", Rule{PerSecond: 1, Burst: 3}, []string{"torrentio.strem.fun"}},
 	{"Nyaa", Rule{PerSecond: 0.5, Burst: 2}, []string{"nyaa.si"}},
 	{"Kitsu", Rule{PerSecond: 2, Burst: 4}, []string{"kitsu.io"}},
+	// MDBList rows: one request per list an hour.
+	{"MDBList", Rule{PerSecond: 1, Burst: 3}, []string{"mdblist.com"}},
 	// Trying one release takes up to five requests, with a viewer waiting: the
 	// bursts let a whole start through at once. In the busiest minute that is
 	// 210 of the 250 Real-Debrid allows and 140 of TorBox's 300.

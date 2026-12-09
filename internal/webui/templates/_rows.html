@@ -15,7 +15,7 @@
 <script>
 function rowFields(sel) {
   const form = sel.closest("form"), k = sel.value;
-  const show = {genre: ["genre", "sort"], provider: ["provider", "sort"], decade: ["years", "sort"], discover: ["genre", "provider", "years", "sort", "votes"], tmdb_list: ["list"]}[k] || [];
+  const show = {genre: ["genre", "sort"], provider: ["provider", "sort"], decade: ["years", "sort"], discover: ["genre", "provider", "years", "sort", "votes"], tmdb_list: ["list"], mdblist: ["mdblist"]}[k] || [];
   form.querySelectorAll("[data-f]").forEach(el => el.style.display = show.includes(el.dataset.f) ? "" : "none");
   const help = sel.options[sel.selectedIndex].dataset.help || "";
   form.querySelector(".kind-help").textContent = help;

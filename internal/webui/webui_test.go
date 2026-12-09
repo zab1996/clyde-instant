@@ -456,6 +456,15 @@ func TestLibraryRowsSettings(t *testing.T) {
 	if m := s.Config.Get().RowsFor("movies"); m[len(m)-1].List != "8295" {
 		t.Errorf("list id from a pasted address: %+v", m[len(m)-1])
 	}
+	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"add"}, "kind": {"mdblist"},
+		"mdblist": {"https://mdblist.com/lists/someone/best-shows/"}})
+	if tv := rows(); tv[len(tv)-1].Kind != "mdblist" || tv[len(tv)-1].List != "someone/best-shows" {
+		t.Errorf("MDBList path from a pasted address: %+v", tv[len(tv)-1])
+	}
+	rec = post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"add"}, "kind": {"mdblist"}, "mdblist": {"nonsense"}})
+	if loc, _ := url.QueryUnescape(rec.Header().Get("Location")); !strings.Contains(loc, "Not saved") {
+		t.Errorf("a bad MDBList address should be refused: %s", loc)
+	}
 	post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {ret}, "library": {"tv"}, "action": {"reset"}})
 	if len(rows()) != len(config.DefaultTVRows()) {
 		t.Error("reset should restore the defaults")

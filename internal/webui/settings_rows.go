@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/config"
+	"github.com/zab1996/clyde-instant/internal/mdblist"
 	"github.com/zab1996/clyde-instant/internal/tmdb"
 )
 
@@ -281,6 +282,11 @@ func rowFromForm(r *http.Request, section string) (config.LibraryRow, error) {
 		row.List = strings.SplitN(strings.SplitN(row.List, "-", 2)[0], "?", 2)[0]
 		if _, err := strconv.Atoi(row.List); err != nil {
 			return row, fmt.Errorf("give the TMDB list's number (from its address)")
+		}
+	case "mdblist":
+		row.List = mdblist.Path(r.FormValue("mdblist"))
+		if row.List == "" {
+			return row, fmt.Errorf("give the MDBList list's address (mdblist.com/lists/someone/list-name)")
 		}
 	}
 	if row.Sort == "" && (kind == "genre" || kind == "provider" || kind == "decade") {

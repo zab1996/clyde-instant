@@ -49,6 +49,9 @@ type Library struct {
 	// Zone is where "today" is (the owner's time zone); time.Local when nil.
 	Zone func() *time.Location
 
+	// MDBList reads a public MDBList list; mdblist.Items when nil.
+	MDBList func(ctx context.Context, path string) (movies, shows []int, err error)
+
 	// OnChange is called after pins or hides change, to persist them.
 	OnChange func(pinned, hidden []int)
 
