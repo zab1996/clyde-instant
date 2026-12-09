@@ -229,6 +229,32 @@ func (s *Service) Fetch(ctx context.Context, q Query, embedded []string) ([]Side
 	return s.Cached(q), errors.Join(errs...)
 }
 
+// Found are the wanted languages with no subtitle saved for this release
+// that the last search found subtitles for: Fetch would download one. No
+// network call; nothing when nothing was searched yet.
+func (s *Service) Found(q Query, embedded []string) []lang.Language {
+	if !s.Enabled() || q.IMDbID == "" && q.TVDBID == 0 {
+		return nil
+	}
+	have := s.Cached(q)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []lang.Language
+	for _, l := range s.wanted(s.Settings(), embedded) {
+		if hasLang(have, l, q.Release) {
+			continue
+		}
+		for _, o := range q.orders() {
+			h, ok := s.searches[titleKey(o)+"|"+l.Code1+"|"+o.Release]
+			if ok && len(h.cands) > 0 && time.Since(h.at) < searchTTL {
+				out = append(out, l)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // hasLang reports a subtitle in the language made for this release.
 func hasLang(have []Sidecar, l lang.Language, release string) bool {
 	for _, h := range have {

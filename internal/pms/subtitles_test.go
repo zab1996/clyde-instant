@@ -197,3 +197,41 @@ func TestReadingTheFileStartsPlay(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// Plezy plays from the details answer and loads every listed subtitle as
+// playback starts; it never asks for the list again. A subtitle found but not
+// downloaded is listed, and asking for its file downloads it (that is Play).
+func TestPendingSubtitleDownloadsWhenThePlayerAsks(t *testing.T) {
+	s := testServer()
+	m := s.Catalog.Get(context.Background(), 1)
+	path := filepath.Join(t.TempDir(), "en.srt")
+	m.SetSidecars([]catalog.Sidecar{{Language: "en", Code2: "eng", Name: "English", Pending: true}})
+	fetched := 0
+	s.FetchSubtitles = func(_ context.Context, got *catalog.Movie) {
+		fetched++
+		os.WriteFile(path, []byte("1\n00:00:01,000 --> 00:00:02,000\nHasta la vista\n"), 0o644)
+		got.SetSidecars([]catalog.Sidecar{{Language: "en", Code2: "eng", Name: "English", Provider: "OpenSubtitles", Path: path}})
+	}
+	req := httptest.NewRequest("GET", "/library/metadata/1", nil)
+	req.Header.Set("X-Plex-Token", "t")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `key="/library/streams/180"`) || fetched != 0 {
+		t.Fatalf("details should list the pending subtitle without downloading (%d):\n%s", fetched, rec.Body.String())
+	}
+	req = httptest.NewRequest("GET", "/library/streams/180.srt", nil)
+	req.Header.Set("X-Plex-Token", "t")
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Hasta la vista") || fetched != 1 {
+		t.Fatalf("pending subtitle: %d %q (downloads %d)", rec.Code, rec.Body.String(), fetched)
+	}
+	// Nothing could be downloaded: not found, not an empty file.
+	m.SetSidecars([]catalog.Sidecar{{Language: "fr", Code2: "fre", Name: "French", Pending: true}})
+	s.FetchSubtitles = func(context.Context, *catalog.Movie) {}
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/library/streams/180.srt?X-Plex-Token=t", nil))
+	if rec.Code != 404 {
+		t.Fatalf("failed pending download: %d", rec.Code)
+	}
+}

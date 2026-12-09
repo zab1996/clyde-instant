@@ -256,3 +256,26 @@ func TestSubtitlesUseTheTVDBOrder(t *testing.T) {
 		}
 	}
 }
+
+// Found names what a search found and Fetch would download, without
+// downloading; once saved for the release it is no longer pending.
+func TestFoundListsSearchedLanguagesUntilDownloaded(t *testing.T) {
+	fetches := 0
+	p := &fakeProvider{name: "SubDL", cands: []Candidate{cand("SubDL", "x", []byte(srt), nil, &fetches)}}
+	s := newService(t, p)
+	q := Query{IMDbID: "tt1", Title: "Movie", Release: "r"}
+	if got := s.Found(q, nil); len(got) != 0 {
+		t.Fatalf("found %v before any search", got)
+	}
+	s.Search(context.Background(), q, nil)
+	got := s.Found(q, nil)
+	if len(got) != 1 || got[0].Code1 != "en" || fetches != 0 {
+		t.Fatalf("found %v after searching (%d downloads)", got, fetches)
+	}
+	if _, err := s.Fetch(context.Background(), q, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Found(q, nil); len(got) != 0 {
+		t.Fatalf("still pending after the download: %v", got)
+	}
+}

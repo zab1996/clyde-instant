@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
@@ -110,7 +111,7 @@ func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	srt, err := os.ReadFile(scs[pick].Path)
+	srt, err := s.sidecarData(r.Context(), m, scs[pick])
 	if err != nil {
 		slog.Warn("saved subtitle cannot be read", "title", m.DisplayTitle(), "err", err)
 		http.NotFound(w, r)
@@ -119,6 +120,34 @@ func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/x-ssa; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(subtitles.ToASS(string(srt))))
+}
+
+// pendingSubtitleWait bounds how long a request for a pending subtitle's
+// file waits for its download.
+const pendingSubtitleWait = 15 * time.Second
+
+// sidecarData is a subtitle's file. A pending one (found, not downloaded) is
+// downloaded first: a player asking for it means it plays.
+func (s *Server) sidecarData(ctx context.Context, m *catalog.Movie, sc catalog.Sidecar) ([]byte, error) {
+	if !sc.Pending {
+		return os.ReadFile(sc.Path)
+	}
+	if s.FetchSubtitles == nil {
+		return nil, os.ErrNotExist
+	}
+	ctx, cancel := context.WithTimeout(ctx, pendingSubtitleWait)
+	defer cancel()
+	start := time.Now()
+	s.FetchSubtitles(ctx, m)
+	for _, got := range m.Sidecars() {
+		if got.Language == sc.Language && !got.Pending {
+			slog.Info("pending subtitle downloaded for the player", "title", m.DisplayTitle(), "lang", sc.Language,
+				"took", time.Since(start).Round(time.Millisecond))
+			return os.ReadFile(got.Path)
+		}
+	}
+	slog.Info("pending subtitle could not be downloaded", "title", m.DisplayTitle(), "lang", sc.Language)
+	return nil, os.ErrNotExist
 }
 
 // withEmbeddedSub turns on the file's own subtitle track when no downloaded

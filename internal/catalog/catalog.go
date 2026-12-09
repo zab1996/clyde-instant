@@ -138,6 +138,10 @@ type Sidecar struct {
 	HI       bool
 	Path     string
 	Selected bool // turned on when playback starts
+	// Pending: found but not downloaded yet (no Path). It downloads when a
+	// player asks for the file, which is Play: apps that load every listed
+	// subtitle as playback starts (Plezy) never ask again for the list.
+	Pending bool
 }
 
 // SetSidecars replaces the external subtitles offered for the title.

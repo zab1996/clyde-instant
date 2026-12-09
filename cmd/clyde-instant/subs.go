@@ -19,16 +19,21 @@ import (
 // answering; a later download is still offered on the next request.
 const playSubtitleWait = 4 * time.Second
 
+// subtitleSearchWait is how long a details answer waits for the subtitle
+// search of a title that just got its release.
+const subtitleSearchWait = 5 * time.Second
+
 type subtitleHooks struct {
 	od  *onDemand
 	svc *subtitles.Service
 
-	mu       sync.Mutex
-	inflight map[*catalog.Movie]chan struct{}
+	mu        sync.Mutex
+	inflight  map[*catalog.Movie]chan struct{} // downloads
+	searching map[*catalog.Movie]chan struct{} // searches after resolving
 }
 
 func newSubtitleHooks(od *onDemand) *subtitleHooks {
-	return &subtitleHooks{od: od, inflight: map[*catalog.Movie]chan struct{}{},
+	return &subtitleHooks{od: od, inflight: map[*catalog.Movie]chan struct{}{}, searching: map[*catalog.Movie]chan struct{}{},
 		svc: &subtitles.Service{Dir: filepath.Join(od.dataDir, "subtitles"), Settings: func() config.Subtitles { return od.cfg.Get().Subs }}}
 }
 
@@ -67,17 +72,99 @@ func embedded(m *catalog.Movie, directOnly bool) []string {
 
 // resolved runs after a title gets a release (opening its page, or Play):
 // subtitles already saved are offered at once, and providers are searched
-// in the background so Play only has to download. Nothing is downloaded.
+// in the background so Play only has to download. Nothing is downloaded:
+// what the search found is listed as pending and downloads when a player
+// asks for it (see fetch).
 func (h *subtitleHooks) resolved(m *catalog.Movie) {
 	h.apply(m, h.svc.Cached(h.query(nil, m))) // saved files: no order lookup
 	if !h.svc.Enabled() {
 		return
 	}
+	done := make(chan struct{})
+	h.mu.Lock()
+	h.searching[m] = done
+	h.mu.Unlock()
 	go func() {
+		defer func() {
+			h.mu.Lock()
+			if h.searching[m] == done {
+				delete(h.searching, m)
+			}
+			h.mu.Unlock()
+			close(done)
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		h.svc.Search(ctx, h.query(ctx, m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
+		q, emb := h.query(ctx, m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly)
+		h.svc.Search(ctx, q, emb)
+		h.mu.Lock()
+		_, downloading := h.inflight[m]
+		h.mu.Unlock()
+		if !downloading { // a download running now lists its own result
+			h.apply(m, withPending(h.svc.Cached(q), h.svc.Found(q, emb)))
+		}
 	}()
+}
+
+// searched waits for the search resolved started for m, if one runs: a
+// details answer then lists what it found.
+func (h *subtitleHooks) searched(ctx context.Context, m *catalog.Movie) {
+	h.mu.Lock()
+	done, running := h.searching[m]
+	h.mu.Unlock()
+	if !running {
+		return
+	}
+	t := time.NewTimer(subtitleSearchWait)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+// withPending adds the languages found but not downloaded as pending
+// subtitles, after the saved ones (the order apply keeps).
+func withPending(have []subtitles.Sidecar, found []lang.Language) []subtitles.Sidecar {
+	for _, l := range found {
+		dup := false
+		for _, h := range have {
+			dup = dup || h.Lang.Code1 == l.Code1
+		}
+		if !dup {
+			have = append(have, subtitles.Sidecar{Lang: l})
+		}
+	}
+	return have
+}
+
+// start downloads what is missing for m, once at a time; the channel closes
+// when it is done.
+func (h *subtitleHooks) start(m *catalog.Movie) <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if done, running := h.inflight[m]; running {
+		return done
+	}
+	done := make(chan struct{})
+	h.inflight[m] = done
+	go func() {
+		defer func() {
+			h.mu.Lock()
+			delete(h.inflight, m)
+			h.mu.Unlock()
+			close(done)
+		}()
+		fctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		scs, err := h.svc.Fetch(fctx, h.query(fctx, m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
+		if err != nil {
+			slog.Warn("subtitles", "title", m.Title, "err", err)
+		}
+		h.apply(m, scs)
+	}()
+	return done
 }
 
 // playStarting downloads what is missing, waiting up to playSubtitleWait so
@@ -86,34 +173,25 @@ func (h *subtitleHooks) playStarting(ctx context.Context, m *catalog.Movie) {
 	if !h.svc.Enabled() {
 		return
 	}
-	h.mu.Lock()
-	done, running := h.inflight[m]
-	if !running {
-		done = make(chan struct{})
-		h.inflight[m] = done
-		go func() {
-			defer func() {
-				h.mu.Lock()
-				delete(h.inflight, m)
-				h.mu.Unlock()
-				close(done)
-			}()
-			fctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			defer cancel()
-			scs, err := h.svc.Fetch(fctx, h.query(fctx, m), embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))
-			if err != nil {
-				slog.Warn("subtitles", "title", m.Title, "err", err)
-			}
-			h.apply(m, scs)
-		}()
-	}
-	h.mu.Unlock()
+	done := h.start(m)
 	t := time.NewTimer(playSubtitleWait)
 	defer t.Stop()
 	select {
 	case <-done:
 	case <-t.C:
 		slog.Info("subtitle still downloading; offered on the next request", "title", m.Title)
+	case <-ctx.Done():
+	}
+}
+
+// fetch downloads what is missing and waits for it (until ctx ends): a
+// player asked for a pending subtitle's file.
+func (h *subtitleHooks) fetch(ctx context.Context, m *catalog.Movie) {
+	if !h.svc.Enabled() {
+		return
+	}
+	select {
+	case <-h.start(m):
 	case <-ctx.Done():
 	}
 }
@@ -136,7 +214,7 @@ func (h *subtitleHooks) apply(m *catalog.Movie, scs []subtitles.Sidecar) {
 	selected := false
 	for _, sc := range scs {
 		cs := catalog.Sidecar{Language: sc.Lang.Code1, Code2: sc.Lang.Code2, Name: sc.Lang.Name, Provider: sc.Provider,
-			Release: sc.Release, HI: sc.HI, Path: sc.Path}
+			Release: sc.Release, HI: sc.HI, Path: sc.Path, Pending: sc.Path == ""}
 		if !selected && len(c.Languages) > 0 && lang.Same(c.Languages[0], sc.Lang.Code1) {
 			switch c.Select {
 			case "always":

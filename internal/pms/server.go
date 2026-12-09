@@ -49,6 +49,12 @@ type Server struct {
 	// the client went on to the next episode): subtitles are fetched here. It may wait briefly so
 	// the answer already lists them.
 	PlayStarting func(ctx context.Context, m *catalog.Movie)
+	// FetchSubtitles downloads the pending subtitles of m and waits for them
+	// (a player asked for one's file). Optional.
+	FetchSubtitles func(ctx context.Context, m *catalog.Movie)
+	// SubtitlesSearched waits briefly for the subtitle search that follows
+	// getting m's release, so a details answer lists what it found. Optional.
+	SubtitlesSearched func(ctx context.Context, m *catalog.Movie)
 	// SubtitleOn is the subtitle language to turn on for a viewer hearing
 	// audio (a language code, "" unknown), or "" for none, per the subtitle
 	// settings. Optional.

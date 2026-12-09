@@ -195,10 +195,16 @@ func sidecarNode(m *catalog.Movie, k int, sc catalog.Sidecar) *Node {
 	if sc.HI {
 		title = sc.Name + " SDH (SRT External)"
 	}
+	extended, provider := title, sc.Provider
+	if provider != "" { // a pending one has none yet
+		extended += " · " + provider
+	}
 	n := N("Stream", "Stream", A("id", childID(m, sidecarBase+k)), A("streamType", 3), A("codec", "srt"), A("format", "srt"),
 		A("key", sidecarKey(m, k)), A("languageCode", sc.Code2), A("language", sc.Name),
-		A("languageTag", sc.Language), A("displayTitle", title), A("extendedDisplayTitle", title+" · "+sc.Provider),
-		A("title", sc.Provider))
+		A("languageTag", sc.Language), A("displayTitle", title), A("extendedDisplayTitle", extended))
+	if provider != "" {
+		n.Set("title", provider)
+	}
 	if sc.HI {
 		n.Set("hearingImpaired", true)
 	}

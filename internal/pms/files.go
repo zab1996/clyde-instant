@@ -88,7 +88,7 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 		// The request may not say it comes from a browser, or the reverse.
 		for _, class := range []compat.Class{compat.Browser, compat.Native} {
 			if v := s.tagged(m.ID, viewKey{m.ID, s.viewerVersion(r.Context()), class, ""}.tag()); v != nil && k < len(v.Sidecars()) {
-				scs = v.Sidecars()
+				m, scs = v, v.Sidecars()
 				break
 			}
 		}
@@ -97,7 +97,7 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := os.ReadFile(scs[k].Path)
+	data, err := s.sidecarData(r.Context(), m, scs[k])
 	if err != nil {
 		http.NotFound(w, r)
 		return

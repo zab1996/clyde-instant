@@ -119,6 +119,11 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if s.SubtitlesSearched != nil && m.StreamURL() != "" {
+		// What the subtitle search finds is listed (pending until Play):
+		// Plezy loads the listed subtitles at Play from this answer.
+		s.SubtitlesSearched(r.Context(), m)
+	}
 	writeNode(w, r, s.itemContainer(m).Add(s.withMarkers(r, s.movieNode(r.Context(), m, true), m)))
 }
 
