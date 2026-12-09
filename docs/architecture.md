@@ -31,7 +31,7 @@ owner uses the web UI at `/instant/`.
 | `internal/pms` | the Plex protocol |
 | `internal/plextv` | plex.tv: claim, publishing, who a token belongs to |
 | `internal/webui` | the web UI: one file per page or settings group |
-| `internal/library`, `catalog`, `tmdb` | titles, their details and current release |
+| `internal/library`, `catalog`, `tmdb`, `mdblist` | titles, their details and current release; MDBList rows |
 | `internal/sources` | Plex watchlists |
 | `internal/resolve` | search, pick and open a release; the Activity records |
 | `internal/rank` | Clyde's filters and scoring (a port, held to Clyde by golden tests) |

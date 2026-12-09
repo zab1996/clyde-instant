@@ -48,7 +48,7 @@ debrid and Usenet.
   Version and library rows. Two people can watch one title with different
   Versions; it is searched once.
 - **Your rows:** choose, order and add the rows of the Movies and TV Shows
-  libraries (genre, streaming service, years, TMDB lists).
+  libraries (genre, streaming service, years, TMDB and public MDBList lists).
 - **Subtitles:** downloaded on Play from OpenSubtitles (login only, no API key),
   SubDL, SubSource, Gestdown and TVsubtitles, matched to the release that plays.
   They show in Plex apps and in Plex Web.
