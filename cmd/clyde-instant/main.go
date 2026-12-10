@@ -220,6 +220,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		},
 		Authorize:           own.authorize,
 		Viewer:              own.viewer,
+		Account:             own.account,
 		ShareFilters:        own.shareFilters,
 		DirectPlayOnly:      func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
 		ConvertBrowserAudio: func() bool { return cfgStore.Get().Playback.ConvertBrowserAudio },

@@ -30,6 +30,11 @@ const sessionIdle = 2 * time.Minute
 // makes: decision, part range reads, segment fetches and timeline posts.
 type Session struct {
 	Client, Device, Platform, Product, Address string
+	PlatformVersion, Version                   string // of the client app
+	SessionID                                  string // X-Plex-Session-Identifier, when the app sends one
+
+	UserID int64 // plex.tv account playing, 0 when unknown
+	Key    int   // PMS sessionKey: numbers sessions in the order they started
 
 	MovieID           int
 	item              *catalog.Movie // the view being played
@@ -70,6 +75,20 @@ type sessions struct {
 	mu        sync.Mutex
 	byClient  map[string]*Session
 	transcode map[string]string // transcode session id -> client key
+	nextKey   int
+
+	// changed hears about a session starting, a timeline report and a
+	// session ending (State "stopped"), outside the lock.
+	changed func(Session)
+}
+
+func (ss *sessions) tell(list ...Session) {
+	if ss.changed == nil {
+		return
+	}
+	for _, s := range list {
+		ss.changed(s)
+	}
 }
 
 // plexParam reads an X-Plex-* value from the headers or, as Plex Web sends
@@ -93,6 +112,14 @@ func clientKey(r *http.Request) string {
 
 // touch finds or starts the client's session for movie m and applies fn.
 func (ss *sessions) touch(r *http.Request, m *catalog.Movie, fn func(*Session)) {
+	if s, events := ss.update(r, m, fn); s != nil {
+		ss.tell(events...)
+	}
+}
+
+// update is touch without the change reports: it returns the session and
+// the reports to make (an ended session it replaced, a new one).
+func (ss *sessions) update(r *http.Request, m *catalog.Movie, fn func(*Session)) (*Session, []Session) {
 	key := clientKey(r)
 	now := time.Now()
 	ss.mu.Lock()
@@ -101,10 +128,30 @@ func (ss *sessions) touch(r *http.Request, m *catalog.Movie, fn func(*Session)) 
 		ss.byClient = map[string]*Session{}
 		ss.transcode = map[string]string{}
 	}
+	var events []Session
 	s := ss.byClient[key]
 	if s == nil || (m != nil && s.MovieID != m.ID) {
-		s = &Session{Started: now, State: "buffering"}
+		if s != nil && s.MovieID != 0 {
+			ended := *s
+			ended.State = "stopped"
+			events = append(events, ended)
+		}
+		ss.nextKey++
+		s = &Session{Started: now, State: "buffering", Key: ss.nextKey}
 		ss.byClient[key] = s
+	}
+	fresh := s.MovieID == 0 && m != nil
+	if id := viewer(r.Context()); id != 0 {
+		s.UserID = id
+	}
+	if v := plexParam(r, "X-Plex-Platform-Version"); v != "" {
+		s.PlatformVersion = v
+	}
+	if v := plexParam(r, "X-Plex-Version"); v != "" {
+		s.Version = v
+	}
+	if v := plexParam(r, "X-Plex-Session-Identifier"); v != "" {
+		s.SessionID = v
 	}
 	if v := plexParam(r, "X-Plex-Product"); v != "" {
 		s.Product = v
@@ -136,6 +183,10 @@ func (ss *sessions) touch(r *http.Request, m *catalog.Movie, fn func(*Session)) 
 	if fn != nil {
 		fn(s)
 	}
+	if fresh {
+		events = append(events, *s)
+	}
+	return s, events
 }
 
 // bindTranscode ties a DASH/HLS session id to the client that opened it, so
@@ -167,11 +218,28 @@ func (ss *sessions) addBytes(key, transcodeID string, n int64) {
 
 func (ss *sessions) stopTranscode(id string) {
 	ss.mu.Lock()
-	defer ss.mu.Unlock()
+	var ended []Session
 	if key, ok := ss.transcode[id]; ok {
-		delete(ss.byClient, key)
+		ended = ss.end(key)
 		delete(ss.transcode, id)
 	}
+	ss.mu.Unlock()
+	ss.tell(ended...)
+}
+
+// end drops a client's session and returns its stop report. ss.mu is held.
+func (ss *sessions) end(key string) []Session {
+	s := ss.byClient[key]
+	if s == nil {
+		return nil
+	}
+	delete(ss.byClient, key)
+	if s.MovieID == 0 {
+		return nil
+	}
+	ended := *s
+	ended.State = "stopped"
+	return []Session{ended}
 }
 
 // timeline applies a client's /:/timeline report.
@@ -179,11 +247,17 @@ func (ss *sessions) timeline(r *http.Request, m *catalog.Movie) {
 	q := r.URL.Query()
 	if q.Get("state") == "stopped" {
 		ss.mu.Lock()
-		delete(ss.byClient, clientKey(r))
+		ended := ss.end(clientKey(r))
 		ss.mu.Unlock()
+		for i := range ended {
+			if t, err := strconv.ParseInt(q.Get("time"), 10, 64); err == nil {
+				ended[i].PositionMs = t
+			}
+		}
+		ss.tell(ended...)
 		return
 	}
-	ss.touch(r, m, func(s *Session) {
+	s, events := ss.update(r, m, func(s *Session) {
 		s.State = q.Get("state")
 		if t, err := strconv.ParseInt(q.Get("time"), 10, 64); err == nil {
 			s.PositionMs = t
@@ -192,17 +266,28 @@ func (ss *sessions) timeline(r *http.Request, m *catalog.Movie) {
 			s.DurationMs = d
 		}
 	})
+	// A timeline always reports, as PMS's own "playing" notifications do;
+	// a session this report started is reported once.
+	ss.mu.Lock()
+	now := *s
+	ss.mu.Unlock()
+	if len(events) == 0 || events[len(events)-1].Key != now.Key {
+		events = append(events, now)
+	} else {
+		events[len(events)-1] = now
+	}
+	ss.tell(events...)
 }
 
 // list returns the live sessions, oldest first, dropping idle ones.
 func (ss *sessions) list() []Session {
 	ss.mu.Lock()
-	defer ss.mu.Unlock()
 	now := time.Now()
 	out := make([]Session, 0, len(ss.byClient))
+	var ended []Session
 	for key, s := range ss.byClient {
 		if now.Sub(s.LastSeen) > sessionIdle {
-			delete(ss.byClient, key)
+			ended = append(ended, ss.end(key)...)
 			continue
 		}
 		out = append(out, *s)
@@ -212,6 +297,8 @@ func (ss *sessions) list() []Session {
 			delete(ss.transcode, id)
 		}
 	}
+	ss.mu.Unlock()
+	ss.tell(ended...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Started.Before(out[j].Started) })
 	return out
 }

@@ -99,6 +99,10 @@ type Server struct {
 	// VersionFor is the Version the viewer of a request has; optional.
 	VersionFor func(ctx context.Context) string
 
+	// Account names a plex.tv account and tells whether it owns the server
+	// (Dashboard Now Playing; who may see others' sessions). Optional.
+	Account func(ctx context.Context, id int64) Account
+
 	vmu        sync.Mutex
 	views      map[viewKey]*view
 	swapMisses map[viewKey]time.Time // fits that found no release lately
@@ -116,6 +120,7 @@ type Server struct {
 	matroska   map[string]*matroskaRun // running protocol=http streams by session (matroska.go)
 
 	sessions sessions
+	notifier notifier
 }
 
 func (s *Server) directPlayOnly() bool { return s.DirectPlayOnly != nil && s.DirectPlayOnly() }
@@ -162,6 +167,11 @@ func (s *Server) libraryUUID(name string) string {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	get := func(pattern string, h http.HandlerFunc) { mux.HandleFunc("GET "+pattern, h) }
+	s.sessions.changed = s.sessionChanged
+
+	get("/status/sessions", s.statusSessions)
+	get("/:/websockets/notifications", s.websocketNotifications)
+	get("/:/eventsource/notifications", s.eventsourceNotifications)
 
 	get("/identity", s.identity)
 	get("/{$}", s.root)
@@ -220,7 +230,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Endpoints Plex Web polls whose real content Clyde Instant does not have yet.
 	for _, p := range []string{
-		"/library/sections/{id}/prefs", "/status/sessions", "/activities",
+		"/library/sections/{id}/prefs", "/activities",
 		"/:/prefs", "/updater/status", "/playlists/all",
 	} {
 		get(p, empty)
@@ -321,13 +331,6 @@ func (w *statusWriter) WriteHeader(code int) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// notifications are the live channels Plex apps keep asking for and do
-// without. Their 404 is expected, so it is not a warning.
-var notifications = map[string]bool{
-	"/:/websockets/notifications":  true,
-	"/:/eventsource/notifications": true,
-}
-
 // pictureRequest is a poster, artwork or photo request.
 func pictureRequest(path string) bool {
 	return strings.HasPrefix(path, "/photo/") || strings.HasSuffix(path, "/thumb") || strings.HasSuffix(path, "/art") ||
@@ -341,7 +344,7 @@ func logRequests(next http.Handler) http.Handler {
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(sw, r)
 		level := slog.LevelDebug
-		if sw.status >= 400 && !(sw.status == http.StatusNotFound && notifications[r.URL.Path]) {
+		if sw.status >= 400 {
 			level = slog.LevelWarn
 		}
 		client := r.Header.Get("X-Plex-Product")

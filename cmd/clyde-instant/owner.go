@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/zab1996/clyde-instant/internal/pms"
 	"log/slog"
 	"os"
 	"sort"
@@ -222,6 +223,28 @@ func (o *owner) viewers(ctx context.Context) ([]webui.Viewer, error) {
 	}
 	sort.Slice(out[1:], func(i, j int) bool { return strings.ToLower(out[i+1].Name) < strings.ToLower(out[j+1].Name) })
 	return out, errors.Join(err, ferr)
+}
+
+// account names plex.tv account id for the Dashboard and tells whether it
+// owns the server. Names come from the cached Plex Home and share lists.
+func (o *owner) account(ctx context.Context, id int64) pms.Account {
+	st := o.get()
+	if id == 0 || st.ServerToken == "" {
+		return pms.Account{}
+	}
+	a := pms.Account{Owner: id == st.OwnerID}
+	if a.Owner {
+		a.Name = st.OwnerUsername
+	}
+	if home, err := o.tv.HomeUsers(ctx, st.ServerToken); err == nil && home[id] != "" {
+		a.Name = home[id]
+	}
+	if a.Name == "" {
+		if f := o.friendByID(ctx, id); f != nil {
+			a.Name, a.Thumb = f.Name, f.Thumb
+		}
+	}
+	return a
 }
 
 // viewer is the account a token belongs to; the server token is the owner.

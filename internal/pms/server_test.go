@@ -25,9 +25,6 @@ func TestExpectedRequestsAreNotWarnings(t *testing.T) {
 	photo := func(u string) *httptest.ResponseRecorder {
 		return get("/photo/:/transcode?width=60&url=" + url.QueryEscape(u))
 	}
-	if rec := get("/:/websockets/notifications"); rec.Code != 404 {
-		t.Errorf("notifications: %d", rec.Code)
-	}
 	avatar := "https://plex.tv/users/0a1b2c/avatar?c=123&size=60"
 	if rec := photo(avatar); rec.Code != 302 || rec.Header().Get("Location") != avatar {
 		t.Errorf("avatar: %d %q", rec.Code, rec.Header().Get("Location"))
