@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
 )
 
 const (
@@ -110,11 +111,29 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 	// ready meanwhile, so Play, which waits for it, usually finds it done. A
 	// request while it is being got ready waits for it (Plezy asks again at
 	// Play and plays what it gets): then it has the real tracks and subtitles.
+	subCtx := r.Context()
 	if s.needsResolve(r, m) {
-		if done := s.prepare(r, m); done != nil {
+		done, running := s.prepare(r, m)
+		wait := prepareWait
+		if !running {
+			// A new one: apps get a few seconds of it, as Ether gives them,
+			// so the first answer usually has the real file (codec, HDR,
+			// tracks) they choose direct play and their decoder from.
+			// Browsers show the page at once.
+			wait = 0
+			if ClientClass(r.Context()) != compat.Browser {
+				wait = appDetailsWait
+				// The subtitle search that follows gets what is left of
+				// the same allowance, not a wait of its own.
+				var cancel context.CancelFunc
+				subCtx, cancel = context.WithTimeout(r.Context(), appDetailsWait)
+				defer cancel()
+			}
+		}
+		if wait > 0 {
 			select {
 			case <-done:
-			case <-time.After(prepareWait):
+			case <-time.After(wait):
 			case <-r.Context().Done():
 			}
 		}
@@ -122,31 +141,34 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 	if s.SubtitlesSearched != nil && m.StreamURL() != "" {
 		// What the subtitle search finds is listed (pending until Play):
 		// Plezy loads the listed subtitles at Play from this answer.
-		s.SubtitlesSearched(r.Context(), m)
+		s.SubtitlesSearched(subCtx, m)
 	}
 	writeNode(w, r, s.itemContainer(m).Add(s.withMarkers(r, s.movieNode(r.Context(), m, true), m)))
 }
 
 // prepareWait bounds how long a details request waits for a release being got
-// ready by an earlier one.
+// ready by an earlier one; appDetailsWait how long an app's request that
+// started it does.
 const prepareWait = 20 * time.Second
+
+var appDetailsWait = 4 * time.Second // a var for tests
 
 // prepare resolves m in the background for the viewer and kind of client of
 // r, once at a time per title, Version view and kind of client: two viewers
 // with different Versions each get theirs ready. It returns the channel of
-// one already running (closed when it is done), nil when it started one.
-func (s *Server) prepare(r *http.Request, m *catalog.Movie) <-chan struct{} {
+// channel closed when it is done, and whether it was already running.
+func (s *Server) prepare(r *http.Request, m *catalog.Movie) (done <-chan struct{}, running bool) {
 	key := strconv.Itoa(m.ID) + "|" + s.tagOf(r.Context(), m) + "|" + string(ClientClass(r.Context()))
 	s.mu.Lock()
 	if s.preparing == nil {
 		s.preparing = map[string]chan struct{}{}
 	}
-	if done, running := s.preparing[key]; running {
+	if ch, ok := s.preparing[key]; ok {
 		s.mu.Unlock()
-		return done
+		return ch, true
 	}
-	done := make(chan struct{})
-	s.preparing[key] = done
+	ch := make(chan struct{})
+	s.preparing[key] = ch
 	s.mu.Unlock()
 	ctx := context.WithoutCancel(r.Context()) // the details answer does not wait for it
 	s.prepWG.Add(1)
@@ -156,13 +178,13 @@ func (s *Server) prepare(r *http.Request, m *catalog.Movie) <-chan struct{} {
 			s.mu.Lock()
 			delete(s.preparing, key)
 			s.mu.Unlock()
-			close(done)
+			close(ch)
 		}()
 		if err := s.Resolve(ctx, m); err != nil {
 			slog.Warn("getting the release ready failed; Play tries again", "movie", m.Title, "err", err)
 		}
 	}()
-	return nil
+	return ch, false
 }
 
 // WaitPrepared waits for the releases being got ready after details were

@@ -208,7 +208,9 @@ func TestSoundIsConvertedForBrowsersOnly(t *testing.T) {
 // Opening a title's details answers at once (summary, cast), without made-up
 // track details; its release is got ready meanwhile. A second request while
 // that runs (Plezy asking again at Play) waits for it and gets the real tracks.
-func TestDetailsDoNotWaitForTheRelease(t *testing.T) {
+func TestDetailsDoNotWaitLongForTheRelease(t *testing.T) {
+	defer func(d time.Duration) { appDetailsWait = d }(appDetailsWait)
+	appDetailsWait = 300 * time.Millisecond
 	s := testServer()
 	cat := remoteMKV()
 	cat.Movie(1).SetStream("", catalog.Placeholder(100))
@@ -239,11 +241,12 @@ func TestDetailsDoNotWaitForTheRelease(t *testing.T) {
 		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `title="`) {
 			t.Fatalf("details: %d", rec.Code)
 		}
-		if strings.Contains(rec.Body.String(), "<Stream") || strings.Contains(rec.Body.String(), `exists="1"`) {
-			t.Error("the first answer carries made-up track details")
+		if b := rec.Body.String(); strings.Contains(b, "<Stream") || strings.Contains(b, `exists="1"`) ||
+			strings.Contains(b, "videoCodec=") || strings.Contains(b, "audioCodec=") || strings.Contains(b, "videoResolution=") {
+			t.Errorf("the first answer carries made-up file details:\n%s", b)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("the first details answer waited for the release")
+		t.Fatal("the first details answer waited for the release beyond the app's allowance")
 	}
 	second := make(chan *httptest.ResponseRecorder, 1)
 	go func() { second <- open() }()
@@ -264,5 +267,36 @@ func TestDetailsDoNotWaitForTheRelease(t *testing.T) {
 	s.prepWG.Wait()
 	if resolves != 1 {
 		t.Errorf("%d releases got ready for two opens, want 1", resolves)
+	}
+}
+
+// Usually the release is ready within an app's allowance: its first details
+// answer then has the real file, as a real server's does.
+func TestAppsFirstDetailsHaveTheRealFile(t *testing.T) {
+	s := testServer()
+	cat := remoteMKV()
+	cat.Movie(1).SetStream("", catalog.Placeholder(100))
+	s.Catalog = cat
+	s.Resolve = func(_ context.Context, m *catalog.Movie) error {
+		time.Sleep(100 * time.Millisecond)
+		m.SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Streams: []catalog.Stream{
+			{Index: 0, Type: 1, Codec: "hevc", Profile: "main 10", Width: 3840, Height: 2160, BitDepth: 10, ColorTrc: "smpte2084",
+				ColorPrimaries: "bt2020", ColorSpace: "bt2020nc", Chroma: "4:2:0",
+				DOVI: &catalog.DOVI{Version: "1.0", Profile: 8, Level: 6, BLCompatID: 1, RPUPresent: true, BLPresent: true}},
+			{Index: 1, Type: 2, Codec: "eac3", Language: "eng", Channels: 6, ChannelLayout: "5.1(side)"}}})
+		return nil
+	}
+	req := httptest.NewRequest("GET", "/library/metadata/1", nil)
+	req.Header.Set("X-Plex-Token", "t")
+	req.Header.Set("X-Plex-Product", "Plex for Mac")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	b := rec.Body.String()
+	for _, want := range []string{`videoCodec="hevc"`, `videoResolution="4k"`, `colorTrc="smpte2084"`, `colorPrimaries="bt2020"`,
+		`chromaSubsampling="4:2:0"`, `DOVIPresent="1"`, `DOVIProfile="8"`, `displayTitle="4K DoVi/HDR10 (HEVC Main 10)"`,
+		`audioChannelLayout="5.1(side)"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
 }

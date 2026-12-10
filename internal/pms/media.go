@@ -128,8 +128,17 @@ func addCredits(n *Node, cast []catalog.Person, directors, writers []string) {
 // convert the video to burn it in. A downloaded SRT stands in for them.
 func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 	mi := m.Info()
-	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs), A("bitrate", mi.BitrateK),
-		A("container", mi.Container))
+	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs))
+	if mi.Placeholder {
+		// Not probed yet: no release is picked, so nothing is known about the
+		// file. Saying nothing, as for a title whose file is being analysed,
+		// beats a guess: apps choose direct play and their decoder from these
+		// fields, and a guessed "H.264 1080p" for what turns out to be 4K HEVC
+		// can set them up wrong. They ask again at Play, which waits for it.
+		return media.Add(N("Part", "Part", A("id", m.ID), A("key", partKey(m, tag)), A("duration", mi.DurationMs),
+			A("file", partFileName(m, mi))))
+	}
+	media.Set("bitrate", mi.BitrateK).Set("container", mi.Container)
 	if vs := mi.Video(); vs != nil {
 		media.Set("width", vs.Width).Set("height", vs.Height).Set("videoCodec", vs.Codec).
 			Set("videoResolution", resolutionLabel(vs.Width, vs.Height)).Set("videoFrameRate", frameRateLabel(vs.FrameRate)).
@@ -222,7 +231,7 @@ func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {
 	}
 	switch st.Type {
 	case 1:
-		title := fmt.Sprintf("%s (%s)", resolutionName(st.Width, st.Height), strings.ToUpper(codecLabel(st.Codec)))
+		title := videoTitle(st)
 		n.Set("bitrate", bitrateK).Set("width", st.Width).Set("height", st.Height).
 			Set("codedWidth", st.Width).Set("codedHeight", st.Height).Set("frameRate", st.FrameRate).
 			Set("bitDepth", st.BitDepth).Set("level", st.Level).Set("scanType", "progressive").
@@ -230,14 +239,62 @@ func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {
 		if st.Profile != "" {
 			n.Set("profile", st.Profile)
 		}
+		// Colour and Dolby Vision as PMS lists them: apps choose direct
+		// play and set up their decoder and screen (HDR, DV) from these.
+		for _, kv := range [][2]string{{"chromaLocation", st.ChromaLocation}, {"chromaSubsampling", st.Chroma},
+			{"colorPrimaries", st.ColorPrimaries}, {"colorRange", st.ColorRange}, {"colorSpace", st.ColorSpace}, {"colorTrc", st.ColorTrc}} {
+			if kv[1] != "" && kv[1] != "unknown" {
+				n.Set(kv[0], kv[1])
+			}
+		}
+		if st.RefFrames > 0 {
+			n.Set("refFrames", st.RefFrames)
+		}
+		if d := st.DOVI; d != nil {
+			n.Set("DOVIBLCompatID", d.BLCompatID).Set("DOVIBLPresent", d.BLPresent).Set("DOVIELPresent", d.ELPresent).
+				Set("DOVILevel", d.Level).Set("DOVIPresent", true).Set("DOVIProfile", d.Profile).
+				Set("DOVIRPUPresent", d.RPUPresent).Set("DOVIVersion", d.Version)
+		}
 	case 2:
 		title := fmt.Sprintf("%s (%s %s)", orUnknown(name), strings.ToUpper(st.Codec), channelLabel(st.Channels))
+		if st.ChannelLayout != "" {
+			n.Set("audioChannelLayout", st.ChannelLayout)
+		}
 		n.Set("channels", st.Channels).Set("samplingRate", st.SampleRate).Set("selected", selected).
 			Set("displayTitle", title).Set("extendedDisplayTitle", title)
 	case 3:
 		n.Set("displayTitle", orUnknown(name)).Set("extendedDisplayTitle", orUnknown(name))
 	}
 	return n
+}
+
+// videoTitle is PMS's name for a video track: "4K DoVi/HDR10 (HEVC Main 10)",
+// "1080p (H.264)".
+func videoTitle(st catalog.Stream) string {
+	res := resolutionName(st.Width, st.Height)
+	var hdr string
+	switch st.ColorTrc {
+	case "smpte2084":
+		hdr = "HDR10"
+	case "arib-std-b67":
+		hdr = "HLG"
+	}
+	if st.DOVI != nil {
+		switch {
+		case hdr != "" && st.DOVI.BLCompatID != 0:
+			hdr = "DoVi/" + hdr
+		default:
+			hdr = "DoVi"
+		}
+	}
+	if hdr != "" {
+		res += " " + hdr
+	}
+	codec := strings.ToUpper(codecLabel(st.Codec))
+	if st.Codec == "hevc" && st.Profile == "main 10" {
+		codec += " Main 10"
+	}
+	return fmt.Sprintf("%s (%s)", res, codec)
 }
 
 // resolutionLabel names a resolution the way PMS does: scope films

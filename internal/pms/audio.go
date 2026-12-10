@@ -62,7 +62,7 @@ func (s *Server) sound(ctx context.Context, m *catalog.Movie) (stream.Audio, *ca
 // got the file's first one, often another country's dub in a MULTi release.
 func (s *Server) withAudio(ctx context.Context, m *catalog.Movie, media *Node) *Node {
 	as := s.audioTrack(ctx, m)
-	if as == nil {
+	if as == nil || m.Info().Placeholder { // nothing is claimed before the file is known
 		return media
 	}
 	media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)

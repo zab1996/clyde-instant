@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -15,21 +16,35 @@ import (
 
 // Stream is one video, audio or subtitle track of a file.
 type Stream struct {
-	Index      int
-	Type       int // PMS streamType: 1 video, 2 audio, 3 subtitle
-	Codec      string
-	Profile    string
-	Language   string // ISO 639-2, e.g. "eng"
-	Title      string
-	Width      int
-	Height     int
-	FrameRate  float64
-	BitDepth   int
-	ColorTrc   string // video transfer: "smpte2084" (HDR10), "arib-std-b67" (HLG)
-	Level      int
-	Channels   int
-	SampleRate int
-	Default    bool
+	Index     int
+	Type      int // PMS streamType: 1 video, 2 audio, 3 subtitle
+	Codec     string
+	Profile   string
+	Language  string // ISO 639-2, e.g. "eng"
+	Title     string
+	Width     int
+	Height    int
+	FrameRate float64
+	BitDepth  int
+	ColorTrc  string // video transfer: "smpte2084" (HDR10), "arib-std-b67" (HLG)
+	// The rest of the picture's colour, as ffprobe names it (PMS uses the
+	// same words): players set up their decoder and display from these.
+	ColorPrimaries, ColorSpace, ColorRange, ChromaLocation string
+	Chroma                                                 string // subsampling: "4:2:0"
+	RefFrames                                              int
+	DOVI                                                   *DOVI // Dolby Vision; nil without
+	Level                                                  int
+	ChannelLayout                                          string // audio: "5.1(side)"
+	Channels                                               int
+	SampleRate                                             int
+	Default                                                bool
+}
+
+// DOVI is a Dolby Vision configuration record.
+type DOVI struct {
+	Version                          string // "1.0"
+	Profile, Level, BLCompatID       int
+	RPUPresent, ELPresent, BLPresent bool
 }
 
 // MediaInfo is what Plex clients are told about a file.
@@ -87,6 +102,19 @@ func (m *MediaInfo) first(t int) *Stream {
 	return nil
 }
 
+// chromaOf is a pixel format's chroma subsampling ("4:2:0"), "" if unknown.
+func chromaOf(pixFmt string) string {
+	switch {
+	case strings.HasPrefix(pixFmt, "yuv420"), strings.HasPrefix(pixFmt, "yuvj420"), strings.HasPrefix(pixFmt, "nv12"), strings.HasPrefix(pixFmt, "p010"), strings.HasPrefix(pixFmt, "p016"):
+		return "4:2:0"
+	case strings.HasPrefix(pixFmt, "yuv422"), strings.HasPrefix(pixFmt, "yuvj422"):
+		return "4:2:2"
+	case strings.HasPrefix(pixFmt, "yuv444"), strings.HasPrefix(pixFmt, "yuvj444"):
+		return "4:4:4"
+	}
+	return ""
+}
+
 // Probe runs ffprobe and maps its output to what PMS reports.
 func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -103,20 +131,37 @@ func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 			BitRate    string `json:"bit_rate"`
 		} `json:"format"`
 		Streams []struct {
-			Index        int               `json:"index"`
-			CodecType    string            `json:"codec_type"`
-			CodecName    string            `json:"codec_name"`
-			Profile      string            `json:"profile"`
-			Width        int               `json:"width"`
-			Height       int               `json:"height"`
-			AvgFrameRate string            `json:"avg_frame_rate"`
-			Level        int               `json:"level"`
-			PixFmt       string            `json:"pix_fmt"`
-			ColorTrc     string            `json:"color_transfer"`
-			Channels     int               `json:"channels"`
-			SampleRate   string            `json:"sample_rate"`
-			Tags         map[string]string `json:"tags"`
-			Disposition  map[string]int    `json:"disposition"`
+			Index        int    `json:"index"`
+			CodecType    string `json:"codec_type"`
+			CodecName    string `json:"codec_name"`
+			Profile      string `json:"profile"`
+			Width        int    `json:"width"`
+			Height       int    `json:"height"`
+			AvgFrameRate string `json:"avg_frame_rate"`
+			Level        int    `json:"level"`
+			PixFmt       string `json:"pix_fmt"`
+			ColorTrc     string `json:"color_transfer"`
+			ColorPrim    string `json:"color_primaries"`
+			ColorSpace   string `json:"color_space"`
+			ColorRange   string `json:"color_range"`
+			ChromaLoc    string `json:"chroma_location"`
+			Refs         int    `json:"refs"`
+			Layout       string `json:"channel_layout"`
+			SideData     []struct {
+				Type       string `json:"side_data_type"`
+				Major      int    `json:"dv_version_major"`
+				Minor      int    `json:"dv_version_minor"`
+				Profile    int    `json:"dv_profile"`
+				Level      int    `json:"dv_level"`
+				RPU        int    `json:"rpu_present_flag"`
+				EL         int    `json:"el_present_flag"`
+				BL         int    `json:"bl_present_flag"`
+				BLCompatID int    `json:"dv_bl_signal_compatibility_id"`
+			} `json:"side_data_list"`
+			Channels    int               `json:"channels"`
+			SampleRate  string            `json:"sample_rate"`
+			Tags        map[string]string `json:"tags"`
+			Disposition map[string]int    `json:"disposition"`
 		} `json:"streams"`
 		Chapters []struct {
 			StartTime string            `json:"start_time"`
@@ -148,6 +193,14 @@ func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 			st.Width, st.Height, st.Level = s.Width, s.Height, s.Level
 			st.FrameRate = parseRate(s.AvgFrameRate)
 			st.ColorTrc = s.ColorTrc
+			st.ColorPrimaries, st.ColorSpace, st.ColorRange, st.ChromaLocation = s.ColorPrim, s.ColorSpace, s.ColorRange, s.ChromaLoc
+			st.Chroma, st.RefFrames = chromaOf(s.PixFmt), s.Refs
+			for _, sd := range s.SideData {
+				if sd.Type == "DOVI configuration record" {
+					st.DOVI = &DOVI{Version: fmt.Sprintf("%d.%d", sd.Major, sd.Minor), Profile: sd.Profile, Level: sd.Level,
+						BLCompatID: sd.BLCompatID, RPUPresent: sd.RPU == 1, ELPresent: sd.EL == 1, BLPresent: sd.BL == 1}
+				}
+			}
 			st.BitDepth = 8
 			switch { // yuv420p10le, p010le, yuv420p12le
 			case strings.Contains(s.PixFmt, "p10"), strings.HasPrefix(s.PixFmt, "p010"):
@@ -159,6 +212,7 @@ func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 			st.Type = 2
 			st.Channels = s.Channels
 			st.SampleRate, _ = strconv.Atoi(s.SampleRate)
+			st.ChannelLayout = s.Layout
 		case "subtitle":
 			st.Type = 3
 		default:
