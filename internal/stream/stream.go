@@ -67,6 +67,22 @@ func logName(file string) string {
 	return filepath.Base(file)
 }
 
+// commandLine is ffmpeg's arguments for the log, the input (a link that
+// may carry a key) shortened to its file name.
+func commandLine(args []string, file string) string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		switch {
+		case a == file:
+			a = logName(file)
+		case strings.ContainsAny(a, " ()"):
+			a = "'" + a + "'"
+		}
+		out[i] = a
+	}
+	return "ffmpeg " + strings.Join(out, " ")
+}
+
 // waitSegment waits until path is complete: ffmpeg has started the following
 // segment, or ffmpeg has finished.
 func waitSegment(ctx context.Context, path, next string, done chan struct{}) error {

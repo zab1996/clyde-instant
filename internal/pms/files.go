@@ -35,6 +35,7 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 		// play; the stream does not wait for it.
 		go s.playStarting(context.WithoutCancel(r.Context()), m, true)
 		s.sessions.touch(r, m, nil) // pick up the resolved release
+		s.logPlay(r, m, "direct play (the app reads the file)", nil)
 		err := proxyRange(w, r, m.StreamURL())
 		if err != nil && s.Refresh != nil && r.Context().Err() == nil {
 			// Same-release failover: a fresh link for the same file.

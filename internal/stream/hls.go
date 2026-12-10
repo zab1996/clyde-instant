@@ -284,13 +284,31 @@ func (h *HLS) Segment(ctx context.Context, id string, n int) (string, error) {
 	done := s.run.done
 	s.mu.Unlock()
 
+	waited := time.Now()
 	if err := waitSegment(ctx, s.path(n), s.path(n+1), done); err != nil {
 		if s.softwareDecode() {
 			return h.Segment(ctx, id, n)
 		}
 		return "", err
 	}
+	s.noteWait(n, time.Since(waited))
 	return s.path(n), nil
+}
+
+// noteWait logs how long a player waited for segment n. Waiting longer than
+// the segment lasts, past the first few, means the conversion is slower
+// than real time: the picture will stall.
+func (s *hlsSession) noteWait(n int, waited time.Duration) {
+	length := time.Duration(s.segs[n].Duration * float64(time.Second))
+	slog.Debug("hls segment ready", "file", logName(s.file), "segment", n, "waited", waited.Round(time.Millisecond))
+	s.mu.Lock()
+	warm := n > s.low+2
+	s.mu.Unlock()
+	if warm && s.out.Video.Converts() && waited > length {
+		slog.Warn("conversion is slower than real time", "file", logName(s.file), "segment", n,
+			"waited", waited.Round(100*time.Millisecond), "segment_length", length.Round(100*time.Millisecond),
+			"video", s.out.Video.describe())
+	}
 }
 
 // softwareDecode turns decoding on the graphics card off after a run that
@@ -391,7 +409,9 @@ func (s *hlsSession) startLocked(n int) error {
 		return err
 	}
 	s.run = r
-	slog.Info("hls segmenter started", "file", logName(s.file), "segment", n, "at", seg.Start)
+	slog.Info("hls segmenter started", "file", logName(s.file), "segment", n, "at", seg.Start,
+		"video", s.out.Video.describe(), "sound_converted", s.out.Audio.Convert)
+	slog.Debug("ffmpeg command", "file", logName(s.file), "cmd", commandLine(args, s.file))
 	return nil
 }
 

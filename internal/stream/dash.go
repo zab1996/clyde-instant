@@ -99,7 +99,9 @@ func (m *Manager) Start(id, file string, out Output, offset float64) error {
 	m.sessions[id] = s
 	m.mu.Unlock()
 	other.stop()
-	slog.Info("dash session started", "session", id, "offset", offset)
+	slog.Info("dash session started", "session", id, "offset", offset, "file", logName(file),
+		"video", out.Video.describe(), "sound_converted", out.Audio.Convert)
+	slog.Debug("ffmpeg command", "file", logName(file), "cmd", commandLine(args, file))
 	return nil
 }
 
@@ -184,8 +186,13 @@ func (m *Manager) Segment(ctx context.Context, id string, rep, n int) (string, e
 		}
 	}
 	k := n - s.startNum + 1
+	waited := time.Now()
 	if err := waitSegment(ctx, s.path(rep, k), s.path(rep, k+1), s.run.done); err != nil {
 		return "", err
+	}
+	if w := time.Since(waited); rep == 0 && k > 3 && s.out.Video.Converts() && w > SegmentSeconds*time.Second {
+		slog.Warn("conversion is slower than real time", "file", logName(s.file), "segment", n,
+			"waited", w.Round(100*time.Millisecond), "segment_length", SegmentSeconds*time.Second, "video", s.out.Video.describe())
 	}
 	return s.path(rep, k), nil
 }

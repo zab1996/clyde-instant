@@ -112,6 +112,7 @@ type Server struct {
 	subChoices map[choiceKey]int
 	audChoices map[choiceKey]int
 	started    recent // titles PlayStarting ran for
+	playLogged recent // plays described in the log (playlog.go)
 
 	sessions sessions
 }

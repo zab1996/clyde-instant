@@ -228,8 +228,8 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	}
 	if mode != ModeDirectPlay && p.why != "" {
 		mode = ModeConvert
-		slog.Info("converting video", "title", m.DisplayTitle(), "to", videoOut(p), "why", p.why)
 	}
+	s.logPlay(r, m, string(mode), &p)
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
 	if q.Get("directPlay") != "1" && s.conversionRefused(r, m) {

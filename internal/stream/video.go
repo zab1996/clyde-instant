@@ -43,6 +43,29 @@ var Encoders = map[string]string{
 // VAAPIDevice is the render device VAAPI encodes on.
 const VAAPIDevice = "/dev/dri/renderD128"
 
+// describe says in a few words how the picture is written, for the log.
+func (v Video) describe() string {
+	if !v.Converts() {
+		return "copied"
+	}
+	d := fmt.Sprintf("%s to H.264", Encoders[v.Encoder])
+	if v.Height > 0 {
+		d += fmt.Sprintf(" %dp", v.Height)
+	}
+	if v.BitrateK > 0 {
+		d += fmt.Sprintf(" %d kbps", v.BitrateK)
+	}
+	if v.Tonemap {
+		d += ", HDR to SDR"
+	}
+	if v.hwDecode() {
+		d += ", decoded on the card"
+	} else if v.Encoder != "cpu" {
+		d += ", decoded on the processor"
+	}
+	return d
+}
+
 // Converts reports a video conversion.
 func (v Video) Converts() bool { return v.Encoder != "" }
 
