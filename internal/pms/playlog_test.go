@@ -3,6 +3,7 @@ package pms
 import (
 	"bytes"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -40,5 +41,23 @@ func TestPlayIsDescribedOnce(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in %s", want, out)
 		}
+	}
+}
+
+// A file read says how much went out and how fast.
+func TestBigResponsesLogTheirSpeed(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(old)
+	h := logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(make([]byte, 3<<20))
+	}))
+	r := httptest.NewRequest("GET", "/library/parts/1/2/file.mkv", nil)
+	r.Header.Set("Range", "bytes=100-")
+	h.ServeHTTP(httptest.NewRecorder(), r)
+	if out := buf.String(); !strings.Contains(out, "mb=3.0") || !strings.Contains(out, "mbps=") || !strings.Contains(out, `range="bytes=100-"`) {
+		t.Errorf("got %s", out)
 	}
 }

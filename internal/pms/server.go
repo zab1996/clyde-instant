@@ -303,6 +303,13 @@ func (s *Server) cors(next http.Handler) http.Handler {
 type statusWriter struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
 }
 
 func (w *statusWriter) WriteHeader(code int) {
@@ -342,8 +349,18 @@ func logRequests(next http.Handler) http.Handler {
 		if level == slog.LevelDebug && pictureRequest(r.URL.Path) {
 			return // posters and artwork: many, and never the problem
 		}
+		took := time.Since(start)
 		args := []any{"method", r.Method, "path", r.URL.Path, "status", sw.status,
-			"ms", time.Since(start).Milliseconds(), "client", client}
+			"ms", took.Milliseconds(), "client", client}
+		if sw.bytes > 1<<20 {
+			// File and segment reads: how much went out and how fast, to
+			// tell a player starved of data from one that decodes slowly.
+			args = append(args, "mb", fmt.Sprintf("%.1f", float64(sw.bytes)/(1<<20)),
+				"mbps", fmt.Sprintf("%.1f", float64(sw.bytes)*8/1e6/max(took.Seconds(), 0.001)))
+			if rg := r.Header.Get("Range"); rg != "" {
+				args = append(args, "range", rg)
+			}
+		}
 		if sw.status >= 400 {
 			// What was asked, minus the token, to diagnose clients.
 			q := r.URL.Query()
