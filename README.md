@@ -290,8 +290,12 @@ re-encoded. It is off in a fresh setup.
 - Browsers get the same: the normal release, converted where needed.
 - Converting takes a lot of processor time. **Convert video with** picks the
   processor (x264), an NVIDIA card (NVENC) or Intel Quick Sync/AMD graphics (VAAPI);
-  **Test encoder** says whether it works and how fast it is. A 4K source
-  needs roughly a 6-core processor per viewer, a graphics card much less.
+  **Test encoder** converts a 4K HDR clip and says whether it works, how fast,
+  and what ran on the card. With a card, H.264/HEVC files are decoded, scaled
+  and turned from HDR to SDR on it too; a file it cannot decode is done on the
+  processor. A 4K source needs roughly a 6-core processor per viewer, a
+  graphics card much less. NVIDIA prepares its filters once (about 5 s) the
+  first time; they are kept in `data/cache/cuda`.
 
 **On**:
 
