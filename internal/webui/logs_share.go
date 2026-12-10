@@ -158,6 +158,14 @@ func (s *Server) settingsSummary(ctx context.Context) string {
 		js, _ := json.Marshal(v)
 		p("Active Version %q: %s", active, js)
 	}
+	for _, l := range systemSummary(ctx, c) {
+		p("%s", l)
+	}
+	if s.Diagnostics != nil {
+		for _, l := range s.Diagnostics(ctx) {
+			p("%s", l)
+		}
+	}
 	for _, x := range s.App.Status(ctx).Budget {
 		state := "ok"
 		if x.PausedTill.After(time.Now()) {

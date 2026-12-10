@@ -47,7 +47,9 @@ type Pool struct {
 
 // NewPool makes an empty pool; Configure gives it providers.
 func NewPool(cacheBytes int64) *Pool {
-	return &Pool{cache: newCache(cacheBytes), disk: newDiskCache()}
+	p := &Pool{cache: newCache(cacheBytes), disk: newDiskCache()}
+	go p.logStats()
+	return p
 }
 
 // ConfigureCache sets the disk cache folder and size (0 GB turns it off).
@@ -111,6 +113,10 @@ func (p *Pool) Configure(ctx context.Context, providers []config.UsenetProvider,
 		go old.Close()
 	}
 	slog.Info("usenet providers configured", "providers", len(list), "mode", map[bool]string{true: "priority", false: "balanced"}[mode == "priority"])
+	for _, pr := range list {
+		slog.Info("usenet provider set up", "provider", pr.Name, "host", pr.Host, "port", pr.Port, "tls", pr.TLS,
+			"connections", pr.Connections, "priority", pr.Priority, "backfill", pr.Backfill)
+	}
 	return nil
 }
 

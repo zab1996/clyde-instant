@@ -29,6 +29,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/pms"
 	"github.com/zab1996/clyde-instant/internal/sources"
 	"github.com/zab1996/clyde-instant/internal/stream"
+	"github.com/zab1996/clyde-instant/internal/usenet"
 	"github.com/zab1996/clyde-instant/internal/watch"
 	"github.com/zab1996/clyde-instant/internal/webui"
 )
@@ -323,6 +324,20 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	ui := &webui.Server{App: od, Authorize: own.ownerOnly, MachineID: st.MachineID, Config: cfgStore,
 		SessionsPath: filepath.Join(dataDir, "ui_sessions.json"),
 		Logs:         logRing,
+		Diagnostics: func(context.Context) []string {
+			var out []string
+			versions, active := od.Versions()
+			var names []string
+			for n := range versions {
+				names = append(names, n)
+			}
+			slices.Sort(names)
+			out = append(out, fmt.Sprintf("Versions: %s · for everyone: %s", strings.Join(names, ", "), active))
+			for _, ps := range un.pool.Stats() {
+				out = append(out, "Usenet now: "+usenet.FormatLine(usenet.ProviderLine(ps)))
+			}
+			return out
+		},
 		Viewers:      own.viewers,
 		DataDir:      dataDir,
 		CheckUpdates: true,

@@ -93,6 +93,9 @@ type ProviderStatus struct {
 
 type Server struct {
 	App App
+	// Diagnostics are extra lines for a shared log (Usenet provider
+	// counters...); nil adds none.
+	Diagnostics func(ctx context.Context) []string
 	// Authorize reports whether a plex.tv user token is the owner's.
 	Authorize func(ctx context.Context, token string) (bool, error)
 	// MachineID seeds the UI's own plex.tv client identifier.
