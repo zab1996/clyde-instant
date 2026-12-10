@@ -4,10 +4,12 @@
 package resolve
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -316,7 +318,9 @@ func (r *Resolver) resolve(ctx context.Context, m Movie, versionName string, v r
 		var rerr error
 		options, cands, rerr = r.rankFound(rec, m, v, f, only, opts)
 		slog.Info("ranked releases", "movie", name, "version", versionName, "scraped", rec.Scraped, "kept", len(options),
-			"search", searched.Sub(start).Round(time.Millisecond), "rank", time.Since(searched).Round(time.Millisecond))
+			"search", searched.Sub(start).Round(time.Millisecond), "rank", time.Since(searched).Round(time.Millisecond),
+			"rejected_why", rejectedWhy(rec.Rejected))
+		logCandidates(name, rec)
 		return rerr
 	}
 	if f, err = s.first(ctx); err != nil {
@@ -448,6 +452,71 @@ func (r *Resolver) rankFound(rec *Record, m Movie, v rank.Version, f found, only
 		}
 	}
 	return options, cands, nil
+}
+
+// rejectedWhy counts the reasons releases were turned down, most first.
+func rejectedWhy(rs []Rejected) string {
+	n := map[string]int{}
+	for _, r := range rs {
+		why := r.Reason
+		if i := strings.IndexAny(why, "(:"); i > 0 {
+			why = strings.TrimSpace(why[:i]) // "Size 0.3 GB (needs ...)" counts as "Size 0.3 GB"
+		}
+		n[why]++
+	}
+	var keys []string
+	for k := range n {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		if n[a] != n[b] {
+			return n[b] - n[a]
+		}
+		return strings.Compare(a, b)
+	})
+	var out []string
+	for _, k := range keys {
+		out = append(out, fmt.Sprintf("%s ×%d", k, n[k]))
+	}
+	return strings.Join(out, "; ")
+}
+
+// logCandidates writes every release considered (debug): the kept ones in
+// the order they will be tried, with score, and each turned-down one with
+// its reason.
+func logCandidates(name string, rec *Record) {
+	for i, k := range rec.Ranked {
+		slog.Debug("release kept", "movie", name, "try", i+1, "release", k.Title, "size_gb", fmt.Sprintf("%.2f", k.SizeGB),
+			"score", fmt.Sprintf("%.1f", k.Score.Total), "parts", scoreParts(k.Score), "bonus", k.Bonus, "on", k.On)
+	}
+	for _, r := range rec.Rejected {
+		slog.Debug("release turned down", "movie", name, "release", r.Title, "why", r.Reason)
+	}
+}
+
+// scoreParts lists a score's non-zero parts, the largest first.
+func scoreParts(b rank.Breakdown) string {
+	parts := []struct {
+		name string
+		v    float64
+	}{{"similarity", b.Similarity}, {"resolution", b.Resolution}, {"hdr", b.HDR}, {"size", b.Size}, {"bitrate", b.Bitrate},
+		{"country", b.Country}, {"language", b.Language}, {"year", b.YearMatch}, {"preferred", b.PreferredFilter},
+		{"content", b.ContentType}, {"language_code", b.LanguageCodePenalty}, {"foreign", b.ForeignLanguagePenalty},
+		{"extra_audio", b.ExtraAudioBonus}, {"audio_description", b.AudioDescriptionPenalty}, {"scraper", b.ScraperPriority},
+		{"version_scraper", b.VersionScraperPriority}, {"season", b.SeasonMatch}, {"episode", b.EpisodeMatch}, {"pack", b.Pack}}
+	slices.SortStableFunc(parts, func(a, b struct {
+		name string
+		v    float64
+	}) int {
+		return cmp.Compare(math.Abs(b.v), math.Abs(a.v))
+	})
+	var out []string
+	for _, p := range parts {
+		if p.v != 0 {
+			out = append(out, fmt.Sprintf("%s %+.1f", p.name, p.v))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // preferredLanguage is how scrape() picks preferred_language from the
