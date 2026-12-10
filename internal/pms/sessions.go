@@ -18,6 +18,7 @@ const (
 	ModeDirectPlay = "Direct play"
 	ModeDASH       = "Direct stream (DASH)"
 	ModeHLS        = "Direct stream (HLS)"
+	ModeHTTP       = "Direct stream (Matroska)"
 	ModeConvert    = "Convert"
 )
 

@@ -1,7 +1,9 @@
 package stream
 
 import (
+	"bytes"
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -120,5 +122,27 @@ func TestHLSFallsBackToProcessorDecoding(t *testing.T) {
 	h.mu.Unlock()
 	if s.out.Video.HWDecode {
 		t.Error("the session should have switched to processor decoding")
+	}
+}
+
+// The Matroska stream (Plex desktop apps) decodes on the card, and falls
+// back to the processor for a file the card cannot decode.
+func TestMatroskaOnTheCardAndBack(t *testing.T) {
+	nvidiaHere(t)
+	for _, c := range []struct {
+		name  string
+		codec []string
+	}{{"hevc.mkv", []string{"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none"}}, {"ffv1.mkv", []string{"-c:v", "ffv1"}}} {
+		clip := makeClip(t, c.name, c.codec...)
+		var buf bytes.Buffer
+		out := Output{Video: Video{Encoder: "nvidia", Height: 240, BitrateK: 500, HWDecode: true}}
+		if err := ServeMatroska(context.Background(), &buf, nil, clip, out, 4, false); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		f := filepath.Join(t.TempDir(), "out.mkv")
+		os.WriteFile(f, buf.Bytes(), 0o644)
+		if codec, height, _ := probeVideo(t, f); codec != "h264" || height != 240 {
+			t.Errorf("%s: %s %dp", c.name, codec, height)
+		}
 	}
 }

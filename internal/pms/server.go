@@ -111,8 +111,9 @@ type Server struct {
 	prepWG     sync.WaitGroup           // those, for tests to wait on
 	subChoices map[choiceKey]int
 	audChoices map[choiceKey]int
-	started    recent // titles PlayStarting ran for
-	playLogged recent // plays described in the log (playlog.go)
+	started    recent                  // titles PlayStarting ran for
+	playLogged recent                  // plays described in the log (playlog.go)
+	matroska   map[string]*matroskaRun // running protocol=http streams by session (matroska.go)
 
 	sessions sessions
 }
@@ -212,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	get("/video/:/transcode/universal/decision", s.decision)
 	get("/video/:/transcode/universal/start.mpd", s.startMPD)
 	get("/video/:/transcode/universal/start.m3u8", s.startM3U8)
+	get("/video/:/transcode/universal/start", s.startMatroska)
 	get("/video/:/transcode/universal/session/{session}/{rep}/{seg}", s.segment)
 	get("/video/:/transcode/universal/stop", s.stopTranscode)
 	get("/video/:/transcode/universal/ping", s.pingTranscode)

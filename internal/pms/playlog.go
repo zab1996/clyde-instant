@@ -55,6 +55,16 @@ func (s *Server) logPlay(r *http.Request, m *catalog.Movie, mode string, p *play
 			args = append(args, "asked_"+k, v)
 		}
 	}
+	if extra := plexParam(r, "X-Plex-Client-Profile-Extra"); extra != "" {
+		// What the app declared it can play (or converts to); the limits
+		// decide conversions. Long: cut.
+		if len(extra) > 600 {
+			extra = extra[:600] + "…"
+		}
+		args = append(args, "app_profile_extra", extra)
+	} else {
+		args = append(args, "app_profile_extra", "none")
+	}
 	args = append(args, fileAttrs(m)...)
 	slog.Info("playback", args...)
 }

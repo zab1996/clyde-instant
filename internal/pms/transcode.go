@@ -65,6 +65,11 @@ func parseProfileExtra(extra, protocol string) clientProfile {
 			if q.Get("scope") != "videoCodec" || q.Get("type") != "upperBound" {
 				continue
 			}
+			// A limit on what a conversion writes (for one protocol or the
+			// transcode context) says nothing about playing the file.
+			if pr := q.Get("protocol"); (pr != "" && pr != "*" && pr != "http") || q.Get("context") == "transcode" {
+				continue
+			}
 			n, err := strconv.Atoi(q.Get("value"))
 			if err != nil {
 				continue

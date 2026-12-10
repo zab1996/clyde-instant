@@ -183,12 +183,17 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	if !s.ensureResolved(w, r, m) {
 		return
 	}
-	// Not direct playing: another release may fit the player better than
-	// converting this one (swap.go).
+	// directPlay=1 allows direct play; it does not demand it. An app that
+	// asks for less than the file (a lower quality picked in Plex for Mac,
+	// which asks again with directPlay=1) or declared a limit the file
+	// breaks gets a conversion, as from PMS; answering direct play would
+	// have it go on reading the original. Not direct playing, another
+	// release may fit the player better than converting this one (swap.go).
 	var p playPlan
-	if q.Get("directPlay") != "1" && !s.conversionRefused(r, m) {
+	if !s.conversionRefused(r, m) && (q.Get("directPlay") != "1" || s.plan(r, m).why != "") {
 		m, p = s.forClient(r, m)
 	}
+	direct := q.Get("directPlay") == "1" && p.why == ""
 	s.playStarting(r.Context(), m, true)
 	c := s.itemContainer(m)
 	rs := q.Get("X-Plex-Session-Identifier")
@@ -221,10 +226,13 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mode := ModeDASH
-	if q.Get("directPlay") == "1" {
+	switch {
+	case direct:
 		mode = ModeDirectPlay
-	} else if q.Get("protocol") == "hls" {
+	case q.Get("protocol") == "hls":
 		mode = ModeHLS
+	case q.Get("protocol") == "http":
+		mode = ModeHTTP
 	}
 	if mode != ModeDirectPlay && p.why != "" {
 		mode = ModeConvert
@@ -232,7 +240,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	s.logPlay(r, m, string(mode), &p)
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
-	if q.Get("directPlay") != "1" && s.conversionRefused(r, m) {
+	if !direct && s.conversionRefused(r, m) {
 		// What PMS answers when its transcoder is unavailable.
 		c.Set("generalDecisionCode", 2000).Set("generalDecisionText", "Neither direct play nor conversion is available.").
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
@@ -240,7 +248,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		writeNode(w, r, c)
 		return
 	}
-	if q.Get("directPlay") == "1" {
+	if direct {
 		c.Set("generalDecisionCode", 1000).Set("generalDecisionText", "Direct play OK.").
 			Set("directPlayDecisionCode", 1000).Set("directPlayDecisionText", "Direct play OK.")
 		part.Set("decision", "directplay")
@@ -249,11 +257,21 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
 			Set("transcodeDecisionCode", 1001).Set("transcodeDecisionText", "Direct play not available; Conversion OK.")
 		protocol, container, location := "dash", "mp4", "segments-"
-		if q.Get("protocol") == "hls" {
+		switch q.Get("protocol") {
+		case "hls":
 			protocol, container, location = "hls", "mpegts", "segments-av"
+		case "http":
+			protocol, container, location = "http", "mkv", "direct"
 		}
-		media.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true)
-		part.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true).Set("decision", "transcode")
+		if protocol == "http" {
+			// Plex desktop apps' Matroska stream: container mkv and no
+			// protocol, as PMS answers; the app then asks /start for it.
+			media.Set("container", container).Set("optimizedForStreaming", true)
+			part.Set("container", container).Set("optimizedForStreaming", true).Set("decision", "transcode")
+		} else {
+			media.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true)
+			part.Set("container", container).Set("protocol", protocol).Set("optimizedForStreaming", true).Set("decision", "transcode")
+		}
 		audio, as := p.out.Audio, p.audio
 		if audio.Convert {
 			media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
@@ -275,7 +293,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 				st.Set("decision", "transcode").Set("codec", "h264").Set("profile", "high").Set("width", vo.Width).
 					Set("height", vo.Height).Set("bitDepth", 8).Set("bitrate", p.out.Video.BitrateK)
 			}
-			if protocol == "hls" {
+			if protocol == "hls" || protocol == "http" {
 				st.Set("location", location)
 				continue
 			}
@@ -434,6 +452,7 @@ func (s *Server) stopTranscode(w http.ResponseWriter, r *http.Request) {
 	if id := r.URL.Query().Get("session"); id != "" {
 		s.Streams.Stop(id)
 		s.HLS.Stop(id)
+		s.stopMatroska(id)
 		s.sessions.stopTranscode(id)
 	}
 	writeNode(w, r, Container(A("size", 0)))
