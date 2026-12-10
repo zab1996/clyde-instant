@@ -296,6 +296,11 @@ re-encoded. It is off in a fresh setup.
   at most 1080p and the bitrate asked for, with HDR turned into SDR.
 - Sound an app cannot play is converted to AAC.
 - Browsers get the same: the normal release, converted where needed.
+- Plex's desktop apps (Plex for Mac, Windows, Linux, HTPC) decide for
+  themselves and always ask for direct play; lowering the quality in the app
+  is what makes them convert. They get the conversion as one Matroska stream,
+  as from Plex. A Mac or PC that cannot decode a file smoothly (older Macs and
+  10-bit HEVC, for one) plays well with the quality set to 1080p.
 - Converting takes a lot of processor time. **Convert video with** picks the
   processor (x264), an NVIDIA card (NVENC) or Intel Quick Sync/AMD graphics (VAAPI);
   **Test encoder** converts a 4K HDR clip and says whether it works, how fast,
