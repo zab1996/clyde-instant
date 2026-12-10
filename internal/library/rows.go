@@ -22,6 +22,12 @@ func rowKey(tv bool, r config.LibraryRow, region string) string {
 func (l *Library) fetchFor(tv bool, r config.LibraryRow, region string) func(context.Context) ([]int, error) {
 	d := tmdb.Discover{TV: tv, Genre: r.Genre, Provider: r.Provider, Region: region, YearFrom: r.YearFrom, YearTo: r.YearTo,
 		Sort: r.Sort, MinVotes: r.MinVotes}
+	if r.Sort == "newest" {
+		d.Until = l.now().Format("2006-01-02")
+		if !tv {
+			d.Until = l.now().AddDate(0, 0, EarlyDays).Format("2006-01-02")
+		}
+	}
 	media := map[bool]string{true: "tv", false: "movie"}[tv]
 	list := func(path string) func(context.Context) ([]int, error) {
 		return func(ctx context.Context) ([]int, error) { return l.TMDB.IDs(ctx, tv, path, url.Values{}) }

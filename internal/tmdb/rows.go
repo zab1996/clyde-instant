@@ -136,6 +136,9 @@ type Discover struct {
 	MinVotes          int
 	DigitalSince      string // movies: released to stream/buy on or after this date
 	OnlyReleasedUntil string // movies: released on or before this date
+	// Until caps the date sorted on (movies' first release, series' first
+	// air date), so "newest" starts at what is out rather than next year's.
+	Until string
 }
 
 func (d Discover) Values() url.Values {
@@ -166,9 +169,15 @@ func (d Discover) Values() url.Values {
 	if d.YearTo > 0 {
 		q.Set(dateField+".lte", strconv.Itoa(d.YearTo)+"-12-31")
 	}
+	if d.Until != "" && (d.YearTo == 0 || d.Until < q.Get(dateField+".lte")) {
+		q.Set(dateField+".lte", d.Until)
+	}
 	minVotes := d.MinVotes
 	if d.Sort == "rating" && minVotes == 0 {
 		minVotes = 300 // a 10/10 with three votes is not a top title
+	}
+	if d.Sort == "newest" && minVotes == 0 {
+		minVotes = 30 // the newest titles are mostly ones no one has released
 	}
 	if minVotes > 0 {
 		q.Set("vote_count.gte", strconv.Itoa(minVotes))
