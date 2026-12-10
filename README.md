@@ -226,8 +226,15 @@ To use a domain of your own instead (behind a reverse proxy), add it under
   ranked, which account served it, and why a browser got a different release.
   ☆ next to a release **pins** it to that title: it is played first from then
   on, by every Version that keeps it (the next one plays if it stops working).
-- **Logs:** the live log, with filters and download. **Share logs** uploads it
-  with a settings summary to paste.c-net.org for a public link; keys, logins
+- **Logs:** the live log, with filters and download. It keeps the detail
+  (debug) for the last 20,000 lines; `docker logs` shows the main events only.
+  Each play gets one line saying the player, what it asked for, the file and
+  what the server did and why; conversions also log the ffmpeg command and
+  warn when they can't keep up; every release considered is listed with its
+  score or the reason it was turned down; Usenet providers report their
+  connections, errors and missing articles every 5 minutes. **Share logs**
+  uploads it with a settings and system summary (processor, memory, disks,
+  ffmpeg, graphics cards) to paste.c-net.org for a public link; keys, logins
   and outside addresses are hidden first.
 - **Settings:** sources, scrapers, metadata, subtitles, storage, request
   limits, playback.
