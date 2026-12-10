@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -317,6 +318,12 @@ var notifications = map[string]bool{
 	"/:/eventsource/notifications": true,
 }
 
+// pictureRequest is a poster, artwork or photo request.
+func pictureRequest(path string) bool {
+	return strings.HasPrefix(path, "/photo/") || strings.HasSuffix(path, "/thumb") || strings.HasSuffix(path, "/art") ||
+		strings.Contains(path, "/thumb/") || strings.Contains(path, "/art/") || strings.HasPrefix(path, "/images/")
+}
+
 // logRequests logs path and status only; the query carries the client token.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -331,9 +338,12 @@ func logRequests(next http.Handler) http.Handler {
 		if client == "" {
 			client = r.URL.Query().Get("X-Plex-Product")
 		}
+		if level == slog.LevelDebug && pictureRequest(r.URL.Path) {
+			return // posters and artwork: many, and never the problem
+		}
 		args := []any{"method", r.Method, "path", r.URL.Path, "status", sw.status,
 			"ms", time.Since(start).Milliseconds(), "client", client}
-		if sw.status >= 400 || slog.Default().Enabled(r.Context(), slog.LevelDebug) {
+		if sw.status >= 400 {
 			// What was asked, minus the token, to diagnose clients.
 			q := r.URL.Query()
 			q.Del("X-Plex-Token")

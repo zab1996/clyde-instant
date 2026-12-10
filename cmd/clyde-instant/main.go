@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -39,7 +38,7 @@ import (
 var seedFlags = []string{"listen", "publish", "name", "plex-product"}
 
 // logRing keeps recent log lines for the web UI's Logs page.
-var logRing = logbuf.New(5000)
+var logRing = logbuf.New(20000)
 
 func main() {
 	dataDir := flag.String("data", "data", "directory for state, settings and stream segments")
@@ -57,7 +56,11 @@ func main() {
 	if *debug {
 		level = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(io.MultiWriter(logbuf.Redact(os.Stderr), logRing), &slog.HandlerOptions{Level: level})))
+	// The Logs page and shared logs always get the detail (debug); the
+	// console only with -debug.
+	slog.SetDefault(slog.New(logbuf.Tee(
+		slog.NewTextHandler(logbuf.Redact(os.Stderr), &slog.HandlerOptions{Level: level}),
+		slog.NewTextHandler(logRing, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 
 	seed := func() config.Config {
 		c := config.Defaults(*dataDir)
