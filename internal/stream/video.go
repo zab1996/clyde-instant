@@ -3,7 +3,9 @@ package stream
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,10 @@ type Video struct {
 	Height   int    // scaled down to this height; 0 keeps it
 	BitrateK int    // target bitrate
 	Tonemap  bool   // HDR source: convert to SDR colours
+	// HWDecode decodes and scales on the graphics card too (nvidia and
+	// vaapi), not only encodes there. Set for the codecs cards decode
+	// (HWDecodes); a run that fails with it is retried without.
+	HWDecode bool
 	// KeyEvery is the segment length: a keyframe is forced at every multiple
 	// of it (source time), so segments can be cut there.
 	KeyEvery float64
@@ -40,29 +46,76 @@ const VAAPIDevice = "/dev/dri/renderD128"
 // Converts reports a video conversion.
 func (v Video) Converts() bool { return v.Encoder != "" }
 
+// HWDecodes reports whether graphics cards decode codec (ffprobe's name):
+// H.264 and HEVC, 8 and 10 bit, on every card the encoders support. Others
+// (AV1, VC-1, MPEG-2...) are decoded by the processor.
+func HWDecodes(codec string) bool { return codec == "h264" || codec == "hevc" }
+
+// hwDecode reports whether this conversion decodes on the card.
+func (v Video) hwDecode() bool {
+	return v.HWDecode && (v.Encoder == "nvidia" || v.Encoder == "vaapi")
+}
+
 // inputArgs come before -i.
 func (v Video) inputArgs() []string {
-	if v.Encoder == "vaapi" {
+	switch {
+	case v.hwDecode() && v.Encoder == "vaapi":
+		// One named device for the decoder and the filters (hwupload).
+		return []string{"-init_hw_device", "vaapi=va:" + VAAPIDevice, "-filter_hw_device", "va",
+			"-hwaccel", "vaapi", "-hwaccel_device", "va", "-hwaccel_output_format", "vaapi"}
+	case v.hwDecode() && v.Tonemap:
+		// HDR is turned to SDR with OpenCL on the same card.
+		return []string{"-init_hw_device", "cuda=cu", "-init_hw_device", "opencl=ocl", "-filter_hw_device", "ocl",
+			"-hwaccel", "cuda", "-hwaccel_device", "cu", "-hwaccel_output_format", "cuda"}
+	case v.hwDecode():
+		return []string{"-hwaccel", "cuda", "-hwaccel_output_format", "cuda"}
+	case v.Encoder == "vaapi":
 		return []string{"-vaapi_device", VAAPIDevice}
 	}
 	return nil
 }
 
+// tonemap converts HDR to SDR colours on the processor.
+var tonemap = []string{"zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
+	"tonemap=tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv"}
+
 // filter is the -vf chain: scale, HDR to SDR, and the pixel format the
 // encoder takes.
 func (v Video) filter() string {
+	if v.hwDecode() {
+		return v.hwFilter()
+	}
 	var f []string
 	if v.Height > 0 {
 		f = append(f, "scale=-2:"+strconv.Itoa(v.Height))
 	}
 	if v.Tonemap {
-		f = append(f, "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
-			"tonemap=tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv")
+		f = append(f, tonemap...)
 	}
 	if v.Encoder == "vaapi" {
 		return strings.Join(append(f, "format=nv12", "hwupload"), ",")
 	}
 	return strings.Join(append(f, "format=yuv420p"), ",")
+}
+
+// hwFilter keeps the picture on the card it was decoded on: scaled there,
+// and HDR turned to SDR there (VAAPI's own tone mapper; OpenCL on NVIDIA,
+// after scaling, which is a quarter of the work at 4K).
+func (v Video) hwFilter() string {
+	size := ""
+	if v.Height > 0 {
+		size = "w=-2:h=" + strconv.Itoa(v.Height) + ":"
+	}
+	switch {
+	case v.Encoder == "vaapi" && v.Tonemap:
+		return "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709,scale_vaapi=" + size + "format=nv12"
+	case v.Encoder == "vaapi":
+		return "scale_vaapi=" + size + "format=nv12"
+	case v.Tonemap:
+		return "scale_cuda=" + size + "format=p010le,hwdownload,format=p010le,hwupload," +
+			"tonemap_opencl=tonemap=hable:desat=0:format=nv12:t=bt709:m=bt709:p=bt709,hwdownload,format=nv12"
+	}
+	return "scale_cuda=" + size + "format=yuv420p"
 }
 
 func (v Video) args() []string {
@@ -120,8 +173,9 @@ func (o Output) seek(at float64) []string {
 // before are the options that go before the input.
 func (o Output) before() []string { return o.Video.inputArgs() }
 
-// TestEncoder converts two seconds of a test picture with the encoder, as a
-// 4K HDR-like 10-bit source scaled to 1080p, and says how fast it went.
+// TestEncoder converts a 4K HDR HEVC 10-bit clip (the hard case: a 4K
+// film for a 1080p screen) to 1080p SDR H.264 the way a session would, and
+// says how fast it went.
 func TestEncoder(ctx context.Context, name string) (string, error) {
 	if name == "" {
 		name = "cpu"
@@ -129,20 +183,51 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 	if Encoders[name] == "" {
 		return "", fmt.Errorf("unknown encoder %q", name)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	v := Video{Encoder: name, Height: 1080, BitrateK: 8000, KeyEvery: 6}
-	args := append([]string{"-hide_banner", "-loglevel", "error"}, v.inputArgs()...)
-	args = append(args, "-f", "lavfi", "-i", "testsrc2=size=3840x2160:rate=24:duration=2,format=yuv420p10le")
-	args = append(args, v.args()...)
-	args = append(args, "-f", "null", "-")
-	start := time.Now()
-	out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
+	dir, err := os.MkdirTemp("", "encoder-test-")
 	if err != nil {
-		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], encoderTrouble(name, string(out)))
+		return "", err
 	}
-	speed := 2 / time.Since(start).Seconds()
-	return fmt.Sprintf("%s works: 4K to 1080p at %.1fx real time (1x or more keeps up with one viewer)", Encoders[name], speed), nil
+	defer os.RemoveAll(dir)
+	clip := filepath.Join(dir, "hdr.mkv")
+	const seconds = 4
+	src := "testsrc2=size=3840x2160:rate=24:duration=" + strconv.Itoa(seconds) +
+		",format=yuv420p10le,setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc"
+	if out, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src,
+		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none",
+		"-color_trc", "smpte2084", "-color_primaries", "bt2020", "-colorspace", "bt2020nc", clip).CombinedOutput(); err != nil {
+		return "", fmt.Errorf("could not make the test clip: %s", firstLine(string(out), "")+err.Error())
+	}
+	try := func(v Video) (time.Duration, string, error) {
+		args := append([]string{"-hide_banner", "-loglevel", "error"}, v.inputArgs()...)
+		args = append(args, "-i", clip)
+		args = append(args, v.args()...)
+		// One untimed frame first: the card's first use compiles its filters
+		// (kept afterwards), which says nothing about playback speed.
+		_ = exec.CommandContext(ctx, "ffmpeg", append(append([]string{}, args...), "-frames:v", "1", "-f", "null", "-")...).Run()
+		args = append(args, "-f", "null", "-")
+		start := time.Now()
+		out, err := exec.CommandContext(ctx, "ffmpeg", args...).CombinedOutput()
+		return time.Since(start), string(out), err
+	}
+	v := Video{Encoder: name, Height: 1080, BitrateK: 8000, KeyEvery: 6, Tonemap: true, HWDecode: true}
+	took, out, err := try(v)
+	how := "decoded, scaled and colour-converted on the card"
+	if name == "cpu" {
+		how = "all on the processor"
+	} else if err != nil {
+		// What a session does next: decode on the processor.
+		v.HWDecode = false
+		if took, out, err = try(v); err == nil {
+			how = "the card only encodes: it could not decode or colour-convert this HDR clip, so those ran on the processor"
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], encoderTrouble(name, out))
+	}
+	speed := seconds / took.Seconds()
+	return fmt.Sprintf("%s works: 4K HDR to 1080p at %.1fx real time, %s (1x or more keeps up with one viewer)", Encoders[name], speed, how), nil
 }
 
 // encoderTrouble turns ffmpeg's error output into one line: the plain cause

@@ -155,6 +155,16 @@ func (m *Manager) Header(ctx context.Context, id string, rep int) (string, error
 	s.mu.Unlock()
 	if first {
 		if err := waitSegment(ctx, s.path(rep, 1), s.path(rep, 2), s.run.done); err != nil {
+			// The graphics card could not decode it: again on the processor.
+			if s.out.Video.HWDecode && s.run.failed() {
+				slog.Warn("graphics card could not decode this file, decoding on the processor", "file", logName(s.file), "err", s.run.err)
+				out := s.out
+				out.Video.HWDecode = false
+				if err := m.Start(id, s.file, out, float64((s.startNum)*SegmentSeconds)); err != nil {
+					return "", err
+				}
+				return m.Header(ctx, id, rep)
+			}
 			return "", err
 		}
 	}

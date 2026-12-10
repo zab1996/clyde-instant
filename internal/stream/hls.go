@@ -285,9 +285,27 @@ func (h *HLS) Segment(ctx context.Context, id string, n int) (string, error) {
 	s.mu.Unlock()
 
 	if err := waitSegment(ctx, s.path(n), s.path(n+1), done); err != nil {
+		if s.softwareDecode() {
+			return h.Segment(ctx, id, n)
+		}
 		return "", err
 	}
 	return s.path(n), nil
+}
+
+// softwareDecode turns decoding on the graphics card off after a run that
+// failed with it (a codec profile or card it cannot decode), so the next
+// run decodes on the processor. False if it was already off.
+func (s *hlsSession) softwareDecode() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.out.Video.HWDecode || s.run == nil || !s.run.failed() {
+		return false
+	}
+	slog.Warn("graphics card could not decode this file, decoding on the processor", "file", logName(s.file), "err", s.run.err)
+	s.out.Video.HWDecode = false
+	s.run = nil
+	return true
 }
 
 // Touch keeps a session alive while its viewer has paused.

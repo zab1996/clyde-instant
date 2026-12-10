@@ -93,6 +93,11 @@ func splitList(s string) []string {
 }
 
 func run(dataDir, catalogPath, claim, versionName string, seed func() config.Config) error {
+	// NVIDIA compiles ffmpeg's CUDA filters on first use (~5 s); keep them
+	// with the data so only the very first conversion pays it.
+	if os.Getenv("CUDA_CACHE_PATH") == "" {
+		_ = os.Setenv("CUDA_CACHE_PATH", filepath.Join(dataDir, "cache", "cuda"))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

@@ -192,7 +192,8 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 		k = min(k, srcK)
 	}
 	v := stream.Video{Encoder: s.videoEncoder(), BitrateK: k,
-		Tonemap: vs.ColorTrc == "smpte2084" || vs.ColorTrc == "arib-std-b67"}
+		Tonemap:  vs.ColorTrc == "smpte2084" || vs.ColorTrc == "arib-std-b67",
+		HWDecode: stream.HWDecodes(vs.Codec)}
 	if h < vs.Height {
 		v.Height = h
 	}
