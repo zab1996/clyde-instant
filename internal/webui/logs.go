@@ -71,6 +71,10 @@ func (s *Server) pinRelease(w http.ResponseWriter, r *http.Request) {
 
 // logsPage shows the recent log; ?format=json&after=N polls for new lines,
 // ?download=1 saves it as text.
+// PageLines is how many of the latest lines the Logs page shows (Download
+// and Share logs send all the ring keeps).
+const PageLines = 5000
+
 func (s *Server) logsPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if s.Logs == nil {
@@ -86,7 +90,7 @@ func (s *Server) logsPage(w http.ResponseWriter, r *http.Request) {
 	case q.Get("download") == "1":
 		s.logsDownload(w, r, true)
 	case q.Get("format") == "json":
-		lines, last := s.Logs.Query(after, level, q.Get("q"), 500)
+		lines, last := s.Logs.Query(after, level, q.Get("q"), PageLines)
 		if lines == nil {
 			lines = []logbuf.Line{}
 		}

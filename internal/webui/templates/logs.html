@@ -66,7 +66,7 @@
       const j = await r.json();
       const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 30;
       for (const l of j.lines) { view.appendChild(row(l)); shown++; }
-      while (view.childElementCount > 3000) { view.firstChild.remove(); shown--; }
+      while (view.childElementCount > 5000) { view.firstChild.remove(); shown--; }
       last = j.last;
       count.textContent = shown + " lines";
       if (follow.checked && (atBottom || reset)) view.scrollTop = view.scrollHeight;

@@ -227,7 +227,8 @@ To use a domain of your own instead (behind a reverse proxy), add it under
   ☆ next to a release **pins** it to that title: it is played first from then
   on, by every Version that keeps it (the next one plays if it stops working).
 - **Logs:** the live log, with filters and download. It keeps the detail
-  (debug) for the last 20,000 lines; `docker logs` shows the main events only.
+  (debug) for the last 20,000 lines: the page shows the latest 5,000, Download
+  and Share logs all of them; `docker logs` shows the main events only.
   Each play gets one line saying the player, what it asked for, the file and
   what the server did and why; conversions also log the ffmpeg command and
   warn when they can't keep up; every release considered is listed with its

@@ -1,6 +1,7 @@
 package webui
 
 import (
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -76,5 +77,32 @@ func TestShareReportsARefusal(t *testing.T) {
 	s.PasteSite = paste.URL + "/"
 	if rec := post(t, h, cookie, "/instant/logs/share", url.Values{}); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "HTTP 503") {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Share logs sends every line the ring keeps (20000 live), more than the
+// Logs page shows.
+func TestShareSendsEveryLine(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	s.Logs = logbuf.New(PageLines + 1000)
+	log := slog.New(slog.NewTextHandler(s.Logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	for i := range PageLines + 1000 {
+		log.Debug("line", "n", i)
+	}
+	var got string
+	paste := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = string(b)
+		io.WriteString(w, "http://"+r.Host+"/SomeWords\n")
+	}))
+	defer paste.Close()
+	s.PasteSite = paste.URL + "/"
+	post(t, h, cookie, "/instant/logs/share", url.Values{})
+	if n := strings.Count(got, " line n="); n != PageLines+1000 {
+		t.Errorf("shared %d lines", n)
+	}
+	var page struct{ Lines []logbuf.Line }
+	if err := json.Unmarshal([]byte(get200(t, h, cookie, "/instant/logs?format=json&level=debug")), &page); err != nil || len(page.Lines) != PageLines {
+		t.Errorf("the page shows %d lines (%v)", len(page.Lines), err)
 	}
 }
