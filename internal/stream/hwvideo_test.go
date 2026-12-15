@@ -19,7 +19,7 @@ func TestHardwareChains(t *testing.T) {
 		{Video{Encoder: "vaapi", Height: 1080, HWDecode: true},
 			"-hwaccel vaapi -hwaccel_device va -hwaccel_output_format vaapi", "scale_vaapi=w=-2:h=1080:format=nv12"},
 		{Video{Encoder: "vaapi", Height: 1080, HWDecode: true, Tonemap: true},
-			"-hwaccel_output_format vaapi", "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709,scale_vaapi=w=-2:h=1080:format=nv12"},
+			"-hwaccel_output_format vaapi", "scale_vaapi=w=-2:h=1080:format=p010le,tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709"},
 		{Video{Encoder: "nvidia", Height: 1080, HWDecode: true},
 			"-hwaccel cuda -hwaccel_output_format cuda", "scale_cuda=w=-2:h=1080:format=yuv420p"},
 		{Video{Encoder: "nvidia", Height: 1080, HWDecode: true, Tonemap: true},

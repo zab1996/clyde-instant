@@ -122,8 +122,8 @@ func (v Video) filter() string {
 }
 
 // hwFilter keeps the picture on the card it was decoded on: scaled there,
-// and HDR turned to SDR there (VAAPI's own tone mapper; OpenCL on NVIDIA,
-// after scaling, which is a quarter of the work at 4K).
+// and HDR turned to SDR there (VAAPI's own tone mapper; OpenCL on NVIDIA),
+// after scaling, which is a quarter of the work at 4K.
 func (v Video) hwFilter() string {
 	size := ""
 	if v.Height > 0 {
@@ -131,7 +131,11 @@ func (v Video) hwFilter() string {
 	}
 	switch {
 	case v.Encoder == "vaapi" && v.Tonemap:
-		return "tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709,scale_vaapi=" + size + "format=nv12"
+		// Scaled first, still 10-bit, so the tone mapper works on the output
+		// size (Ether's order). tonemap_vaapi needs the file's HDR10
+		// mastering data; without it the run fails and the session redoes
+		// it on the processor.
+		return "scale_vaapi=" + size + "format=p010le,tonemap_vaapi=format=nv12:t=bt709:m=bt709:p=bt709"
 	case v.Encoder == "vaapi":
 		return "scale_vaapi=" + size + "format=nv12"
 	case v.Tonemap:
@@ -218,7 +222,10 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 	src := "testsrc2=size=3840x2160:rate=24:duration=" + strconv.Itoa(seconds) +
 		",format=yuv420p10le,setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc"
 	if out, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", src,
-		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none",
+		// Real HDR10 carries mastering data, and VAAPI's tone mapper refuses
+		// frames without it ("No mastering display data from input").
+		"-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none:hdr10=1:repeat-headers=1:"+
+			"master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,400",
 		"-color_trc", "smpte2084", "-color_primaries", "bt2020", "-colorspace", "bt2020nc", clip).CombinedOutput(); err != nil {
 		return "", fmt.Errorf("could not make the test clip: %s", firstLine(string(out), "")+err.Error())
 	}
@@ -241,9 +248,10 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 		how = "all on the processor"
 	} else if err != nil {
 		// What a session does next: decode on the processor.
+		cardSaid := encoderTrouble(name, out)
 		v.HWDecode = false
 		if took, out, err = try(v); err == nil {
-			how = "the card only encodes: it could not decode or colour-convert this HDR clip, so those ran on the processor"
+			how = "the card only encodes: it could not decode or colour-convert this HDR clip, so those ran on the processor (the card said: " + cardSaid + ")"
 		}
 	}
 	if err != nil {
