@@ -231,6 +231,8 @@ To use a domain of your own instead (behind a reverse proxy), add it under
 - **Logs:** the live log, with filters and download. It keeps the detail
   (debug) for the last 20,000 lines: the page shows the latest 5,000, Download
   and Share logs all of them; `docker logs` shows the main events only.
+  The lines are also written to `logs/clyde-instant.log` in the data folder
+  (up to 8 MB, then moved to `.log.1`), so a restart or an update keeps them.
   Each play gets one line saying the player, what it asked for, the file and
   what the server did and why; conversions also log the ffmpeg command and
   warn when they can't keep up; every release considered is listed with its

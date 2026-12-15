@@ -6,6 +6,7 @@ package logbuf
 import (
 	"bytes"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -29,6 +30,10 @@ type Ring struct {
 	lines   []Line
 	seq     int
 	partial []byte
+
+	file      *os.File // persist.go; nil: memory only
+	path      string
+	fileBytes int64
 }
 
 func New(max int) *Ring { return &Ring{Max: max} }
@@ -63,7 +68,9 @@ func (r *Ring) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		r.add(string(data[:i]))
+		line := secretRe.ReplaceAllString(string(data[:i]), "${1}…")
+		r.add(line)
+		r.save(line)
 		data = data[i+1:]
 	}
 	r.partial = append([]byte(nil), data...)

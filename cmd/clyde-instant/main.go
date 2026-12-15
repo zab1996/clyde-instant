@@ -62,6 +62,11 @@ func main() {
 	slog.SetDefault(slog.New(logbuf.Tee(
 		slog.NewTextHandler(logbuf.Redact(os.Stderr), &slog.HandlerOptions{Level: level}),
 		slog.NewTextHandler(logRing, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	// The Logs page keeps what was logged before a restart or an update.
+	if err := logRing.Persist(filepath.Join(*dataDir, "logs")); err != nil {
+		slog.Warn("log file not kept; the Logs page starts empty after a restart", "err", err)
+	}
+	slog.Info("Clyde Instant started", "version", webui.AppVersion)
 
 	seed := func() config.Config {
 		c := config.Defaults(*dataDir)
