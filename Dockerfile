@@ -1,7 +1,7 @@
 # Clyde Instant: build with cgo (the Usenet yEnc decoder is C), run on a
 # slim Debian with ffmpeg (ffprobe checks every file; ffmpeg repackages for
 # browsers, never re-encodes).
-FROM golang:1.26.11-bookworm AS build
+FROM golang:1.26.11-trixie AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -11,10 +11,12 @@ RUN CGO_ENABLED=1 go build -trimpath \
       -ldflags "-s -w -X github.com/zab1996/clyde-instant/internal/webui.AppVersion=${VERSION}" \
       -o /out/clyde-instant ./cmd/clyde-instant
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 # Graphics drivers for converting video (Settings > Convert video with):
 # Intel Quick Sync (iHD for Broadwell and newer, i965 for older chips) and
 # AMD (Mesa) through VA-API. The full Intel drivers are in Debian non-free.
+# Trixie, not bookworm: bookworm's Intel driver (23.1) predates Meteor
+# Lake, Lunar Lake, Arrow Lake and Arc B-series, which it cannot open.
 # NVIDIA's comes from the machine through the NVIDIA Container Toolkit.
 RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
  && apt-get update \

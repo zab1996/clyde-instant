@@ -247,7 +247,13 @@ func TestEncoder(ctx context.Context, name string) (string, error) {
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], encoderTrouble(name, out))
+		why := encoderTrouble(name, out)
+		if name == "vaapi" {
+			if va := vaReport(ctx); va != "" {
+				why += ". vainfo says: " + va
+			}
+		}
+		return "", fmt.Errorf("%s does not work here: %s", Encoders[name], why)
 	}
 	speed := seconds / took.Seconds()
 	return fmt.Sprintf("%s works: 4K HDR to 1080p at %.1fx real time, %s (1x or more keeps up with one viewer)", Encoders[name], speed, how), nil
@@ -269,7 +275,7 @@ func encoderTrouble(name, out string) string {
 		return "the graphics device is there but the app may not open it. Run the container as root or add the render group (group_add: the group id of /dev/dri/renderD128) and test again"
 	case name == "vaapi" && (strings.Contains(low, "input/output error") || strings.Contains(low, "va_getdriverbyname") ||
 		strings.Contains(low, "vainitialize failed")):
-		return "the graphics device is there but no driver for it loaded. Update to the latest image (it ships the Intel Quick Sync and AMD drivers); very new chips may need a newer driver than Debian has"
+		return "the graphics device is there but no driver for it loaded. Update to the latest image (it ships the Intel Quick Sync and AMD drivers, Intel 25.2 for chips up to Arrow Lake and Arc B-series)"
 	case strings.Contains(low, "/dev/dri") || strings.Contains(low, "failed to initialise vaapi") ||
 		strings.Contains(low, "no va display found"):
 		return "no Intel/AMD graphics device is reachable inside the container. Pass /dev/dri to it (see the README) and test again"
@@ -281,6 +287,31 @@ func encoderTrouble(name, out string) string {
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// vaReport is what libva says when it opens the graphics device: which
+// driver it tried and whether that loaded. ffmpeg only says the device
+// failed; this names the driver, for a report.
+func vaReport(ctx context.Context) string {
+	out, _ := exec.CommandContext(ctx, "vainfo", "--display", "drm", "--device", VAAPIDevice).CombinedOutput()
+	return vaLines(string(out))
+}
+
+func vaLines(out string) string {
+	var keep []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		low := strings.ToLower(line)
+		if strings.Contains(low, "trying to open") || strings.Contains(low, "va_opendriver") ||
+			strings.Contains(low, "libva error") || strings.Contains(low, "driver version") ||
+			strings.Contains(low, "failed") {
+			keep = append(keep, strings.TrimPrefix(strings.TrimPrefix(line, "libva info: "), "vainfo: "))
+		}
+	}
+	if len(keep) > 6 {
+		keep = keep[:6]
+	}
+	return strings.Join(keep, "; ")
 }
 
 // firstLine is the first line of out that contains key (any case), without

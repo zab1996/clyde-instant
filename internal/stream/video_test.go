@@ -119,3 +119,22 @@ func TestEncoderTroubleSaysWhy(t *testing.T) {
 		t.Fatalf("vaapi no driver: %q", got)
 	}
 }
+
+// vainfo's output on a chip the driver does not know (shape from libva 2.22).
+func TestVALinesNameTheDriver(t *testing.T) {
+	out := "libva info: VA-API version 1.22.0\n" +
+		"libva info: Trying to open /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so\n" +
+		"libva info: Found init function __vaDriverInit_1_22\n" +
+		"libva error: /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so init failed\n" +
+		"libva info: va_openDriver() returns 1\n" +
+		"vaInitialize failed with error code 1 (operation failed),exit\n"
+	got := vaLines(out)
+	for _, want := range []string{"iHD_drv_video.so", "init failed", "va_openDriver() returns 1"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("%q lacks %q", got, want)
+		}
+	}
+	if strings.Contains(got, "VA-API version") {
+		t.Fatalf("kept noise: %q", got)
+	}
+}
