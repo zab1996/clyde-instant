@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -231,7 +232,9 @@ func (s *Service) Fetch(ctx context.Context, q Query, embedded []string) ([]Side
 
 // Found are the wanted languages with no subtitle saved for this release
 // that the last search found subtitles for: Fetch would download one. No
-// network call; nothing when nothing was searched yet.
+// network call; nothing when nothing was searched yet. Subtitles from a
+// provider that is not handing out downloads now do not count: players
+// would list the language and get nothing.
 func (s *Service) Found(q Query, embedded []string) []lang.Language {
 	if !s.Enabled() || q.IMDbID == "" && q.TVDBID == 0 {
 		return nil
@@ -246,7 +249,7 @@ func (s *Service) Found(q Query, embedded []string) []lang.Language {
 		}
 		for _, o := range q.orders() {
 			h, ok := s.searches[titleKey(o)+"|"+l.Code1+"|"+o.Release]
-			if ok && len(h.cands) > 0 && time.Since(h.at) < searchTTL {
+			if ok && time.Since(h.at) < searchTTL && slices.ContainsFunc(h.cands, Candidate.available) {
 				out = append(out, l)
 				break
 			}

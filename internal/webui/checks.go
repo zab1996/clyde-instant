@@ -122,7 +122,19 @@ func testOpenSubtitles(ctx context.Context, o config.Subtitles) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Signed in as %s: %d English subtitles for The Matrix", user, len(cs)), nil
+	if len(cs) == 0 {
+		return "", fmt.Errorf("signed in as %s, but no English subtitles came back for The Matrix", user)
+	}
+	// Signing in is not enough: without VIP, opensubtitles.org answers
+	// every download with a notice. One download (of the daily allowance)
+	// shows it.
+	if _, err := cs[0].Download(ctx); err != nil {
+		if errors.Is(err, subtitles.ErrVIPOnly) {
+			return "", fmt.Errorf("signed in as %s, but opensubtitles.org sent its 'become VIP' notice instead of a subtitle: it only gives subtitles to apps for VIP accounts. Turn on SubSource or SubDL below (free keys) instead", user)
+		}
+		return "", fmt.Errorf("signed in as %s and found %d English subtitles for The Matrix, but the download failed: %v", user, len(cs), err)
+	}
+	return fmt.Sprintf("Signed in as %s: %d English subtitles for The Matrix, and one downloaded", user, len(cs)), nil
 }
 
 // testSubtitleProvider searches one well-known film (or, for Gestdown, an

@@ -60,7 +60,17 @@ type Candidate struct {
 	Score     float64
 
 	fetch func(ctx context.Context) ([]byte, error)
+	// blocked reports that the provider will not hand out downloads for now
+	// (out of downloads, or the account may not download): such a
+	// subtitle is not offered to players. Nil: never blocked.
+	blocked func() bool
 }
+
+// Download fetches the subtitle file (the Settings test uses it).
+func (c Candidate) Download(ctx context.Context) ([]byte, error) { return c.fetch(ctx) }
+
+// available reports whether the candidate can be downloaded now.
+func (c Candidate) available() bool { return c.blocked == nil || !c.blocked() }
 
 // Provider searches one subtitle site.
 type Provider interface {
@@ -70,6 +80,10 @@ type Provider interface {
 
 // errQuota marks a provider out of downloads until its reset.
 var errQuota = errors.New("daily download limit reached")
+
+// ErrVIPOnly is opensubtitles.org sending its "become VIP" notice in place of
+// a subtitle: the account may not download through apps.
+var ErrVIPOnly = fmt.Errorf("opensubtitles.org sent its 'become VIP' notice instead of a subtitle: it only gives subtitles to apps for VIP accounts (%w)", errQuota)
 
 const userAgent = "Clyde Instant v0.1"
 

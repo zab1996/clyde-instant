@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -277,5 +278,28 @@ func TestFoundListsSearchedLanguagesUntilDownloaded(t *testing.T) {
 	}
 	if got := s.Found(q, nil); len(got) != 0 {
 		t.Fatalf("still pending after the download: %v", got)
+	}
+}
+
+// A provider that hands out no downloads (opensubtitles.org without VIP)
+// must not make players list a language they then never get (Stormy,
+// 2026-12-12: English listed, nothing happened).
+func TestFoundSkipsProvidersThatWillNotDownload(t *testing.T) {
+	fetches := 0
+	blocked := false
+	c := cand("OpenSubtitles", "x", nil, ErrVIPOnly, &fetches)
+	c.blocked = func() bool { return blocked }
+	s := newService(t, &fakeProvider{name: "OpenSubtitles", cands: []Candidate{c}})
+	q := Query{IMDbID: "tt1", Title: "Movie", Release: "r"}
+	s.Search(context.Background(), q, nil)
+	if got := s.Found(q, nil); len(got) != 1 {
+		t.Fatalf("before any refusal: found %v", got)
+	}
+	blocked = true
+	if got := s.Found(q, nil); len(got) != 0 {
+		t.Fatalf("listed %v from a provider that sends no subtitles", got)
+	}
+	if !errors.Is(ErrVIPOnly, errQuota) {
+		t.Fatal("a VIP notice must let the next provider be tried")
 	}
 }

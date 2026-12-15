@@ -27,6 +27,7 @@ type OpenSubtitlesOrg struct {
 	token   string
 	tokenAt time.Time
 	pause   time.Time
+	vipOnly bool // the pause is for a "become VIP" notice
 }
 
 func (o *OpenSubtitlesOrg) Name() string { return "OpenSubtitles" }
@@ -89,7 +90,7 @@ func (o *OpenSubtitlesOrg) call(ctx context.Context, method string, args ...any)
 		return o.call(ctx, method, args...)
 	case strings.HasPrefix(st, "407"):
 		o.mu.Lock()
-		o.pause = time.Now().Add(6 * time.Hour)
+		o.pause, o.vipOnly = time.Now().Add(6*time.Hour), false
 		o.mu.Unlock()
 		return nil, errQuota
 	}
@@ -127,16 +128,27 @@ func (o *OpenSubtitlesOrg) Search(ctx context.Context, q Query, l lang.Language)
 		n, _ := strconv.Atoi(str(d, "SubDownloadsCnt"))
 		out = append(out, Candidate{Provider: o.Name(), ID: id, Lang: l, Release: rel, HI: str(d, "SubHearingImpaired") == "1",
 			Forced: str(d, "SubForeignPartsOnly") == "1", Downloads: n,
-			fetch: func(ctx context.Context) ([]byte, error) { return o.download(ctx, id) }})
+			fetch:   func(ctx context.Context) ([]byte, error) { return o.download(ctx, id) },
+			blocked: o.paused})
 	}
 	return out, nil
 }
 
-func (o *OpenSubtitlesOrg) download(ctx context.Context, id string) ([]byte, error) {
+// paused reports that downloads are stopped for now (quota or VIP notice).
+func (o *OpenSubtitlesOrg) paused() bool {
 	o.mu.Lock()
-	paused := time.Now().Before(o.pause)
-	o.mu.Unlock()
-	if paused {
+	defer o.mu.Unlock()
+	return time.Now().Before(o.pause)
+}
+
+func (o *OpenSubtitlesOrg) download(ctx context.Context, id string) ([]byte, error) {
+	if o.paused() {
+		o.mu.Lock()
+		vip := o.vipOnly
+		o.mu.Unlock()
+		if vip {
+			return nil, ErrVIPOnly
+		}
 		return nil, errQuota
 	}
 	m, err := o.call(ctx, "DownloadSubtitles", []any{id})
@@ -165,10 +177,10 @@ func (o *OpenSubtitlesOrg) download(ctx context.Context, id string) ([]byte, err
 		// A notice in place of the subtitle: the account may not download
 		// through the API. Asking again today gives the same.
 		o.mu.Lock()
-		o.pause = time.Now().Add(12 * time.Hour)
+		o.pause, o.vipOnly = time.Now().Add(12*time.Hour), true
 		o.mu.Unlock()
-		slog.Warn("OpenSubtitles sent a 'become VIP' notice instead of a subtitle; not asked again for 12 hours")
-		return nil, errQuota
+		slog.Warn("opensubtitles.org sent a 'become VIP' notice instead of a subtitle: without VIP this account gets no subtitles through apps. Add SubSource or SubDL (free keys) in Settings > Subtitles. Not asked again for 12 hours")
+		return nil, ErrVIPOnly
 	}
 	return data, err
 }
