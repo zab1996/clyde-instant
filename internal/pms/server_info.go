@@ -15,6 +15,7 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serverAttrs(r *http.Request) []Attr {
 	name, owner := s.identityNames()
+	pass, features := s.ownerSubscription()
 	return []Attr{
 		A("allowCameraUpload", false), A("allowChannelAccess", false), A("allowMediaDeletion", false),
 		A("allowSharing", false), A("allowSync", false), A("allowTuners", false), A("apiVersion", "1.2.3"),
@@ -22,8 +23,8 @@ func (s *Server) serverAttrs(r *http.Request) []Attr {
 		A("countryCode", ""), A("diagnostics", ""), A("eventStream", false),
 		A("friendlyName", name), A("livetv", 0), A("machineIdentifier", s.MachineID),
 		A("musicAnalysis", 0), A("myPlex", true), A("myPlexMappingState", "mapped"), A("myPlexSigninState", "ok"),
-		A("myPlexSubscription", false), A("myPlexUsername", owner), A("offlineTranscode", 0),
-		A("ownerFeatures", ""), A("platform", "Linux"), A("platformVersion", ""), A("pluginHost", false),
+		A("myPlexSubscription", pass), A("myPlexUsername", owner), A("offlineTranscode", 0),
+		A("ownerFeatures", features), A("platform", "Linux"), A("platformVersion", ""), A("pluginHost", false),
 		A("pushNotifications", false), A("readOnlyLibraries", true), A("streamDisplayTitleIncludesFormat", true),
 		A("streamingBrainABRVersion", 3), A("streamingBrainVersion", 2), A("sync", false),
 		A("transcoderActiveVideoSessions", 0), A("transcoderAudio", browserRemux(r) && s.convertBrowserAudio()), A("transcoderLyrics", false),
@@ -40,6 +41,20 @@ func (s *Server) serverAttrs(r *http.Request) []Attr {
 		A("transcoderVideoQualities", ""), A("transcoderVideoResolutions", ""),
 		A("updatedAt", s.latestAdded()), A("updater", false), A("version", Version), A("voiceSearch", false),
 	}
+}
+
+// myPlexAccount is the server's plex.tv sign-in as a real server reports it:
+// signed in, and the owner's Plex Pass.
+func (s *Server) myPlexAccount(w http.ResponseWriter, r *http.Request) {
+	_, owner := s.identityNames()
+	pass, features := s.ownerSubscription()
+	state := "Inactive"
+	if pass {
+		state = "Active"
+	}
+	writeNode(w, r, N("MyPlex", "MyPlex", A("authToken", ""), A("username", owner),
+		A("mappingState", "mapped"), A("mappingError", ""), A("signInState", "ok"),
+		A("subscriptionActive", pass), A("subscriptionState", state), A("subscriptionFeatures", features)))
 }
 
 func (s *Server) root(w http.ResponseWriter, r *http.Request) {

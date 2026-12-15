@@ -52,6 +52,48 @@ type owner struct {
 	mu      sync.Mutex
 	st      *state
 	tokenOK time.Time // when plex.tv last accepted the server token
+
+	sub     plextv.Subscription // the owner's Plex Pass, for the apps
+	subNext time.Time           // when to read it again
+	subBusy bool
+}
+
+// Plex Pass is read again every six hours, sooner after a failed read.
+const (
+	subscriptionEvery = 6 * time.Hour
+	subscriptionRetry = 10 * time.Minute
+)
+
+// subscription is the owner's Plex Pass as last read from plex.tv, and
+// starts a fresh read in the background when it is due. Until the first
+// read it says no Plex Pass, as before.
+func (o *owner) subscription() (bool, []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.st.ServerToken != "" && !o.subBusy && time.Now().After(o.subNext) {
+		o.subBusy = true
+		go o.refreshSubscription(context.Background())
+	}
+	return o.sub.Active, o.sub.Features
+}
+
+func (o *owner) refreshSubscription(ctx context.Context) {
+	token := o.get().ServerToken
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	sub, err := o.tv.Subscription(ctx, token)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.subBusy = false
+	if err != nil {
+		o.subNext = time.Now().Add(subscriptionRetry)
+		slog.Warn("could not read the owner's Plex Pass from plex.tv", "err", err)
+		return
+	}
+	if sub.Active != o.sub.Active || o.subNext.IsZero() {
+		slog.Info("owner's Plex Pass", "active", sub.Active, "features", len(sub.Features))
+	}
+	o.sub, o.subNext = sub, time.Now().Add(subscriptionEvery)
 }
 
 // tokenCheckTTL is how long an accepted server token is not asked about

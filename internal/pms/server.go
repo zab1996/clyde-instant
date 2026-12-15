@@ -38,11 +38,16 @@ type Server struct {
 	MachineID    string
 	FriendlyName string
 	OwnerName    string
-	Catalog      Library
-	TV           TVLibrary    // optional
-	Watch        *watch.Store // resume points and watched state (optional)
-	Streams      *stream.Manager
-	HLS          *stream.HLS
+	// OwnerSubscription is the owner's Plex Pass and its features, which a
+	// real server shows the apps (myPlexSubscription, ownerFeatures). Without
+	// it friends away from home are asked for a Remote Watch Pass. Optional.
+	OwnerSubscription func() (active bool, features []string)
+
+	Catalog Library
+	TV      TVLibrary    // optional
+	Watch   *watch.Store // resume points and watched state (optional)
+	Streams *stream.Manager
+	HLS     *stream.HLS
 
 	// Resolve finds a stream for a remote movie and records it on the movie
 	// (catalog.Movie.SetStream). Images serves remote artwork.
@@ -136,6 +141,17 @@ func (s *Server) SetIdentity(name, owner string) {
 	s.mu.Unlock()
 }
 
+func (s *Server) ownerSubscription() (bool, string) {
+	if s.OwnerSubscription == nil {
+		return false, ""
+	}
+	active, features := s.OwnerSubscription()
+	if !active {
+		return false, ""
+	}
+	return true, strings.Join(features, ",")
+}
+
 func (s *Server) identityNames() (name, owner string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -175,6 +191,7 @@ func (s *Server) Handler() http.Handler {
 
 	get("/identity", s.identity)
 	get("/{$}", s.root)
+	get("/myplex/account", s.myPlexAccount)
 	get("/media/providers", s.providers)
 	get("/library/sections", s.sections)
 	get("/library/sections/{id}", s.section)

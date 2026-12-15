@@ -221,6 +221,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		Authorize:           own.authorize,
 		Viewer:              own.viewer,
 		Account:             own.account,
+		OwnerSubscription:   own.subscription,
 		ShareFilters:        own.shareFilters,
 		DirectPlayOnly:      func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
 		ConvertBrowserAudio: func() bool { return cfgStore.Get().Playback.ConvertBrowserAudio },
@@ -238,6 +239,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		startOnce.Do(func() {
 			s := own.get()
 			srv.SetIdentity(cfgStore.Get().Server.Name, s.OwnerUsername)
+			own.subscription() // read the owner's Plex Pass now, not at the first app request
 			go rem.keepCertificate(ctx, republish)
 			own.tv.Sections = srv.Sections
 			go own.tv.KeepPublished(ctx, s.ServerToken, func() (string, int, []string, bool) {
