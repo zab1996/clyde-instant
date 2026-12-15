@@ -209,7 +209,9 @@ to date when it changes) with that port, and gets this server's own
 `*.plex.direct` certificate from plex.tv, as a Plex server does, so Plex apps
 connect securely, at home and away. Secure and plain connections share the
 port. Watching away from home in Plex's apps needs Plex Pass (or Remote Watch
-Pass) on the server owner's account, as with any Plex server.
+Pass) on the server owner's account, as with any Plex server. Clyde Instant
+reads the owner's Plex Pass from plex.tv and tells the apps, so friends are not
+asked to buy a Remote Watch Pass.
 
 To use a domain of your own instead (behind a reverse proxy), add it under
 **Addresses Plex apps connect to**.
@@ -263,7 +265,9 @@ Plex Home member) to give them different rows, or a Version of their own.
 Under **Settings → Subtitles**, pick your languages and providers. OpenSubtitles
 needs only your login. Its API often refuses an opensubtitles.com login; if
 **Test OpenSubtitles** says so, enter your opensubtitles.org login in the second
-pair of fields (as in Clyde).
+pair of fields (as in Clyde). opensubtitles.org only gives subtitles to apps for
+VIP accounts: the test downloads one subtitle and says so if yours gets the
+"become VIP" notice instead. SubSource and SubDL take a free API key.
 
 ### Time zone
 
