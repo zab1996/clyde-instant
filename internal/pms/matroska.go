@@ -71,6 +71,7 @@ func (s *Server) startMatroska(w http.ResponseWriter, r *http.Request) {
 	s.sessions.touch(r, m, func(ss *Session) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHTTP), audioOut(p.out.Audio), videoOut(p)
 	})
+	s.sessions.bindTranscode(r, session, m)
 	s.logPlay(r, m, modeOf(p, ModeHTTP), &p)
 	w.Header().Set("Content-Type", "video/x-matroska")
 	w.Header().Set("Accept-Ranges", "none")
@@ -78,9 +79,9 @@ func (s *Server) startMatroska(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	rc := http.NewResponseController(w)
 	key := clientKey(r)
-	out := &countingWriter{ResponseWriter: w, add: func(n int64) { s.sessions.addBytes(key, "", n) }}
+	out := &countingWriter{ResponseWriter: stallGuard(w, stalledRead), add: func(n int64) { s.sessions.addBytes(key, "", n) }}
+	rc := http.NewResponseController(out) // flushes under the stall deadline
 	if err := stream.ServeMatroska(ctx, out, func() { _ = rc.Flush() }, m.Source(), p.out, max(offset, 0), q.Get("copyts") == "1"); err != nil {
 		slog.Warn("matroska stream failed", "title", m.DisplayTitle(), "err", err)
 	}

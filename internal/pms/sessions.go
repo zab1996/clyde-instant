@@ -1,6 +1,8 @@
 package pms
 
 import (
+	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"sort"
@@ -74,12 +76,41 @@ func (s Session) Rate() float64 {
 type sessions struct {
 	mu        sync.Mutex
 	byClient  map[string]*Session
-	transcode map[string]string // transcode session id -> client key
+	transcode map[string]binding // transcode session id -> its client and title
 	nextKey   int
 
 	// changed hears about a session starting, a timeline report and a
 	// session ending (State "stopped"), outside the lock.
 	changed func(Session)
+	// ended hears the transcode sessions of a play that ended (a stopped
+	// timeline, or a client gone silent), outside the lock, so their
+	// ffmpeg stops now rather than when it idles out.
+	ended func(ids []string)
+}
+
+// binding is the client and title a transcode session was opened for.
+type binding struct {
+	key   string
+	movie int
+}
+
+func (ss *sessions) finish(ids []string) {
+	if ss.ended != nil && len(ids) > 0 {
+		ss.ended(ids)
+	}
+}
+
+// dropTranscodes unbinds the transcode sessions of client key (of title
+// movie only, when movie is not 0) and returns them. ss.mu is held.
+func (ss *sessions) dropTranscodes(key string, movie int) []string {
+	var ids []string
+	for id, b := range ss.transcode {
+		if b.key == key && (movie == 0 || b.movie == movie) {
+			ids = append(ids, id)
+			delete(ss.transcode, id)
+		}
+	}
+	return ids
 }
 
 func (ss *sessions) tell(list ...Session) {
@@ -126,7 +157,7 @@ func (ss *sessions) update(r *http.Request, m *catalog.Movie, fn func(*Session))
 	defer ss.mu.Unlock()
 	if ss.byClient == nil {
 		ss.byClient = map[string]*Session{}
-		ss.transcode = map[string]string{}
+		ss.transcode = map[string]binding{}
 	}
 	var events []Session
 	s := ss.byClient[key]
@@ -191,13 +222,17 @@ func (ss *sessions) update(r *http.Request, m *catalog.Movie, fn func(*Session))
 
 // bindTranscode ties a DASH/HLS session id to the client that opened it, so
 // segment fetches (which hls.js sends without client headers) count.
-func (ss *sessions) bindTranscode(r *http.Request, id string) {
+func (ss *sessions) bindTranscode(r *http.Request, id string, m *catalog.Movie) {
 	if id == "" {
 		return
 	}
+	b := binding{key: clientKey(r)}
+	if m != nil {
+		b.movie = m.ID
+	}
 	ss.mu.Lock()
 	if ss.transcode != nil {
-		ss.transcode[id] = clientKey(r)
+		ss.transcode[id] = b
 	}
 	ss.mu.Unlock()
 }
@@ -208,7 +243,7 @@ func (ss *sessions) addBytes(key, transcodeID string, n int64) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if transcodeID != "" {
-		key = ss.transcode[transcodeID]
+		key = ss.transcode[transcodeID].key
 	}
 	if s := ss.byClient[key]; s != nil {
 		s.Bytes += n
@@ -219,8 +254,8 @@ func (ss *sessions) addBytes(key, transcodeID string, n int64) {
 func (ss *sessions) stopTranscode(id string) {
 	ss.mu.Lock()
 	var ended []Session
-	if key, ok := ss.transcode[id]; ok {
-		ended = ss.end(key)
+	if b, ok := ss.transcode[id]; ok {
+		ended = ss.end(b.key)
 		delete(ss.transcode, id)
 	}
 	ss.mu.Unlock()
@@ -246,9 +281,21 @@ func (ss *sessions) end(key string) []Session {
 func (ss *sessions) timeline(r *http.Request, m *catalog.Movie) {
 	q := r.URL.Query()
 	if q.Get("state") == "stopped" {
+		key := clientKey(r)
 		ss.mu.Lock()
-		ended := ss.end(clientKey(r))
+		if cur := ss.byClient[key]; cur != nil && m != nil && cur.MovieID != 0 && cur.MovieID != m.ID {
+			// A late stop for the title before (Up Next, autoplay): the
+			// one playing now goes on.
+			ss.mu.Unlock()
+			return
+		}
+		ended := ss.end(key)
+		var ids []string
+		if m != nil {
+			ids = ss.dropTranscodes(key, m.ID)
+		}
 		ss.mu.Unlock()
+		ss.finish(ids)
 		for i := range ended {
 			if t, err := strconv.ParseInt(q.Get("time"), 10, 64); err == nil {
 				ended[i].PositionMs = t
@@ -285,20 +332,23 @@ func (ss *sessions) list() []Session {
 	now := time.Now()
 	out := make([]Session, 0, len(ss.byClient))
 	var ended []Session
+	var ids []string
 	for key, s := range ss.byClient {
 		if now.Sub(s.LastSeen) > sessionIdle {
 			ended = append(ended, ss.end(key)...)
+			ids = append(ids, ss.dropTranscodes(key, 0)...)
 			continue
 		}
 		out = append(out, *s)
 	}
-	for id, key := range ss.transcode {
-		if _, ok := ss.byClient[key]; !ok {
+	for id, b := range ss.transcode {
+		if _, ok := ss.byClient[b.key]; !ok {
 			delete(ss.transcode, id)
 		}
 	}
 	ss.mu.Unlock()
 	ss.tell(ended...)
+	ss.finish(ids)
 	sort.Slice(out, func(i, j int) bool { return out[i].Started.Before(out[j].Started) })
 	return out
 }
@@ -327,3 +377,37 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 }
 
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+// endTranscodes stops the conversions of a play that has ended: a stopped
+// timeline or a client gone silent. Apps do not all ask to stop them
+// (Roku and Android often only post the stopped timeline), and a paused
+// ffmpeg otherwise holds its source and graphics card session until it
+// idles out.
+func (s *Server) endTranscodes(ids []string) {
+	for _, id := range ids {
+		slog.Info("play ended, stopping its conversion", "session", id)
+		if s.Streams != nil {
+			s.Streams.Stop(id)
+		}
+		if s.HLS != nil {
+			s.HLS.Stop(id)
+		}
+		s.stopMatroska(id)
+	}
+}
+
+// Sweep ends sessions of clients gone silent every 30 s until ctx is done,
+// so they are reported stopped (Dashboard, Tautulli) and their conversions
+// stop, even when nobody lists the sessions.
+func (s *Server) Sweep(ctx context.Context) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.sessions.list()
+		}
+	}
+}

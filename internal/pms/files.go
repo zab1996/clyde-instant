@@ -25,7 +25,7 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 	// Clients read the part directly only when they direct play it.
 	key := clientKey(r)
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = ModeDirectPlay })
-	w = &countingWriter{ResponseWriter: w, add: func(n int64) { s.sessions.addBytes(key, "", n) }}
+	w = &countingWriter{ResponseWriter: stallGuard(w, stalledRead), add: func(n int64) { s.sessions.addBytes(key, "", n) }}
 	if m.Remote() {
 		if !s.ensureResolved(w, r, m) {
 			return

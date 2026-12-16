@@ -367,6 +367,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 			return nil
 		}}
 	pmsHandler := srv.Handler()
+	go srv.Sweep(ctx)
 	root := http.NewServeMux()
 	uiHandler := ui.Handler()
 	root.Handle("/instant", uiHandler)

@@ -30,6 +30,7 @@ type run struct {
 func start(args []string, lead func() int) (*run, error) {
 	r := &run{cmd: exec.Command("ffmpeg", args...), done: make(chan struct{})}
 	r.cmd.Stderr = &ffmpegLog{}
+	dieWithParent(r.cmd)
 	if err := r.cmd.Start(); err != nil {
 		return nil, err
 	}

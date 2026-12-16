@@ -59,6 +59,7 @@ func runTo(ctx context.Context, w io.Writer, flush func(), args []string) (int64
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	dieWithParent(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return 0, err

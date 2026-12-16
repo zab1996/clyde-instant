@@ -390,7 +390,7 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 	s.sessions.touch(r, m, func(ss *Session) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeDASH), audioOut(p.out.Audio), videoOut(p)
 	})
-	s.sessions.bindTranscode(r, session)
+	s.sessions.bindTranscode(r, session, m)
 	if err := s.Streams.Start(session, m.Source(), p.out, offset); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -530,7 +530,7 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	s.sessions.touch(r, m, func(ss *Session) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHLS), audioOut(p.out.Audio), videoOut(p)
 	})
-	s.sessions.bindTranscode(r, session)
+	s.sessions.bindTranscode(r, session, m)
 	if err := s.HLS.Open(r.Context(), session, m.Source(), p.out, float64(m.Info().DurationMs)/1000); err != nil {
 		slog.Warn("hls open failed", "session", session, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -595,7 +595,7 @@ func (s *Server) hlsPath(w http.ResponseWriter, r *http.Request, session, name s
 
 // countSegment counts a segment's bytes towards its transcode session.
 func (s *Server) countSegment(w http.ResponseWriter, session string) http.ResponseWriter {
-	return &countingWriter{ResponseWriter: w, add: func(n int64) { s.sessions.addBytes("", session, n) }}
+	return &countingWriter{ResponseWriter: stallGuard(w, stalledSegment), add: func(n int64) { s.sessions.addBytes("", session, n) }}
 }
 
 // ensureResolved resolves a remote movie that has no stream yet; on failure

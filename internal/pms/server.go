@@ -184,6 +184,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	get := func(pattern string, h http.HandlerFunc) { mux.HandleFunc("GET "+pattern, h) }
 	s.sessions.changed = s.sessionChanged
+	s.sessions.ended = s.endTranscodes
 
 	get("/status/sessions", s.statusSessions)
 	get("/:/websockets/notifications", s.websocketNotifications)
