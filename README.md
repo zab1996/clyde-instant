@@ -1,20 +1,31 @@
 # Clyde Instant
 
-An on-demand media server for the official Plex apps. It shows up in Plex as
-its own server with the whole TMDB catalogue. Nothing is downloaded ahead of
-time: when someone presses **Play**, Clyde Instant finds a release with your
-Clyde-style **Versions** and streams it straight from your debrid account or
-Usenet.
+**A self-hosted, on-demand streaming server for Plex.** Every movie and TV
+show on TMDB appears in your Plex apps as if it were already in your library.
+Nothing is downloaded ahead of time and no library is stored: when someone
+presses **Play**, Clyde Instant searches your torrent scrapers and Usenet
+indexers, picks the best release for your quality profile, and streams it
+instantly from **Real-Debrid**, **TorBox** or your **Usenet** provider.
 
-> **Status: pre-alpha.** It plays movies and TV in Plex apps and Plex Web, but
-> expect rough edges. Download a backup (Settings → Backup) before updating.
+- Works with the official **Plex apps** (TVs, streaming boxes, phones,
+  desktop) and **Plex Web**, at home and away, and with friends you share it
+  with.
+- One small Docker container; no Plex Media Server, \*arr apps or download
+  client needed.
+- Quality profiles (**Versions**) per person, with resolution limits, filters
+  and scoring. They are the same as [Clyde](https://github.com/godver3/clyde)'s,
+  so Clyde users can import theirs.
+
+> **Status: early (0.1).** It plays movies and TV in Plex apps and Plex Web
+> every day, but expect rough edges. Download a backup (Settings → Backup)
+> before updating.
 
 Not affiliated with Plex, Inc.
 
 The idea comes from [Ether](https://github.com/braedonsaunders/ether), which
 does the same and much more (Jellyfin, Emby and other apps, Live TV, a full
 transcoder, plugins). If you want a more feature-rich server, check it out.
-Clyde Instant aims to stay small and simple: Plex apps, Clyde's Versions,
+Clyde Instant aims to stay small and simple: Plex apps, quality Versions,
 debrid and Usenet.
 
 ## What it does
@@ -22,8 +33,9 @@ debrid and Usenet.
 - **Whole catalogue in Plex.** Movies and shows from TMDB, with Plex-style
   home rows, your Plex watchlist as *My List*, and pins for *Recently Added*.
 - **Instant play.** On Play it searches your scrapers and indexers, ranks the
-  releases with your Version (the same filters and scoring as Clyde), and
-  plays the best one that is ready: cached on Real-Debrid/TorBox, or on Usenet.
+  releases with your Version (resolution, required and unwanted words,
+  preferred terms, size; the same filters and scoring as Clyde), and plays
+  the best one that is ready: cached on Real-Debrid/TorBox, or on Usenet.
 - **Only what can play:** films show from the day before their digital release,
   episodes from their air time (with a TVDB key; otherwise from their air date).
 - **New Episodes:** a TV row per person with the latest episode of each show
@@ -105,7 +117,8 @@ docker compose up -d
 Open **http://&lt;this-machine&gt;:32450/instant/** and continue with
 [First start](#first-start).
 
-### Why host networking
+<details>
+<summary><b>Why host networking (and how to use bridge networking instead)</b></summary>
 
 With `network_mode: host`, Clyde Instant publishes this machine's real LAN
 address to Plex, and scrapers running on the same machine (Zilean, Comet,
@@ -124,7 +137,10 @@ Settings → Server):
 Use your machine's LAN address, and reach other containers by their address
 rather than `127.0.0.1`.
 
-### Where to keep the Usenet cache
+</details>
+
+<details>
+<summary><b>Where to keep the Usenet cache</b></summary>
 
 The Usenet cache writes everything that streams, all the time. On an SSD
 that is a lot of wear for little gain, so put it on a **hard drive** or in
@@ -142,14 +158,17 @@ cache is `/data/cache`, inside the data folder. The **Repackaging folder**
 (pieces written while a browser plays or a video is converted) is short-lived
 and can go in the same place.
 
+</details>
+
 ### Updating
 
 ```sh
 docker compose pull && docker compose up -d
 ```
 
-The top bar says **Update: v…** when a newer release is out (GitHub is asked
-every six hours; set `CLYDE_INSTANT_UPDATE_CHECK=0` to turn that off).
+The top bar says **Update: v…** when a newer release is out, and **Release
+notes** shows what changed in each version (GitHub is asked every six hours;
+set `CLYDE_INSTANT_UPDATE_CHECK=0` to turn both off).
 
 Your settings, Versions and sign-ins are kept in `./clyde-instant-data`.
 
@@ -186,7 +205,8 @@ The code is described in [docs/architecture.md](docs/architecture.md); run
    5. **Subtitles** (optional), then **Review & start**.
 3. Open any Plex app, pick **Clyde Instant**, and play something.
 
-### Bring your Versions from Clyde
+<details>
+<summary><b>Import your Versions from Clyde</b></summary>
 
 In Clyde: **Settings → Version Settings → Export**. In Clyde Instant:
 **Versions → Import from Clyde**, choose the file (Clyde's whole
@@ -196,7 +216,10 @@ scraper priorities come along when the scrapers have Clyde's names
 Priorities can also be set by hand under **Versions → Edit → Scraper
 priorities**. Without any, no scraper or indexer is preferred.
 
-### Watching from outside your home
+</details>
+
+<details>
+<summary><b>Watch from outside your home (remote access)</b></summary>
 
 Like Plex's Remote Access:
 
@@ -215,6 +238,8 @@ asked to buy a Remote Watch Pass.
 
 To use a domain of your own instead (behind a reverse proxy), add it under
 **Addresses Plex apps connect to**.
+
+</details>
 
 ## Using it
 
@@ -244,7 +269,8 @@ To use a domain of your own instead (behind a reverse proxy), add it under
 - **Settings:** sources, scrapers, metadata, subtitles, storage, request
   limits, playback.
 
-### Sharing with friends
+<details>
+<summary><b>Share with friends</b></summary>
 
 Share the server in Plex as you would any Plex server (Plex Web → Settings →
 Manage Library Access, or *Share* on the server). Friends see it in their Plex
@@ -254,7 +280,10 @@ ratings, or a highest rating) apply here too, using TMDB's US ratings; a title
 without a rating is hidden from a friend who has an allowed list or a
 highest rating. Label limits are ignored.
 
-### Library rows
+</details>
+
+<details>
+<summary><b>Choose your library rows</b></summary>
 
 **Users → Library rows** sets the rows Plex shows in each library. Drag a
 row by its handle to move it, switch it off, rename it, or add one: a genre, a
@@ -262,7 +291,10 @@ streaming service in your country, a range of years, a mix of those, or a
 public TMDB list. *Everyone* applies to all viewers; pick a person (you or a
 Plex Home member) to give them different rows, or a Version of their own.
 
-### Subtitles
+</details>
+
+<details>
+<summary><b>Set up subtitles</b></summary>
 
 Under **Settings → Subtitles**, pick your languages and providers. OpenSubtitles
 needs only your login. Its API often refuses an opensubtitles.com login; if
@@ -271,19 +303,28 @@ pair of fields (as in Clyde). opensubtitles.org only gives subtitles to apps for
 VIP accounts: the test downloads one subtitle and says so if yours gets the
 "become VIP" notice instead. SubSource and SubDL take a free API key.
 
-### Time zone
+</details>
+
+<details>
+<summary><b>Set the time zone</b></summary>
 
 Where "today" is, for films and episodes: **Settings → Server → Time zone**.
 Empty uses the machine's (`TZ` in Docker). When the machine says UTC, the web
 page fills it in from your computer the first time you open it.
 
-### Indexer limits
+</details>
+
+<details>
+<summary><b>Stay under indexer limits</b></summary>
 
 Indexers that report their daily limit are paused when it is reached. Most
 report nothing, or only what was used: set **Daily limit** on the indexer
 (Settings → Indexers) to stay under it.
 
-### Direct play only, or converting like Plex
+</details>
+
+<details>
+<summary><b>Direct play only, or convert like Plex (transcoding)</b></summary>
 
 **Settings → Playback → Direct play only** decides whether video is ever
 re-encoded. It is off in a fresh setup.
@@ -328,7 +369,10 @@ re-encoded. It is off in a fresh setup.
   copied. Plex apps are not affected.
 - Image subtitles (PGS, VobSub) are hidden; a downloaded SRT replaces them.
 
-#### A graphics card in Docker
+</details>
+
+<details>
+<summary><b>Use a graphics card in Docker (NVIDIA, Intel Quick Sync, AMD)</b></summary>
 
 NVIDIA: install the NVIDIA Container Toolkit on the machine. With Docker 25 or
 newer, check that `docker info` lists `nvidia.com/gpu=all` under CDI devices
@@ -356,6 +400,8 @@ ships the drivers (Intel iHD + i965, AMD Mesa). Pass the device:
 
 If the container does not run as root, also add `group_add: ["<gid>"]` with
 the group id of `/dev/dri/renderD128` (`stat -c %g /dev/dri/renderD128`).
+
+</details>
 
 ## Data folder
 
