@@ -14,12 +14,21 @@ import (
 // (about 6 MB with typical 750 KB articles) and never more than
 // maxAheadBytes per file, so a 4K remux reads far ahead and a 1080p web
 // release does not hold memory it does not need.
+//
+// After a jump (seek, resume, scrub) the depth starts again at minReadahead
+// and doubles every rampStep while the reads carry on, up to what the read
+// rate asks for, and the readahead still downloading for the old position
+// is cancelled. Without that, a jump right after steady playback left up to
+// 64 MB of readahead for the old spot downloading, plus a full new window,
+// and the few articles the player was waiting for shared the line with all
+// of it (a 16 MB seek took 1.3-3.4 s instead of 0.6-1 s).
 const (
 	minReadahead  = 8
 	aheadSeconds  = 30
 	maxAheadBytes = 64 << 20
 	rateWindow    = 2 * time.Second
 	aheadAgain    = 2 * time.Minute
+	rampStep      = time.Second
 )
 
 // fetcher is what a segment file reads articles through (the Pool, or a
@@ -42,6 +51,13 @@ type SegFile struct {
 	mu    sync.Mutex
 	ahead map[int]time.Time // when an article's readahead last started
 	holes *holes            // set for played media: see holes.go
+
+	// where the last read ended, and when the reads last jumped
+	next   int64
+	jumped time.Time
+	// readahead for the current position; cancelled on a jump
+	aheadCtx  context.Context
+	aheadStop context.CancelFunc
 
 	// read rate, for the readahead depth
 	winStart time.Time
@@ -124,6 +140,7 @@ func (f *SegFile) ReadAtContext(ctx context.Context, p []byte, off int64) (int, 
 	if off >= f.size {
 		return 0, io.EOF
 	}
+	f.follow(off, int64(len(p)))
 	n := 0
 	last := -1
 	for n < len(p) && off < f.size {
@@ -174,7 +191,41 @@ func (f *SegFile) observe(n int) {
 	}
 }
 
-// Readahead is how many articles are fetched past a read right now.
+// follow notes a read at off: one that doesn't carry on from where the last
+// read ended (give or take two articles) restarts the readahead ramp.
+func (f *SegFile) follow(off, n int64) {
+	now := f.clock()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d := off - f.next; f.jumped.IsZero() || d < -2*f.part || d > 2*f.part {
+		f.jumped = now
+		if f.aheadStop != nil {
+			// The old position's readahead is no use now: stop it, and let
+			// those articles be read ahead again if the player goes back.
+			f.aheadStop()
+			f.aheadCtx, f.aheadStop = nil, nil
+			f.ahead = map[int]time.Time{}
+		}
+	}
+	f.next = off + n
+}
+
+// depth is how many articles to fetch past a read now: the rate-based
+// Readahead, capped by the ramp since the last jump (minReadahead, doubled
+// every rampStep).
+func (f *SegFile) depth() int {
+	d := f.Readahead()
+	f.mu.Lock()
+	jumped := f.jumped
+	f.mu.Unlock()
+	if jumped.IsZero() {
+		return d
+	}
+	steps := min(int(f.clock().Sub(jumped)/rampStep), 10)
+	return min(d, minReadahead<<steps)
+}
+
+// Readahead is how many articles the read rate asks to keep fetched ahead.
 func (f *SegFile) Readahead() int {
 	f.mu.Lock()
 	rate := f.rate
@@ -189,11 +240,15 @@ func (f *SegFile) Readahead() int {
 func (f *SegFile) prefetch(from int) {
 	f.mu.Lock()
 	playing := f.holes != nil
+	if playing && f.aheadCtx == nil {
+		f.aheadCtx, f.aheadStop = context.WithCancel(context.Background())
+	}
+	ctx := f.aheadCtx
 	f.mu.Unlock()
 	if !playing {
 		return
 	}
-	depth := f.Readahead()
+	depth := f.depth()
 	now := f.clock()
 	for i := from; i < from+depth && i < len(f.segs); i++ {
 		f.mu.Lock()
@@ -204,7 +259,7 @@ func (f *SegFile) prefetch(from int) {
 		f.mu.Unlock()
 		if due {
 			// A failure shows up when the player gets there.
-			go func() { _, _ = f.article(context.Background(), i, false) }()
+			go func() { _, _ = f.article(ctx, i, false) }()
 		}
 	}
 }
