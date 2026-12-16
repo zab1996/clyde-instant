@@ -37,7 +37,7 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 // AppVersion is shown under the name in the top bar (set by main).
-var AppVersion = "0.1.0-dev"
+var AppVersion = "0.0.1-dev"
 
 // App is what the UI reads and changes.
 type App interface {
@@ -178,6 +178,7 @@ func (s *Server) init() {
 				}
 				return min(100, p*100/t)
 			},
+			"markdown": markdown,
 			"rate": func(perSecond float64) string {
 				switch {
 				case perSecond <= 0:
@@ -229,6 +230,7 @@ func (s *Server) Handler() http.Handler {
 	page("GET "+prefix+"/log/{id}", s.logDetailPage)
 	page("POST "+prefix+"/log/{id}/pin", s.pinRelease)
 	page("GET "+prefix+"/logs", s.logsPage)
+	page("GET "+prefix+"/releases", s.releasesPage)
 	page("GET "+prefix+"/logs/share", func(w http.ResponseWriter, r *http.Request) { s.logsDownload(w, r, false) })
 	page("POST "+prefix+"/logs/share", s.logsShare)
 	page("GET "+prefix+"/settings", s.settingsPage)

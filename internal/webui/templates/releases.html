@@ -1,0 +1,20 @@
+{{define "content"}}
+<div class="page-head"><h1>Release notes</h1>
+<p class="page-sub">What changed in each version of Clyde Instant, from its releases on <a href="{{.GitHub}}" target="_blank" rel="noopener">GitHub</a>. You run v{{.AppVersion}}.</p></div>
+{{if .Off}}<div class="panel"><div class="panel-body muted">Release checks are off (CLYDE_INSTANT_UPDATE_CHECK=0), so Clyde Instant does not ask GitHub. Read them on <a href="{{.GitHub}}" target="_blank" rel="noopener">GitHub</a>.</div></div>
+{{else if .Err}}<div class="flash bad">Could not get the release notes from GitHub: {{.Err}}. Try again later, or read them on <a href="{{.GitHub}}" target="_blank" rel="noopener">GitHub</a>.</div>
+{{else if not .Releases}}<div class="panel"><div class="panel-body muted">No releases yet.</div></div>
+{{end}}
+{{range .Releases}}
+<section class="panel release{{if .Current}} current{{end}}" id="{{.Tag}}">
+  <div class="panel-head">
+    <h2>{{.Tag}}</h2>
+    {{if .Current}}<span class="pill accent">this version</span>{{else if .Newer}}<span class="pill accent">newer</span>{{end}}
+    {{if .Prerelease}}<span class="pill">pre-release</span>{{end}}
+    <div class="right"><span class="muted">{{if not .Published.IsZero}}{{.Published.Format "2 Jan 2006"}}{{end}}</span>
+    <a class="muted" href="{{.URL}}" target="_blank" rel="noopener">GitHub</a></div>
+  </div>
+  <div class="panel-body notes">{{if .Body}}{{markdown .Body}}{{else}}<p class="muted">No notes.</p>{{end}}</div>
+</section>
+{{end}}
+{{end}}

@@ -55,6 +55,16 @@ code, .mono { font-family: var(--mono); font-size: 0.86em; }
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid transparent; }
 .st-btn.logout { background: var(--bad-bg); color: #fff; }
 .st-btn.logout:hover { background: #d9442f; }
+.st-btn.notes { background: transparent; border-color: var(--line); color: var(--text); text-decoration: none; }
+.st-btn.notes:hover, .st-btn.notes.active { border-color: var(--accent-line); color: var(--accent-hi); }
+.release.current { border-color: var(--accent-line); }
+.notes h3 { font-size: 14px; font-weight: 700; color: var(--text-hi); margin: 18px 0 8px; }
+.notes h4 { font-size: 13px; font-weight: 700; color: var(--text-hi); margin: 14px 0 6px; }
+.notes h3:first-child, .notes h4:first-child { margin-top: 0; }
+.notes p { margin: 0 0 10px; line-height: 1.55; }
+.notes ul, .notes ol { margin: 0 0 10px 20px; line-height: 1.55; }
+.notes li { margin-bottom: 4px; }
+.notes code { font: 12px var(--mono); background: #242424; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .st-pill { font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; white-space: nowrap; }
 .st-pill b { color: var(--text); font-weight: 500; }
 
