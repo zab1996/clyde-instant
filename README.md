@@ -1,5 +1,8 @@
 # Clyde Instant
 
+[![Latest release](https://img.shields.io/github/v/release/zab1996/clyde-instant)](https://github.com/zab1996/clyde-instant/releases/latest)
+[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/ynqnXGJ4hU)
+
 **A self-hosted, on-demand streaming server for Plex.** Every movie and TV
 show on TMDB appears in your Plex apps as if it were already in your library.
 Nothing is downloaded ahead of time and no library is stored: when someone
@@ -19,6 +22,27 @@ instantly from **Real-Debrid**, **TorBox** or your **Usenet** provider.
 > **Status: early (0.1).** It plays movies and TV in Plex apps and Plex Web
 > every day, but expect rough edges. Download a backup (Settings → Backup)
 > before updating.
+
+**[Install](#install-with-docker-recommended)** · [Releases](https://github.com/zab1996/clyde-instant/releases) · [Discord](https://discord.gg/ynqnXGJ4hU) (the mediastorm/Clyde server: help, ideas, bug reports)
+
+![Clyde Instant's Home page: what is playing, from which source, and each service's use today](docs/screenshots/home.png)
+
+<details>
+<summary><b>More screenshots</b></summary>
+
+**Versions:** quality profiles with resolution, size, bitrate and language limits.
+
+![Editing a Version](docs/screenshots/version-edit.png)
+
+**Users:** a Version and library rows per person, including a different Version away from home.
+
+![The Users page](docs/screenshots/users.png)
+
+**Playback:** direct play only, or convert like Plex on the processor or a graphics card.
+
+![Playback settings](docs/screenshots/playback.png)
+
+</details>
 
 Not affiliated with Plex, Inc.
 
