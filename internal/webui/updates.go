@@ -55,7 +55,7 @@ func (s *Server) newer() (Release, bool) {
 
 // newerThan picks the release to offer a build of version cur. Releases are
 // compared by when they were published, not by number, so a renumbering
-// (0.1.0-alpha.38, then 0.0.1) still counts as newer. A version not in the
+// (as 0.1.0-alpha.38, then 0.0.1, once were) still counts as newer. A version not in the
 // list (a local build, or one older than the list) goes by number.
 func newerThan(cur string, list []Release) (Release, bool) {
 	if len(list) == 0 {

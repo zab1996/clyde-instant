@@ -37,7 +37,7 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 // AppVersion is shown under the name in the top bar (set by main).
-var AppVersion = "0.0.1-dev"
+var AppVersion = "0.1.0-dev"
 
 // App is what the UI reads and changes.
 type App interface {
