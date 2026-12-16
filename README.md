@@ -112,7 +112,8 @@ debrid and Usenet.
 ## Install with Docker (recommended)
 
 The image is published to the GitHub Container Registry as
-`ghcr.io/zab1996/clyde-instant`. Create a `docker-compose.yml`:
+`ghcr.io/zab1996/clyde-instant`. `latest` is rebuilt on every change to `main`; to stay on a release, use its
+number instead (for example `ghcr.io/zab1996/clyde-instant:0.1.1`). Create a `docker-compose.yml`:
 
 ```yaml
 services:
