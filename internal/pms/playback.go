@@ -44,7 +44,7 @@ func (s *Server) movieFromRef(ctx context.Context, ref string) *catalog.Movie {
 
 func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
 	uri := r.URL.Query().Get("uri")
-	items, selected := s.queueItems(r.Context(), uri)
+	items, selected := s.queueItems(r.Context(), playFrom(uri, r.URL.Query().Get("key")))
 	if len(items) == 0 {
 		slog.Warn("play queue for an unknown item", "uri", uri)
 		http.Error(w, "unknown item", http.StatusBadRequest)
@@ -73,6 +73,30 @@ func (s *Server) createPlayQueue(w http.ResponseWriter, r *http.Request) {
 	delete(s.playQueues, pq.id-keepQueues)
 	s.mu.Unlock()
 	writeNode(w, r, s.playQueueNode(r, pq, items))
+}
+
+// playFrom picks what a new play queue starts at. Roku (and other apps)
+// send the show or season as uri and the episode the viewer pressed Play on
+// as key; key wins when it names an episode of that show, otherwise the uri
+// is used as before.
+func playFrom(uri, key string) string {
+	um := metadataRef.FindStringSubmatch(uri)
+	km := metadataRef.FindStringSubmatch(key)
+	if um == nil || km == nil || um[1] == km[1] {
+		return uri
+	}
+	uid, _ := strconv.Atoi(um[1])
+	kid, _ := strconv.Atoi(km[1])
+	ukind, ushow, useason, _ := catalog.ParseKey(uid)
+	kkind, kshow, kseason, _ := catalog.ParseKey(kid)
+	if kkind != catalog.KindEpisode || kshow != ushow {
+		return uri
+	}
+	switch {
+	case ukind == catalog.KindShow, ukind == catalog.KindSeason && useason == kseason:
+		return key
+	}
+	return uri
 }
 
 // queueItems turns a play queue uri into what to play: a movie or episode

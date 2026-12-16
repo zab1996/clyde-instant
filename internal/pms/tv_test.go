@@ -98,6 +98,16 @@ func TestTVBrowsing(t *testing.T) {
 	q = post("/playQueues?type=video&uri=server%3A%2F%2Fx%2Fcom.plexapp.plugins.library%2Flibrary%2Fmetadata%2F" + ep2)
 	check(q, `playQueueTotalCount="1"`, `playQueueSelectedMetadataItemID="`+ep2+`"`)
 
+	// Roku: uri is the show, key the episode Play was pressed on.
+	s2e2 := strconv.Itoa(catalog.EpisodeKey(1396, 2, 2))
+	showURI := "uri=server%3A%2F%2Fx%2Fcom.plexapp.plugins.library%2Flibrary%2Fmetadata%2F" + showKey
+	q = post("/playQueues?type=video&continuous=1&key=%2Flibrary%2Fmetadata%2F" + s2e2 + "&" + showURI)
+	check(q, `playQueueSelectedMetadataItemID="`+s2e2+`"`)
+	// A key from another show is ignored.
+	other := strconv.Itoa(catalog.EpisodeKey(999, 2, 2))
+	q = post("/playQueues?type=video&key=%2Flibrary%2Fmetadata%2F" + other + "&" + showURI)
+	check(q, `playQueueSelectedMetadataItemID="`+strconv.Itoa(catalog.EpisodeKey(1396, 1, 1))+`"`)
+
 	// Posters go through the photo transcoder.
 	req := httptest.NewRequest("GET", "/photo/:/transcode?url=%2Flibrary%2Fmetadata%2F"+showKey+"%2Fthumb%2F1&X-Plex-Token=t", nil)
 	rec := httptest.NewRecorder()
