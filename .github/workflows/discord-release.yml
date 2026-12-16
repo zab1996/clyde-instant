@@ -1,0 +1,99 @@
+# Posts a release's notes to Discord when it is published on GitHub.
+# Needs the repo secret DISCORD_RELEASE_WEBHOOK (a Discord channel webhook);
+# without it the job does nothing. Run it by hand (Actions > Discord release
+# notes > Run workflow) to post a release again.
+name: Discord release notes
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to post (e.g. v0.0.1)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post release notes to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_RELEASE_WEBHOOK }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "DISCORD_RELEASE_WEBHOOK not set; skipping"
+            exit 0
+          fi
+          gh release view "$TAG" --repo "$REPO" --json tagName,url,body,isDraft > release.json
+          python3 - <<'EOF'
+          import json, os, re, sys, time, urllib.error, urllib.request
+
+          rel = json.load(open('release.json', encoding='utf-8'))
+          if rel['isDraft']:
+              print('draft release; skipping')
+              sys.exit(0)
+          title = f"Clyde Instant {rel['tagName']}"
+          notes = (rel['body'] or '').strip() or 'No notes.'
+
+          # Embeds show "### Heading" as literal #s, but bold and "-" lists
+          # render: each heading becomes a bold line after a blank line.
+          notes = re.sub(r'\n*^#{1,6}[ \t]+(.+?)[ \t]*$\n*', r'\n\n**\1**\n', notes, flags=re.M).strip()
+
+          # Pack whole sections into embeds (4096 chars at most) so a section
+          # does not straddle two; a section too long alone splits by lines.
+          LIMIT = 3900
+          pieces = []
+          for section in re.split(r'\n\n(?=\*\*[^\n]+\*\*\n)', notes):
+              if len(section) <= LIMIT:
+                  pieces.append(section)
+                  continue
+              cur = ''
+              for line in section.split('\n'):
+                  while len(line) > LIMIT:
+                      if cur:
+                          pieces.append(cur); cur = ''
+                      pieces.append(line[:LIMIT]); line = line[LIMIT:]
+                  if cur and len(cur) + 1 + len(line) > LIMIT:
+                      pieces.append(cur); cur = line
+                  else:
+                      cur = f"{cur}\n{line}" if cur else line
+              if cur:
+                  pieces.append(cur)
+          chunks, cur = [], ''
+          for piece in pieces:
+              if cur and len(cur) + 2 + len(piece) > LIMIT:
+                  chunks.append(cur); cur = piece
+              else:
+                  cur = f"{cur}\n\n{piece}" if cur else piece
+          if cur:
+              chunks.append(cur)
+
+          for i, chunk in enumerate(chunks, 1):
+              embed = {'description': chunk, 'color': 15229980}
+              if i == 1:
+                  embed.update(title=title, url=rel['url'])
+              else:
+                  embed['title'] = f"{title} ({i}/{len(chunks)})"
+              # Discord refuses webhook names containing "clyde" (HTTP 400),
+              # so the name stays generic and the title carries it.
+              body = json.dumps({'username': 'Release notes', 'embeds': [embed],
+                                 'allowed_mentions': {'parse': []}}).encode()
+              req = urllib.request.Request(os.environ['WEBHOOK'], data=body,
+                                           headers={'Content-Type': 'application/json',
+                                                    'User-Agent': 'clyde-instant-release'})
+              try:
+                  urllib.request.urlopen(req, timeout=30).read()
+              except urllib.error.HTTPError as e:
+                  print(f"::error::Discord refused part {i}/{len(chunks)}: HTTP {e.code} "
+                        f"{e.read().decode('utf-8', 'replace')[:500]}")
+                  sys.exit(1)
+              print(f"posted part {i}/{len(chunks)} ({len(chunk)} chars)")
+              time.sleep(1)  # stay under the webhook rate limit
+          EOF
