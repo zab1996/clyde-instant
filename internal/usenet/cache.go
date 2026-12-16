@@ -3,6 +3,7 @@ package usenet
 import (
 	"container/list"
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -27,6 +28,10 @@ type flight struct {
 	done chan struct{}
 	a    *Article
 	err  error
+}
+
+func calledOff(err error) bool {
+	return errors.Is(err, context.Canceled)
 }
 
 func newCache(max int64) *cache {
@@ -65,13 +70,22 @@ func (c *cache) put(id string, a *Article) {
 }
 
 // do runs fn once per id at a time; callers arriving meanwhile wait for
-// its result, or until their own ctx ends. A failure is not cached.
+// its result, or until their own ctx ends. A failure is not cached. A
+// waiter whose shared fetch was called off (cancelled readahead) while it
+// still wants the article runs its own.
 func (c *cache) do(ctx context.Context, id string, fn func() (*Article, error)) (*Article, error) {
-	c.mu.Lock()
-	if f, ok := c.flights[id]; ok {
+	for {
+		c.mu.Lock()
+		f, ok := c.flights[id]
+		if !ok {
+			break // c.mu stays locked for the new flight below
+		}
 		c.mu.Unlock()
 		select {
 		case <-f.done:
+			if calledOff(f.err) && ctx.Err() == nil {
+				continue
+			}
 			return f.a, f.err
 		case <-ctx.Done():
 			return nil, ctx.Err()

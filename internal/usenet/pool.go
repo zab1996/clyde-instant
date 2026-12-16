@@ -148,8 +148,14 @@ func (p *Pool) Fetch(ctx context.Context, id string, urgent bool) (*Article, err
 		if urgent {
 			lane = nntppool.LanePriority
 		}
-		// Detached: other readers may be waiting on this fetch.
-		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+		// The player's fetches are detached: other readers may be waiting on
+		// them. Readahead follows its own context, so a jump can call off
+		// what's no longer needed (waiters then fetch for themselves).
+		base := context.WithoutCancel(ctx)
+		if !urgent {
+			base = ctx
+		}
+		fctx, cancel := context.WithTimeout(base, fetchTimeout)
 		defer cancel()
 		body, err := c.Fetch(fctx, nntppool.Req{MessageID: id, Lane: lane})
 		if err != nil {

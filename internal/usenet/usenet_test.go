@@ -298,6 +298,159 @@ func TestReadaheadFollowsReadRate(t *testing.T) {
 	}
 }
 
+// After a jump the readahead starts small again and doubles every second
+// while the reads carry on, instead of sending the whole high-rate window at
+// once.
+func TestReadaheadRampsAfterAJump(t *testing.T) {
+	part := int64(750_000)
+	clock := time.Unix(0, 0)
+	f := &SegFile{part: part, rate: 10_000_000, ahead: map[int]time.Time{}} // steady 4K playback
+	f.now = func() time.Time { return clock }
+	full := int(maxAheadBytes / part)
+	if got := f.Readahead(); got != full {
+		t.Fatalf("rate depth %d, want the cap %d", got, full)
+	}
+	read := func(off int64) int {
+		f.follow(off, 1<<20)
+		return f.depth()
+	}
+	if got := read(0); got != minReadahead {
+		t.Fatalf("first read: %d, want %d", got, minReadahead)
+	}
+	// Fast reads in the first second (a player filling its buffer): still small.
+	off := int64(1 << 20)
+	for range 10 {
+		clock = clock.Add(50 * time.Millisecond)
+		if got := read(off); got != minReadahead {
+			t.Fatalf("first second: %d, want %d", got, minReadahead)
+		}
+		off += 1 << 20
+	}
+	want := minReadahead
+	for range 3 {
+		clock = clock.Add(rampStep)
+		want *= 2
+		if got := read(off); got != min(want, full) {
+			t.Fatalf("carrying on: %d, want %d", got, min(want, full))
+		}
+		off += 1 << 20
+	}
+	clock = clock.Add(5 * rampStep)
+	if got := read(off); got != full {
+		t.Fatalf("steady again: %d, want the cap %d", got, full)
+	}
+	off += 1 << 20
+	// Seek far ahead: back to the floor, not the whole window.
+	if got := read(off + 500<<20); got != minReadahead {
+		t.Fatalf("after a jump: %d, want %d", got, minReadahead)
+	}
+	// A small skip (within two articles) is still carrying on.
+	clock = clock.Add(rampStep)
+	if got := read(off + 500<<20 + 1<<20 + part); got != 2*minReadahead {
+		t.Fatalf("small skip: %d, want %d", got, 2*minReadahead)
+	}
+	// Going back is a jump too.
+	if got := read(0); got != minReadahead {
+		t.Fatalf("rewind: %d, want %d", got, minReadahead)
+	}
+	// A slow web release keeps its own smaller depth: the ramp only caps.
+	f.rate = 1_000_000
+	clock = clock.Add(10 * rampStep)
+	if got, rate := read(f.next), f.Readahead(); got != rate {
+		t.Fatalf("slow release: depth %d, want rate depth %d", got, rate)
+	}
+}
+
+// A jump calls off the readahead still running for the old position, and
+// lets those articles be read ahead again later.
+func TestJumpCancelsOldReadahead(t *testing.T) {
+	started, cancelled := make(chan string, 64), make(chan string, 64)
+	src := fetchCtxFunc(func(ctx context.Context, id string, urgent bool) (*Article, error) {
+		if urgent {
+			var n int64
+			fmt.Sscan(id, &n)
+			return &Article{Data: make([]byte, 10), FileSize: 1000, Begin: n * 10, Name: "x.mkv"}, nil
+		}
+		started <- id
+		<-ctx.Done()
+		cancelled <- id
+		return nil, ctx.Err()
+	})
+	segs := make([]Segment, 100)
+	for i := range segs {
+		segs[i].ID = fmt.Sprint(i)
+	}
+	f, err := OpenSegFile(context.Background(), src, "x.mkv", segs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	play("x", []*SegFile{f})
+	buf := make([]byte, 10)
+	if _, err := f.ReadAt(buf, 0); err != nil {
+		t.Fatal(err)
+	}
+	for range minReadahead {
+		<-started
+	}
+	if _, err := f.ReadAt(buf, 900); err != nil { // jump
+		t.Fatal(err)
+	}
+	for range minReadahead {
+		select {
+		case <-cancelled:
+		case <-time.After(2 * time.Second):
+			t.Fatal("old readahead not cancelled")
+		}
+	}
+	f.mu.Lock()
+	n := len(f.ahead)
+	f.mu.Unlock()
+	if n > minReadahead {
+		t.Fatalf("old readahead still marked: %d entries", n)
+	}
+}
+
+// A reader waiting on a shared fetch that gets called off fetches for itself.
+func TestCalledOffSharedFetchIsRetried(t *testing.T) {
+	c := newCache(1 << 20)
+	owner, cancel := context.WithCancel(context.Background())
+	inOwner := make(chan struct{})
+	go func() {
+		_, _ = c.do(owner, "a", func() (*Article, error) {
+			close(inOwner)
+			<-owner.Done()
+			return nil, owner.Err()
+		})
+	}()
+	<-inOwner
+	done := make(chan error, 1)
+	go func() {
+		a, err := c.do(context.Background(), "a", func() (*Article, error) {
+			return &Article{Data: []byte("ok")}, nil
+		})
+		if err == nil && string(a.Data) != "ok" {
+			err = fmt.Errorf("got %q", a.Data)
+		}
+		done <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("waiter stuck")
+	}
+}
+
+type fetchCtxFunc func(ctx context.Context, id string, urgent bool) (*Article, error)
+
+func (f fetchCtxFunc) Fetch(ctx context.Context, id string, urgent bool) (*Article, error) {
+	return f(ctx, id, urgent)
+}
+
 // Both setups used to be refused by the pool, which kept the server from
 // starting again.
 func TestPoolAcceptsOddProviderSetups(t *testing.T) {
