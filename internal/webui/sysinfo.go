@@ -137,11 +137,57 @@ func cpuModel() string {
 		return runtime.GOARCH
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	return cpuModelFrom(bufio.NewScanner(f))
+}
+
+// armCores names the ARM cores /proc/cpuinfo gives only as numbers, by
+// "CPU implementer" and "CPU part": the common ones in servers (Oracle
+// Ampere, AWS Graviton) and boards (Raspberry Pi).
+var armCores = map[string]string{
+	"0x41/0xd03": "Cortex-A53",
+	"0x41/0xd08": "Cortex-A72",
+	"0x41/0xd0b": "Cortex-A76",
+	"0x41/0xd0c": "Neoverse-N1",
+	"0x41/0xd40": "Neoverse-V1",
+	"0x41/0xd49": "Neoverse-N2",
+	"0x41/0xd4f": "Neoverse-V2",
+	"0xc0/0xac3": "AmpereOne",
+}
+
+// cpuModelFrom reads /proc/cpuinfo: x86 says "model name"; ARM has no such
+// line, so a board's "Model" (Raspberry Pi) or the first core's
+// implementer and part, else the architecture.
+func cpuModelFrom(sc *bufio.Scanner) string {
+	var board, impl, part string
 	for sc.Scan() {
-		if k, v, ok := strings.Cut(sc.Text(), ":"); ok && strings.TrimSpace(k) == "model name" {
-			return strings.TrimSpace(v)
+		k, v, ok := strings.Cut(sc.Text(), ":")
+		if !ok {
+			continue
 		}
+		v = strings.TrimSpace(v)
+		switch strings.TrimSpace(k) {
+		case "model name":
+			return v
+		case "Model":
+			board = v
+		case "CPU implementer":
+			if impl == "" {
+				impl = v
+			}
+		case "CPU part":
+			if part == "" {
+				part = v
+			}
+		}
+	}
+	if board != "" {
+		return board
+	}
+	if impl != "" && part != "" {
+		if name, ok := armCores[impl+"/"+part]; ok {
+			return name + " (" + runtime.GOARCH + ")"
+		}
+		return runtime.GOARCH + " (implementer " + impl + ", part " + part + ")"
 	}
 	return runtime.GOARCH
 }

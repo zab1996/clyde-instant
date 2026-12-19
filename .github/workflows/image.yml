@@ -1,12 +1,19 @@
-# Builds the Docker image and pushes it to ghcr.io/zab1996/clyde-instant.
+# Builds the Docker image and pushes it to ghcr.io/zab1996/clyde-instant,
+# for x86-64 (amd64) and ARM (arm64) under the same tags: Docker pulls the
+# one that matches the machine.
 #
 # - Every push to main: tags latest, main and sha-<commit>, so pulling
 #   :latest (or Dockge's Update) gets what's on main. The app reports its
 #   version as <last release>-dev+<commit>, which the update notice treats as
 #   that release: it still only offers newer releases.
 # - A published release: tags <version> and latest (a pre-release only gets
-#   <version>), and attaches the linux-amd64 binary to the release.
+#   <version>), and attaches the linux-amd64 and linux-arm64 binaries to the
+#   release.
 # - Run by hand (Actions > Docker image > Run workflow) to rebuild main.
+#
+# Each architecture builds on its own GitHub runner (no emulation: the yEnc
+# decoder is C, built with cgo), pushes by digest, and the merge job puts
+# both under the tags.
 name: Docker image
 
 on:
@@ -21,7 +28,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # attach the binary to a release
+  contents: write # attach the binaries to a release
   packages: write # push to ghcr.io
 
 concurrency:
@@ -29,8 +36,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  image:
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.v.outputs.image }}
+      version: ${{ steps.v.outputs.version }}
+      tags: ${{ steps.v.outputs.tags }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,17 +58,31 @@ jobs:
           if [ "$EVENT" = release ]; then
             version="${RELEASE_TAG#v}"
             tags="$img:$version"
-            if [ "$PRERELEASE" != true ]; then tags="$tags,$img:latest"; fi
+            if [ "$PRERELEASE" != true ]; then tags="$tags $img:latest"; fi
           else
             last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)
             short=$(git rev-parse --short HEAD)
             version="${last#v}-dev+$short"
-            tags="$img:latest,$img:main,$img:sha-$short"
+            tags="$img:latest $img:main $img:sha-$short"
           fi
           echo "image=$img" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
           echo "Building $version as $tags"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
 
@@ -67,24 +92,69 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v6
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          tags: ${{ steps.v.outputs.tags }}
-          build-args: VERSION=${{ steps.v.outputs.version }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: linux/${{ matrix.arch }}
+          build-args: VERSION=${{ needs.version.outputs.version }}
+          outputs: type=image,name=${{ needs.version.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+
+      - name: Keep the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.arch }}
+          path: digests/*
+          retention-days: 1
 
       - name: Attach the binary to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE: ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
+          IMAGE: ${{ needs.version.outputs.image }}@${{ steps.build.outputs.digest }}
           TAG: ${{ github.event.release.tag_name }}
+          FILE: clyde-instant-linux-${{ matrix.arch }}
         run: |
           docker pull "$IMAGE"
           id=$(docker create "$IMAGE")
-          docker cp "$id:/usr/local/bin/clyde-instant" clyde-instant-linux-amd64
+          docker cp "$id:/usr/local/bin/clyde-instant" "$FILE"
           docker rm "$id"
-          gh release upload "$TAG" clyde-instant-linux-amd64 --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$FILE" --clobber --repo "$GITHUB_REPOSITORY"
+
+  merge:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag both architectures
+        working-directory: digests
+        env:
+          IMAGE: ${{ needs.version.outputs.image }}
+          TAGS: ${{ needs.version.outputs.tags }}
+        run: |
+          args=()
+          for t in $TAGS; do args+=(-t "$t"); done
+          docker buildx imagetools create "${args[@]}" $(printf "$IMAGE@sha256:%s " *)
+          for t in $TAGS; do docker buildx imagetools inspect "$t" | grep -E 'Name:|Platform:'; done

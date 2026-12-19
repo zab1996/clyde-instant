@@ -113,7 +113,8 @@ debrid and Usenet.
 
 The image is published to the GitHub Container Registry as
 `ghcr.io/zab1996/clyde-instant`. `latest` is rebuilt on every change to `main`; to stay on a release, use its
-number instead (for example `ghcr.io/zab1996/clyde-instant:0.1.1`). Create a `docker-compose.yml`:
+number instead (for example `ghcr.io/zab1996/clyde-instant:0.1.1`). It runs on x86-64 and on ARM
+(arm64: Oracle Ampere, Raspberry Pi 4/5 with a 64-bit OS); Docker picks the right one. Create a `docker-compose.yml`:
 
 ```yaml
 services:
@@ -199,7 +200,8 @@ Your settings, Versions and sign-ins are kept in `./clyde-instant-data`.
 
 ## Run without Docker
 
-Linux x86-64 builds are attached to each release. `ffmpeg` (with `ffprobe`)
+Linux builds for x86-64 (`clyde-instant-linux-amd64`) and ARM
+(`clyde-instant-linux-arm64`) are attached to each release. `ffmpeg` (with `ffprobe`)
 must be installed.
 
 ```sh
@@ -416,7 +418,7 @@ restart Docker (this restarts every container), then use `runtime: nvidia`
 and `NVIDIA_VISIBLE_DEVICES=all` with the same capabilities line.
 
 Intel (Quick Sync) or AMD: choose **Intel/AMD graphics (VAAPI)**; the image
-ships the drivers (Intel iHD + i965, AMD Mesa). Pass the device:
+ships the drivers (Intel iHD + i965, AMD Mesa; the ARM image has Mesa only). Pass the device:
 
 ```yaml
     devices:
