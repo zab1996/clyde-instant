@@ -250,3 +250,8 @@ func (h *subtitleHooks) subtitleOn(_ context.Context, audio string) string {
 	}
 	return ""
 }
+
+// languages are the subtitle languages the settings want.
+func (h *subtitleHooks) languages() []string {
+	return append([]string(nil), h.od.cfg.Get().Subs.Languages...)
+}

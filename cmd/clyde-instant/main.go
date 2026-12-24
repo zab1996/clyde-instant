@@ -212,6 +212,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		FetchSubtitles:    od.subs.fetch,
 		SubtitlesSearched: od.subs.searched,
 		SubtitleOn:        od.subs.subtitleOn,
+		SubtitleLanguages: od.subs.languages,
 		Watchlist:         wl.For,
 		LibraryRows:       od.libraryRows(wl, watched, own.viewer),
 		Images:            od.images,

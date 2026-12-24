@@ -26,13 +26,11 @@ func (s *Server) defaultAudio(ctx context.Context, m *catalog.Movie) *catalog.St
 // audioTrack is the track the viewer picked, else the default one.
 func (s *Server) audioTrack(ctx context.Context, m *catalog.Movie) *catalog.Stream {
 	s.mu.Lock()
-	id, ok := s.audChoices[choiceKey{viewer(ctx), m.ID}]
+	p, ok := s.audChoices[choiceKey{viewer(ctx), m.ID}]
 	s.mu.Unlock()
-	if mi := m.Info(); ok && mi != nil {
-		for i := range mi.Streams {
-			if mi.Streams[i].Type == 2 && childID(m, i+1) == id {
-				return &mi.Streams[i]
-			}
+	if ok {
+		if st := matchAudio(m, p); st != nil {
+			return st
 		}
 	}
 	return s.defaultAudio(ctx, m)

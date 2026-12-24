@@ -35,7 +35,7 @@ func (s *Server) serverAttrs(r *http.Request) []Attr {
 		// original whatever their quality setting, as with a NAS server.
 		// Browsers are told the server can repackage (remux only), which is
 		// all they are ever given.
-		A("transcoderSubtitles", false), A("transcoderVideo", !s.directPlayOnly() || browserRemux(r)),
+		A("transcoderSubtitles", !s.directPlayOnly()), A("transcoderVideo", !s.directPlayOnly() || browserRemux(r)),
 		A("transcoderVideoRemuxOnly", s.directPlayOnly() && browserRemux(r)),
 		A("transcoderVideoBitrates", ""),
 		A("transcoderVideoQualities", ""), A("transcoderVideoResolutions", ""),

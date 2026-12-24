@@ -2,22 +2,23 @@ package pms
 
 import (
 	"context"
-	"github.com/zab1996/clyde-instant/internal/lang"
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/compat"
+	"github.com/zab1996/clyde-instant/internal/stream"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
 
 // Choosing a subtitle, and giving it to clients that cannot read SRT.
 
 // choiceKey is a viewer and an item. Server.subChoices holds the subtitle
-// stream picked for it (0: none), audChoices the audio stream.
+// the viewer picked for it, audChoices the sound track (see picks.go).
 type choiceKey struct {
 	viewer int64
 	item   int
@@ -33,45 +34,40 @@ func (s *Server) selectStreams(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		return
 	}
-	remember := func(param string, choices *map[choiceKey]int) {
+	remember := func(param string, choices *map[choiceKey]trackPick, describe func(int) (trackPick, bool)) {
 		id, err := strconv.Atoi(r.URL.Query().Get(param))
 		if err != nil {
+			return
+		}
+		p, ok := describe(id)
+		if !ok {
+			slog.Info("picked track not found", "title", m.DisplayTitle(), param, id)
 			return
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if *choices == nil || len(*choices) >= maxChoices {
-			*choices = map[choiceKey]int{}
+			*choices = map[choiceKey]trackPick{}
 		}
-		(*choices)[choiceKey{viewer(r.Context()), m.ID}] = id
+		(*choices)[choiceKey{viewer(r.Context()), m.ID}] = p
 	}
-	remember("subtitleStreamID", &s.subChoices)
-	remember("audioStreamID", &s.audChoices)
+	remember("subtitleStreamID", &s.subChoices, func(id int) (trackPick, bool) { return s.subPick(m, id) })
+	remember("audioStreamID", &s.audChoices, func(id int) (trackPick, bool) { return audioPick(m, id) })
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *Server) subChoice(ctx context.Context, m *catalog.Movie) (id int, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id, ok = s.subChoices[choiceKey{viewer(ctx), m.ID}]
-	return id, ok
-}
-
-// withSubChoice marks the subtitle the viewer picked as the selected one;
-// without a pick, a downloaded subtitle the settings turned on stays on, else
-// the file's own track in the language the settings turn on (see embeddedSub).
+// withSubChoice lists only the subtitles the settings want and marks the
+// one that plays for the viewer (chosenSub) as selected.
 func (s *Server) withSubChoice(ctx context.Context, m *catalog.Movie, media *Node) *Node {
-	id, ok := s.subChoice(ctx, m)
-	if !ok {
-		return s.withEmbeddedSub(ctx, m, media)
-	}
+	s.dropUnlistedSubs(media)
+	t, on := s.chosenSub(ctx, m)
 	for _, part := range media.Children {
 		for _, st := range part.Children {
 			if attr(st, "streamType") != 3 {
 				continue
 			}
 			st.Unset("selected")
-			if attr(st, "id") == id {
+			if on && attr(st, "id") == t.id {
 				st.Set("selected", true)
 			}
 		}
@@ -90,20 +86,14 @@ func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
 	}
 	scs := m.Sidecars()
 	pick := -1
-	if id, ok := s.subChoice(r.Context(), m); ok {
-		for k := range scs {
-			if childID(m, sidecarBase+k) == id {
-				pick = k
-			}
-		}
-	} else {
-		for k, sc := range scs {
-			if sc.Selected && pick < 0 {
-				pick = k
-			}
-		}
-		if pick < 0 && len(scs) > 0 {
-			pick = 0
+	if t, on := s.chosenSub(r.Context(), m); on && t.external {
+		pick = t.k
+	} else if !on && len(scs) > 0 {
+		s.mu.Lock()
+		_, picked := s.subChoices[choiceKey{viewer(r.Context()), m.ID}]
+		s.mu.Unlock()
+		if !picked {
+			pick = 0 // asked for one: Plex Web turned a subtitle on itself
 		}
 	}
 	if pick < 0 {
@@ -150,50 +140,56 @@ func (s *Server) sidecarData(ctx context.Context, m *catalog.Movie, sc catalog.S
 	return nil, os.ErrNotExist
 }
 
-// withEmbeddedSub turns on the file's own subtitle track when no downloaded
-// one is on and the settings want subtitles for this audio (SubtitleOn): the
-// first track in that language that is not just a "forced" one. Before, only
-// downloaded subtitles were ever turned on, so a file with English subtitles
-// of its own (and nothing downloaded) played without any.
-func (s *Server) withEmbeddedSub(ctx context.Context, m *catalog.Movie, media *Node) *Node {
-	mi := m.Info()
-	if s.SubtitleOn == nil || mi == nil {
-		return media
+// burnFor is the subtitle to draw into a conversion for this request, nil
+// for none. Apps ask with subtitles=burn. Plex for Roku, left to decide
+// (auto), shows text subtitles itself (as WebVTT, sidecarFile) but not
+// picture ones (PGS, VobSub): those are drawn in for it, as PMS does. The
+// file's own text tracks are drawn from a downloaded subtitle in their
+// language: drawing them from the file would need it all read first.
+func (s *Server) burnFor(r *http.Request, m *catalog.Movie) *stream.Burn {
+	mode := strings.ToLower(r.URL.Query().Get("subtitles"))
+	rokuAuto := isRoku(r) && (mode == "" || mode == "auto")
+	if mode != "burn" && !rokuAuto {
+		return nil
 	}
-	for _, part := range media.Children {
-		for _, st := range part.Children {
-			if attr(st, "streamType") == 3 && attr(st, "selected") == true {
-				return media // a downloaded subtitle is on already
+	ctx := r.Context()
+	t, on := s.chosenSub(ctx, m)
+	if !on {
+		return nil
+	}
+	if !t.external && compat.ImageSubtitle(t.codec) {
+		return &stream.Burn{Stream: t.st.Index}
+	}
+	if mode != "burn" {
+		return nil
+	}
+	if !t.external {
+		found := false
+		for _, d := range s.subTracks(m, false) {
+			if d.external && sameLanguage(d.lang, t.lang) {
+				t, found = d, true
+				break
 			}
 		}
-	}
-	audio := ""
-	if as := s.audioTrack(ctx, m); as != nil {
-		audio = as.Language
-	}
-	want := s.SubtitleOn(ctx, audio)
-	if want == "" {
-		return media
-	}
-	index := -1
-	for _, st := range mi.Streams {
-		if st.Type == 3 && lang.Same(st.Language, want) && !forcedTrack.MatchString(st.Title) {
-			index = st.Index
-			break
+		if !found {
+			slog.Info("subtitle not drawn in: the file's own text track, nothing downloaded in its language",
+				"title", m.DisplayTitle(), "lang", t.lang)
+			return nil
 		}
 	}
-	if index < 0 {
-		return media
+	scs := m.Sidecars()
+	if t.k >= len(scs) {
+		return nil
 	}
-	for _, part := range media.Children {
-		for _, st := range part.Children {
-			if attr(st, "streamType") == 3 && attr(st, "index") == index {
-				st.Set("selected", true)
-				return media
-			}
-		}
+	data, err := s.sidecarData(ctx, m, scs[t.k])
+	if err != nil {
+		slog.Warn("subtitle to draw in cannot be read", "title", m.DisplayTitle(), "err", err)
+		return nil
 	}
-	return media
+	file, err := stream.SubtitleFile(data)
+	if err != nil {
+		slog.Warn("subtitle to draw in cannot be saved", "title", m.DisplayTitle(), "err", err)
+		return nil
+	}
+	return &stream.Burn{File: file}
 }
-
-var forcedTrack = regexp.MustCompile(`(?i)forced`)

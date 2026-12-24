@@ -67,7 +67,13 @@ func (s *Server) forClient(r *http.Request, m *catalog.Movie) (*catalog.Movie, p
 		}
 	}
 	ap := s.plan(r, alt)
-	if ap.why != "" {
+	fits := ap.why == ""
+	if p.burnOnly {
+		// It must draw the subtitle in too: one that plays as it is would
+		// play without it.
+		fits = ap.burnOnly
+	}
+	if !fits {
 		s.missedSwap(k)
 		slog.Info("the fitting release still needs converting; converting the original", "title", m.DisplayTitle(), "why", ap.why)
 		return m, p

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/zab1996/clyde-instant/internal/compat"
+	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
 
 // The bytes a client plays: the media part and downloaded subtitles.
@@ -72,7 +73,7 @@ func (s *Server) partFile(w http.ResponseWriter, r *http.Request) {
 // sidecarFile serves an external subtitle by its stream id.
 func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 	// Some apps (Plezy) ask with the format as an extension: /library/streams/123.srt
-	raw, _, _ := strings.Cut(r.PathValue("id"), ".")
+	raw, ext, _ := strings.Cut(r.PathValue("id"), ".")
 	id, err := strconv.Atoi(raw)
 	if err != nil || id%100 < sidecarBase {
 		http.NotFound(w, r)
@@ -98,12 +99,38 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if scs[k].Pending && isRoku(r) {
+		// Plex for Roku asks for every listed subtitle as playback starts;
+		// downloading each one first held the start up. The one that plays
+		// is downloaded (it was asked for at Play already).
+		if t, on := s.chosenSub(r.Context(), m); !on || !t.external || t.k != k {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	data, err := s.sidecarData(r.Context(), m, scs[k])
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/srt; charset=utf-8")
+	format := strings.ToLower(r.URL.Query().Get("format"))
+	if format == "" {
+		format = strings.ToLower(ext)
+	}
+	ctype := "text/srt; charset=utf-8"
+	switch format {
+	case "webvtt", "vtt":
+		// Plex for Roku: its player shows nothing when given SRT here.
+		data, ctype = []byte(subtitles.ToVTT(string(data))), "text/vtt; charset=utf-8"
+	case "ass", "ssa":
+		data, ctype = []byte(subtitles.ToASS(string(data))), "text/x-ssa; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	_, _ = w.Write(data)
+}
+
+// isRoku reports a request from Plex for Roku.
+func isRoku(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(plexParam(r, "X-Plex-Product")+" "+plexParam(r, "X-Plex-Platform")), "roku")
 }

@@ -21,6 +21,11 @@ import (
 // copyts the timestamps stay on the title's clock (the app's copyts=1).
 func MatroskaArgs(file string, out Output, offset float64, copyts bool) []string {
 	out.Video.KeyEvery = 0 // no segments to cut
+	if b := out.Video.Burn; b != nil && offset > 0 && !copyts {
+		shifted := *b
+		shifted.Shift = offset
+		out.Video.Burn = &shifted
+	}
 	args := append([]string{"-hide_banner", "-loglevel", "error"}, out.before()...)
 	if offset > 0 {
 		args = append(args, "-ss", strconv.FormatFloat(offset, 'f', 3, 64))

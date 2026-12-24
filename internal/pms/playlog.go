@@ -33,7 +33,7 @@ func (s *Server) logPlay(r *http.Request, m *catalog.Movie, mode string, p *play
 	args := []any{"title", m.DisplayTitle(), "mode", mode}
 	if p != nil && p.why != "" {
 		args = append(args, "why", p.why, "to", videoOut(*p), "encoder", p.out.Video.Encoder,
-			"gpu_decode", p.out.Video.HWDecode, "hdr_to_sdr", p.out.Video.Tonemap)
+			"gpu_decode", p.out.Video.HWDecode && p.out.Video.Burn == nil, "hdr_to_sdr", p.out.Video.Tonemap, "subtitles_drawn_in", p.out.Video.Burn != nil)
 	}
 	if p != nil && p.out.Audio.Convert && p.audio != nil {
 		args = append(args, "sound_to", fmt.Sprintf("%s %dch", p.audio.Codec, p.audio.Channels))
