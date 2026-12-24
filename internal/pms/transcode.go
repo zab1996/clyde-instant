@@ -114,6 +114,9 @@ type playPlan struct {
 	// may avoid the conversion (it is about size, bitrate or codec).
 	fit  compat.Fit
 	swap bool
+	// burnOnly: the only reason to convert is drawing a subtitle in
+	// (out.Video.Burn); another release that also needs only that will do.
+	burnOnly bool
 }
 
 // plan decides, from what the client asked for, what is copied and what is
@@ -180,6 +183,17 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 		// it is copied, as Ether does.
 		p.why, p.swap = "the app asked for a conversion", false
 	}
+	burn := s.burnFor(r, m)
+	if burn != nil && (p.why == "" || !p.swap) {
+		p.why, p.burnOnly, p.swap = "the app asked for subtitles drawn into the picture", true, false
+		if vs.Height > maxConvertHeight+8 {
+			// The conversion is 1080p anyway: a 1080p release converts in
+			// a quarter of the time a 4K one takes (4K with subtitles
+			// stuttered, then stopped, on Plex for Roku).
+			p.swap = true
+			p.fit = compat.Fit{MaxHeight: maxConvertHeight}
+		}
+	}
 	if p.why == "" {
 		return p
 	}
@@ -198,7 +212,7 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 	}
 	v := stream.Video{Encoder: s.videoEncoder(), BitrateK: k,
 		Tonemap:  vs.ColorTrc == "smpte2084" || vs.ColorTrc == "arib-std-b67",
-		HWDecode: stream.HWDecodes(vs.Codec)}
+		HWDecode: stream.HWDecodes(vs.Codec), Burn: burn}
 	if h < vs.Height {
 		v.Height = h
 	}

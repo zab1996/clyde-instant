@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"crypto/sha1"
 	"fmt"
 	"os"
 	"os/exec"
@@ -31,7 +32,55 @@ type Video struct {
 	// KeyEvery is the segment length: a keyframe is forced at every multiple
 	// of it (source time), so segments can be cut there.
 	KeyEvery float64
+	// Burn draws a subtitle into the picture; nil draws none.
+	Burn *Burn
 }
+
+// Burn is a subtitle drawn into the converted picture, for apps that cannot
+// show it themselves (Plex for Roku asks with subtitles=burn): a subtitle
+// file (File, SRT, see SubtitleFile) or one of the file's own picture
+// subtitles (Stream, its index: PGS, VobSub). Drawing happens on the
+// processor, so the card only encodes.
+type Burn struct {
+	File   string
+	Stream int // used when File is ""
+	// Shift is how far the output's clock runs behind the file's: a stream
+	// started at an offset without -copyts begins at 0, the subtitle file at
+	// the film's start.
+	Shift float64
+}
+
+// SubtitleFile saves an SRT subtitle where ffmpeg's subtitles filter can
+// read it: a name with nothing the filter would need escaped.
+func SubtitleFile(srt []byte) (string, error) {
+	dir := filepath.Join(os.TempDir(), "clyde-instant-burn")
+	if strings.ContainsFunc(dir, func(r rune) bool { return !strings.ContainsRune(safePathChars, r) }) {
+		dir = "/tmp/clyde-instant-burn"
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, fmt.Sprintf("%x.srt", sha1.Sum(srt)))
+	if _, err := os.Stat(p); err == nil {
+		return p, nil
+	}
+	tmp, err := os.CreateTemp(dir, "part-")
+	if err != nil {
+		return "", err
+	}
+	if _, err := tmp.Write(srt); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	tmp.Close()
+	return p, os.Rename(tmp.Name(), p)
+}
+
+const safePathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-"
+
+// burnsImage reports a picture subtitle drawn in from the input.
+func (v Video) burnsImage() bool { return v.Converts() && v.Burn != nil && v.Burn.File == "" }
 
 // Encoders are the video encoders a server can use, by setting name.
 var Encoders = map[string]string{
@@ -58,6 +107,9 @@ func (v Video) describe() string {
 	if v.Tonemap {
 		d += ", HDR to SDR"
 	}
+	if v.Burn != nil {
+		d += ", subtitles drawn in"
+	}
 	if v.hwDecode() {
 		d += ", decoded on the card"
 	} else if v.Encoder != "cpu" {
@@ -76,7 +128,7 @@ func HWDecodes(codec string) bool { return codec == "h264" || codec == "hevc" }
 
 // hwDecode reports whether this conversion decodes on the card.
 func (v Video) hwDecode() bool {
-	return v.HWDecode && (v.Encoder == "nvidia" || v.Encoder == "vaapi")
+	return v.HWDecode && v.Burn == nil && (v.Encoder == "nvidia" || v.Encoder == "vaapi")
 }
 
 // inputArgs come before -i.
@@ -109,11 +161,26 @@ func (v Video) filter() string {
 		return v.hwFilter()
 	}
 	var f []string
+	if v.burnsImage() {
+		// The subtitle's pictures go on at the file's own size, before
+		// scaling (filtergraph in Output.args).
+		f = append(f, "overlay=eof_action=pass")
+	}
 	if v.Height > 0 {
 		f = append(f, "scale=-2:"+strconv.Itoa(v.Height))
 	}
 	if v.Tonemap {
 		f = append(f, tonemap...)
+	}
+	if b := v.Burn; b != nil && b.File != "" {
+		// Text is drawn after scaling and tone mapping: sized for the
+		// output, in SDR colours.
+		sub := "subtitles=filename=" + b.File
+		if b.Shift > 0 {
+			sh := strconv.FormatFloat(b.Shift, 'f', 3, 64)
+			sub = "setpts=PTS+" + sh + "/TB," + sub + ",setpts=PTS-" + sh + "/TB"
+		}
+		f = append(f, sub)
 	}
 	if v.Encoder == "vaapi" {
 		return strings.Join(append(f, "format=nv12", "hwupload"), ",")
@@ -181,6 +248,20 @@ func (o Output) args() []string {
 	track := "0:a:0"
 	if o.Audio.Index > 0 {
 		track = "0:" + strconv.Itoa(o.Audio.Index)
+	}
+	if o.Video.burnsImage() {
+		// Picture subtitles join the video in a filtergraph: [0:v:0] and the
+		// subtitle track in, the chain of filter() out.
+		va := o.Video.args()
+		for i := 0; i+1 < len(va); i++ {
+			if va[i] == "-vf" {
+				graph := "[0:v:0][0:" + strconv.Itoa(o.Video.Burn.Stream) + "]" + va[i+1] + "[v]"
+				va = append(append([]string{"-filter_complex", graph}, va[:i]...), va[i+2:]...)
+				break
+			}
+		}
+		out := append([]string{"-map", "[v]", "-map", track}, va...)
+		return append(out, o.Audio.codecArgs()...)
 	}
 	out := append([]string{"-map", "0:v:0", "-map", track}, o.Video.args()...)
 	return append(out, o.Audio.codecArgs()...)

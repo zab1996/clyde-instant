@@ -308,8 +308,17 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 				Set("videoResolution", resolutionLabel(vo.Width, vo.Height)).Set("bitrate", k)
 			part.Set("bitrate", k).Set("width", vo.Width).Set("height", vo.Height)
 		}
+		burning := p.out.Video.Burn != nil
 		for _, st := range part.Children {
 			st.Set("decision", "copy")
+			if attr(st, "streamType") == 3 {
+				if attr(st, "selected") == true && burning {
+					st.Set("decision", "burn")
+				} else if attr(st, "index") == nil {
+					st.Set("location", "sidecar") // fetched by its key, as PMS says
+				}
+				continue
+			}
 			if audio.Convert && attr(st, "streamType") == 2 && attr(st, "index") == as.Index {
 				st.Set("decision", "transcode").Set("codec", as.Codec).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
 			}

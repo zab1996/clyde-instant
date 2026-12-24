@@ -66,6 +66,10 @@ type Server struct {
 	// audio (a language code, "" unknown), or "" for none, per the subtitle
 	// settings. Optional.
 	SubtitleOn func(ctx context.Context, audio string) string
+	// SubtitleLanguages are the languages the subtitle settings want. The
+	// file's own subtitle tracks in other languages are not listed (MULTi
+	// releases carry twenty or more). Optional: nil lists them all.
+	SubtitleLanguages func() []string
 	// Watchlist is the viewer's own Plex watchlist (by the token their app
 	// sends), for the "Your Watchlist" rows of Movies and TV Shows.
 	Watchlist func(ctx context.Context, token string) ([]*catalog.Movie, []*catalog.Show)
@@ -118,8 +122,8 @@ type Server struct {
 	prepared   recent                   // episodes whose next one was got ready
 	preparing  map[string]chan struct{} // titles being got ready after their details were opened; closed when done
 	prepWG     sync.WaitGroup           // those, for tests to wait on
-	subChoices map[choiceKey]int
-	audChoices map[choiceKey]int
+	subChoices map[choiceKey]trackPick
+	audChoices map[choiceKey]trackPick
 	started    recent                  // titles PlayStarting ran for
 	playLogged recent                  // plays described in the log (playlog.go)
 	matroska   map[string]*matroskaRun // running protocol=http streams by session (matroska.go)
