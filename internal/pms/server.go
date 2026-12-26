@@ -59,6 +59,9 @@ type Server struct {
 	// FetchSubtitles downloads the pending subtitles of m and waits for them
 	// (a player asked for one's file). Optional.
 	FetchSubtitles func(ctx context.Context, m *catalog.Movie)
+	// ExtractSubtitle reads one of a file's own text subtitles out as SRT;
+	// nil uses ffmpeg (stream.ExtractSubtitle). Set by tests.
+	ExtractSubtitle func(ctx context.Context, file string, index int) ([]byte, error)
 	// SubtitlesSearched waits briefly for the subtitle search that follows
 	// getting m's release, so a details answer lists what it found. Optional.
 	SubtitlesSearched func(ctx context.Context, m *catalog.Movie)
@@ -124,9 +127,10 @@ type Server struct {
 	prepWG     sync.WaitGroup           // those, for tests to wait on
 	subChoices map[choiceKey]trackPick
 	audChoices map[choiceKey]trackPick
-	started    recent                  // titles PlayStarting ran for
-	playLogged recent                  // plays described in the log (playlog.go)
-	matroska   map[string]*matroskaRun // running protocol=http streams by session (matroska.go)
+	started    recent                   // titles PlayStarting ran for
+	playLogged recent                   // plays described in the log (playlog.go)
+	matroska   map[string]*matroskaRun  // running protocol=http streams by session (matroska.go)
+	embSubs    map[embSubKey]*embSubJob // the file's own subtitles read out (embeddedSubFile)
 
 	sessions sessions
 	notifier notifier
@@ -246,6 +250,7 @@ func (s *Server) Handler() http.Handler {
 	get("/video/:/transcode/universal/start.mpd", s.startMPD)
 	get("/video/:/transcode/universal/start.m3u8", s.startM3U8)
 	get("/video/:/transcode/universal/start", s.startMatroska)
+	get("/video/:/transcode/universal/start.mkv", s.startMatroska) // Plex for Roku's name for it
 	get("/video/:/transcode/universal/session/{session}/{rep}/{seg}", s.segment)
 	get("/video/:/transcode/universal/stop", s.stopTranscode)
 	get("/video/:/transcode/universal/ping", s.pingTranscode)

@@ -35,6 +35,9 @@ func MatroskaArgs(file string, out Output, offset float64, copyts bool) []string
 	}
 	args = append(args, input(file)...)
 	args = append(args, out.args()...)
+	if out.CopySub > 0 && out.Video.Burn == nil {
+		args = append(args, "-map", "0:"+strconv.Itoa(out.CopySub), "-c:s", "copy")
+	}
 	return append(args, "-flush_packets", "1", "-f", "matroska", "-live", "1", "pipe:1")
 }
 

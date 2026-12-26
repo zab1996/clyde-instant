@@ -36,6 +36,9 @@ func (s *Server) startMatroska(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, p := s.forClient(r, m)
+	if t, ok := s.textSubInFile(r.Context(), m); ok && p.out.Video.Burn == nil {
+		p.out.CopySub = t.st.Index // the app shows it from the stream
+	}
 	if m.Info().Video() == nil {
 		http.Error(w, "item has no video", http.StatusUnprocessableEntity)
 		return

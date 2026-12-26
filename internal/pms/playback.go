@@ -309,13 +309,25 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 			part.Set("bitrate", k).Set("width", vo.Width).Set("height", vo.Height)
 		}
 		burning := p.out.Video.Burn != nil
+		inFile, textInFile := s.textSubInFile(r.Context(), m)
 		for _, st := range part.Children {
 			st.Set("decision", "copy")
 			if attr(st, "streamType") == 3 {
-				if attr(st, "selected") == true && burning {
+				switch {
+				case attr(st, "selected") == true && burning:
 					st.Set("decision", "burn")
-				} else if attr(st, "index") == nil {
+				case attr(st, "index") == nil:
 					st.Set("location", "sidecar") // fetched by its key, as PMS says
+				case textInFile && attr(st, "id") == inFile.id && protocol == "http":
+					// Copied into the Matroska stream (startMatroska).
+					st.Set("location", "segments-av").Set("format", subFormat(inFile.codec))
+					st.Unset("index")
+				case textInFile && attr(st, "id") == inFile.id:
+					// The file's own text track, as PMS gives it to HLS and
+					// DASH players (Plex for Roku): fetched by a key, which
+					// embeddedSubFile answers. Without one nothing showed.
+					st.Set("location", "sidecar").Set("key", embeddedSubKey(m, inFile)).Set("format", subFormat(inFile.codec))
+					st.Unset("index")
 				}
 				continue
 			}
