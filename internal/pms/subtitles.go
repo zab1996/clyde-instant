@@ -2,6 +2,7 @@ package pms
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -192,4 +193,164 @@ func (s *Server) burnFor(r *http.Request, m *catalog.Movie) *stream.Burn {
 		return nil
 	}
 	return &stream.Burn{File: file}
+}
+
+// textSubInFile is the subtitle that plays for the viewer when it is one of
+// the file's own text tracks (SRT, ASS...), not a downloaded one or a
+// picture one.
+func (s *Server) textSubInFile(ctx context.Context, m *catalog.Movie) (subTrack, bool) {
+	t, on := s.chosenSub(ctx, m)
+	if !on || t.external || t.st == nil || compat.ImageSubtitle(t.codec) {
+		return subTrack{}, false
+	}
+	return t, true
+}
+
+// embeddedSubKey is the address a player fetches one of the file's own
+// subtitles from. Like sidecarKey it keeps the whole item key (childID
+// shortens long episode keys).
+func embeddedSubKey(m *catalog.Movie, t subTrack) string {
+	return "/library/streams/" + strconv.Itoa(m.ID*100+t.id%100)
+}
+
+// subFormat is the format Plex names a text subtitle codec by.
+func subFormat(codec string) string {
+	switch c := strings.ToLower(codec); c {
+	case "subrip", "srt", "":
+		return "srt"
+	default:
+		return c
+	}
+}
+
+// embSubWait bounds how long a request waits for a subtitle being read out
+// of the file; the reading goes on, and a later request gets it.
+const (
+	embSubWait     = 20 * time.Second
+	embSubReadTime = 10 * time.Minute
+	maxEmbSubs     = 200
+)
+
+type embSubKey struct {
+	source string
+	index  int
+}
+
+// embSubJob is one subtitle being read out of a file, or read.
+type embSubJob struct {
+	done chan struct{}
+	data []byte
+	err  error
+}
+
+// embeddedSubFile serves one of the file's own text subtitles by the key the
+// decision gave (embeddedSubKey): a downloaded subtitle in its language when
+// there is one (no reading of the file), else the track itself read out of
+// the file, which reads all of it, so it is kept for the next requests.
+func (s *Server) embeddedSubFile(w http.ResponseWriter, r *http.Request, id int, ext string) {
+	m := s.item(r.Context(), id/100)
+	if m == nil || m.Info() == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var t subTrack
+	found := false
+	for _, c := range s.subTracks(m, true) {
+		if !c.external && c.id%100 == id%100 {
+			t, found = c, true
+			break
+		}
+	}
+	if !found || t.st == nil || compat.ImageSubtitle(t.codec) {
+		http.NotFound(w, r)
+		return
+	}
+	if data, ok := s.downloadedLike(r.Context(), m, t); ok {
+		writeSubtitle(w, r, data, ext)
+		return
+	}
+	data, err := s.readEmbeddedSub(r.Context(), m, t)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			slog.Info("subtitle still being read out of the file", "title", m.DisplayTitle(), "lang", t.lang)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		slog.Warn("subtitle could not be read out of the file", "title", m.DisplayTitle(), "lang", t.lang, "err", err)
+		http.NotFound(w, r)
+		return
+	}
+	writeSubtitle(w, r, data, ext)
+}
+
+// downloadedLike is a downloaded subtitle in t's language, SDH as t when
+// there is a choice, downloading a pending one.
+func (s *Server) downloadedLike(ctx context.Context, m *catalog.Movie, t subTrack) ([]byte, bool) {
+	scs := m.Sidecars()
+	best := -1
+	for k, sc := range scs {
+		if k >= maxSidecars || !sameLanguage(sc.Language, t.lang) {
+			continue
+		}
+		if best < 0 || (sc.HI == t.hi && scs[best].HI != t.hi) {
+			best = k
+		}
+	}
+	if best < 0 {
+		return nil, false
+	}
+	data, err := s.sidecarData(ctx, m, scs[best])
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+// readEmbeddedSub reads t out of m's file once; requests wait for it up to
+// embSubWait.
+func (s *Server) readEmbeddedSub(ctx context.Context, m *catalog.Movie, t subTrack) ([]byte, error) {
+	key := embSubKey{m.Source(), t.st.Index}
+	s.mu.Lock()
+	job := s.embSubs[key]
+	if job == nil {
+		if s.embSubs == nil || len(s.embSubs) >= maxEmbSubs {
+			s.embSubs = map[embSubKey]*embSubJob{}
+		}
+		job = &embSubJob{done: make(chan struct{})}
+		s.embSubs[key] = job
+		go func() {
+			defer close(job.done)
+			rctx, cancel := context.WithTimeout(context.Background(), embSubReadTime)
+			defer cancel()
+			start := time.Now()
+			job.data, job.err = s.extractSub(rctx, key.source, key.index)
+			if job.err != nil {
+				s.mu.Lock()
+				if s.embSubs[key] == job {
+					delete(s.embSubs, key) // the next request tries again
+				}
+				s.mu.Unlock()
+				return
+			}
+			slog.Info("subtitle read out of the file", "title", m.DisplayTitle(), "lang", t.lang,
+				"took", time.Since(start).Round(time.Millisecond))
+		}()
+	}
+	s.mu.Unlock()
+	wctx, cancel := context.WithTimeout(ctx, embSubWait)
+	defer cancel()
+	select {
+	case <-job.done:
+		return job.data, job.err
+	case <-wctx.Done():
+		return nil, wctx.Err()
+	}
+}
+
+// extractSub reads a subtitle out of a file; tests replace it.
+func (s *Server) extractSub(ctx context.Context, file string, index int) ([]byte, error) {
+	if s.ExtractSubtitle != nil {
+		return s.ExtractSubtitle(ctx, file, index)
+	}
+	return stream.ExtractSubtitle(ctx, file, index)
 }

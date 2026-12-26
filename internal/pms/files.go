@@ -75,8 +75,12 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 	// Some apps (Plezy) ask with the format as an extension: /library/streams/123.srt
 	raw, ext, _ := strings.Cut(r.PathValue("id"), ".")
 	id, err := strconv.Atoi(raw)
-	if err != nil || id%100 < sidecarBase {
+	if err != nil {
 		http.NotFound(w, r)
+		return
+	}
+	if id%100 < sidecarBase {
+		s.embeddedSubFile(w, r, id, ext)
 		return
 	}
 	m := s.item(r.Context(), id/100)
@@ -113,6 +117,12 @@ func (s *Server) sidecarFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	writeSubtitle(w, r, data, ext)
+}
+
+// writeSubtitle sends an SRT subtitle in the format the request asks for
+// (format=, or the address's extension): SRT, WebVTT or ASS.
+func writeSubtitle(w http.ResponseWriter, r *http.Request, data []byte, ext string) {
 	format := strings.ToLower(r.URL.Query().Get("format"))
 	if format == "" {
 		format = strings.ToLower(ext)
