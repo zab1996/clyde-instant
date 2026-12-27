@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -271,4 +273,127 @@ func activityNotice(userID int64, uuid, event string, progress int) notice {
 	}})
 	sse, _ := json.Marshal(map[string]any{"ActivityNotification": item})
 	return notice{kind: "activity", userID: userID, ws: ws, sse: sse}
+}
+
+// maxUploadBytes bounds an uploaded subtitle.
+const maxUploadBytes = 16 << 20
+
+// subtitleUpload is POST /library/metadata/{id}/subtitles?title=&format=
+// with the file as the body: Plex Web's Upload Subtitles. As PMS answers
+// (Ether's measurements): an empty body is 406, a title without an
+// extension 500, a format it does not take 400. The owner only; the
+// subtitle is turned on for them.
+func (s *Server) subtitleUpload(w http.ResponseWriter, r *http.Request) {
+	m := s.movieByPath(w, r)
+	if m == nil {
+		return
+	}
+	who := viewer(r.Context())
+	if !s.isOwner(r.Context(), who) {
+		http.Error(w, "only the owner can upload subtitles", http.StatusForbidden)
+		return
+	}
+	if s.UploadSubtitle == nil {
+		http.NotFound(w, r)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxUploadBytes+1))
+	switch {
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	case len(body) == 0:
+		w.WriteHeader(http.StatusNotAcceptable)
+		return
+	case len(body) > maxUploadBytes:
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		return
+	}
+	q := r.URL.Query()
+	name := strings.TrimSpace(q.Get("title"))
+	if name == "" || !strings.Contains(name, ".") {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	switch strings.ToLower(q.Get("format")) {
+	case "srt", "ass", "ssa", "txt", "":
+	default:
+		http.Error(w, "subtitle format not taken", http.StatusBadRequest)
+		return
+	}
+	code := uploadLanguage(q.Get("language"), name, s.subLanguages())
+	if err := s.UploadSubtitle(r.Context(), m, code, name, body); err != nil {
+		slog.Warn("subtitle upload failed", "title", m.DisplayTitle(), "file", name, "err", err)
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	if s.subChoices == nil || len(s.subChoices) >= maxChoices {
+		s.subChoices = map[choiceKey]trackPick{}
+	}
+	s.subChoices[choiceKey{who, m.ID}] = trackPick{lang: code, external: true, codec: "srt", title: "Uploaded"}
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusOK)
+}
+
+// uploadLanguage is an uploaded subtitle's language: the one the request
+// names, else one in the file name (Film.2020.es.srt, Film.Spanish.srt),
+// else the first the settings want, else English.
+func uploadLanguage(asked, name string, wanted []string) string {
+	if l, ok := lang.Find(asked); ok {
+		return l.Code1
+	}
+	parts := strings.FieldsFunc(strings.TrimSuffix(name, filepath.Ext(name)), func(c rune) bool {
+		return c == '.' || c == '_' || c == ' ' || c == '-' || c == '[' || c == ']' || c == '(' || c == ')'
+	})
+	for i := len(parts) - 1; i >= 0 && i >= len(parts)-3; i-- {
+		if l, ok := lang.Find(parts[i]); ok {
+			return l.Code1
+		}
+	}
+	for _, w := range wanted {
+		if l, ok := lang.Find(w); ok {
+			return l.Code1
+		}
+	}
+	return "en"
+}
+
+// deleteSubtitle is DELETE /library/streams/{id}: the owner removes a
+// downloaded or uploaded subtitle. The file's own tracks cannot be (403).
+func (s *Server) deleteSubtitle(w http.ResponseWriter, r *http.Request) {
+	raw, _, _ := strings.Cut(r.PathValue("id"), ".")
+	id, err := strconv.Atoi(raw)
+	if err != nil {
+		http.Error(w, "bad stream id", http.StatusBadRequest)
+		return
+	}
+	if id%100 < sidecarBase {
+		http.Error(w, "the file's own tracks cannot be deleted", http.StatusForbidden)
+		return
+	}
+	who := viewer(r.Context())
+	if !s.isOwner(r.Context(), who) {
+		http.Error(w, "only the owner can delete subtitles", http.StatusForbidden)
+		return
+	}
+	m := s.item(r.Context(), id/100)
+	k := id%100 - sidecarBase
+	if m == nil || s.DeleteSubtitle == nil || k >= len(m.Sidecars()) || m.Sidecars()[k].Pending {
+		http.NotFound(w, r)
+		return
+	}
+	sc := m.Sidecars()[k]
+	if err := s.DeleteSubtitle(r.Context(), m, sc.Path); err != nil {
+		slog.Warn("subtitle could not be deleted", "title", m.DisplayTitle(), "lang", sc.Language, "err", err)
+		http.NotFound(w, r)
+		return
+	}
+	s.mu.Lock()
+	if p, ok := s.subChoices[choiceKey{who, m.ID}]; ok && p.external && sameLanguage(p.lang, sc.Language) {
+		delete(s.subChoices, choiceKey{who, m.ID}) // back to what the settings turn on
+	}
+	s.mu.Unlock()
+	slog.Info("subtitle deleted", "title", m.DisplayTitle(), "lang", sc.Language)
+	w.WriteHeader(http.StatusOK)
 }

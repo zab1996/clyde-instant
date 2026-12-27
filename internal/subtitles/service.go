@@ -335,6 +335,40 @@ func (s *Service) FetchLanguage(ctx context.Context, q Query, code string) (*Sid
 	return s.download(ctx, c, q, l)
 }
 
+// Upload saves a subtitle file the owner uploaded (Plex Web's Upload
+// Subtitles) as q's in language code: SRT, WebVTT or ASS, any encoding. It
+// replaces the one saved in that language for this release.
+func (s *Service) Upload(q Query, code, name string, data []byte) (*Sidecar, error) {
+	l, ok := lang.Find(code)
+	if !ok {
+		return nil, fmt.Errorf("unknown language %q", code)
+	}
+	if q.IMDbID == "" && q.TVDBID == 0 {
+		return nil, errors.New("the title has no IMDb or TheTVDB id to keep subtitles under")
+	}
+	srt, err := normalize(data, l.Code1, q.Season, q.Episode)
+	if err != nil {
+		return nil, err
+	}
+	sc := Sidecar{Lang: l, Provider: "Uploaded", Release: name, For: q.Release, At: time.Now()}
+	if err := s.save(q, &sc, srt); err != nil {
+		return nil, err
+	}
+	slog.Info("subtitle uploaded", "title", q.Title, "lang", l.Code1, "file", name, "for", q.Release)
+	return &sc, nil
+}
+
+// Remove deletes the saved subtitle at path (one Cached listed for q).
+func (s *Service) Remove(q Query, path string) error {
+	for _, sc := range s.Cached(q) {
+		if sc.Path == path {
+			_ = os.Remove(strings.TrimSuffix(path, ".srt") + ".json")
+			return os.Remove(path)
+		}
+	}
+	return os.ErrNotExist
+}
+
 // Offer is a subtitle a viewer may pick from Plex's subtitle search.
 type Offer struct {
 	Candidate

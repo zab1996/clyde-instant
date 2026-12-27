@@ -3,6 +3,7 @@ package pms
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -195,5 +196,71 @@ func TestForcedTrackOnAndAndroidIndex(t *testing.T) {
 	forced = false
 	if got := selectedLang(get(s, "/library/metadata/1", "t").Body.String()); got != "" {
 		t.Errorf("subtitles never: %q on", got)
+	}
+}
+
+// Plex Web's Upload Subtitles and deleting a saved subtitle, answered as
+// PMS does; the uploaded one is turned on.
+func TestSubtitleUploadAndDelete(t *testing.T) {
+	s := testServer()
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	m.SetStream("http://x/a.mkv", releaseInfo("eng"))
+	s.Catalog = catalog.New(m)
+	path := filepath.Join(t.TempDir(), "es.srt")
+	var gotLang string
+	s.UploadSubtitle = func(_ context.Context, got *catalog.Movie, code, name string, data []byte) error {
+		gotLang = code
+		os.WriteFile(path, data, 0o644)
+		got.SetSidecars([]catalog.Sidecar{{Language: code, Code2: "spa", Name: "Spanish", Provider: "Uploaded", Path: path}})
+		return nil
+	}
+	deleted := ""
+	s.DeleteSubtitle = func(_ context.Context, got *catalog.Movie, p string) error {
+		deleted = p
+		got.SetSidecars(nil)
+		return nil
+	}
+	post := func(q, body string) int {
+		req := httptest.NewRequest("POST", "/library/metadata/1/subtitles?"+q, strings.NewReader(body))
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	srt := "1\n00:00:01,000 --> 00:00:02,000\nHola\n"
+	for _, c := range []struct {
+		q, body string
+		want    int
+	}{{"title=Film.es.srt&format=srt", "", 406}, {"title=Film&format=srt", srt, 500}, {"title=Film.es.idx&format=vobsub", srt, 400}} {
+		if got := post(c.q, c.body); got != c.want {
+			t.Errorf("%s: %d, want %d", c.q, got, c.want)
+		}
+	}
+	if got := post("title=Film.2020.Spanish.srt&format=srt", srt); got != 200 || gotLang != "es" {
+		t.Fatalf("upload: %d lang %q", got, gotLang)
+	}
+	if got := selectedLang(get(s, "/library/metadata/1", "t").Body.String()); got != "spa" {
+		t.Errorf("uploaded subtitle not on: %q", got)
+	}
+	del := func(id int) int {
+		req := httptest.NewRequest("DELETE", fmt.Sprintf("/library/streams/%d", id), nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := del(103); got != 403 {
+		t.Errorf("deleting the file's own track: %d", got)
+	}
+	if got := del(100 + sidecarBase); got != 200 || deleted != path {
+		t.Errorf("delete: %d %q", got, deleted)
+	}
+	if got := selectedLang(get(s, "/library/metadata/1", "t").Body.String()); got != "" {
+		t.Errorf("still on after delete: %q", got)
+	}
+	// Friends cannot.
+	s.Account = func(context.Context, int64) Account { return Account{} }
+	if got := post("title=Film.es.srt&format=srt", srt); got != 403 {
+		t.Errorf("friend upload: %d", got)
 	}
 }

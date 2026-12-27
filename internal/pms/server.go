@@ -68,6 +68,11 @@ type Server struct {
 	// Optional: without them the search finds nothing.
 	SearchSubtitles func(ctx context.Context, m *catalog.Movie, lang string) []SubtitleOffer
 	PickSubtitle    func(ctx context.Context, m *catalog.Movie, id string) error
+	// UploadSubtitle saves a subtitle file the owner uploaded for m in a
+	// language; DeleteSubtitle removes a saved one (its Sidecar.Path).
+	// Both update m's subtitles. Optional.
+	UploadSubtitle func(ctx context.Context, m *catalog.Movie, lang, name string, data []byte) error
+	DeleteSubtitle func(ctx context.Context, m *catalog.Movie, path string) error
 	// ExtractSubtitle reads one of a file's own text subtitles out as SRT;
 	// nil uses ffmpeg (stream.ExtractSubtitle). Set by tests.
 	ExtractSubtitle func(ctx context.Context, file string, index int) ([]byte, error)
@@ -242,6 +247,8 @@ func (s *Server) Handler() http.Handler {
 	get("/library/metadata/{id}/allLeaves", s.allLeaves)
 	get("/library/metadata/{id}/subtitles", s.subtitleSearch)
 	mux.HandleFunc("PUT /library/metadata/{id}/subtitles", s.subtitlePick)
+	mux.HandleFunc("POST /library/metadata/{id}/subtitles", s.subtitleUpload)
+	mux.HandleFunc("DELETE /library/streams/{id}", s.deleteSubtitle)
 	get("/hubs/home/tvrow/{row}", s.tvRowItems)
 	get("/photo/:/transcode", s.photoTranscode)
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)

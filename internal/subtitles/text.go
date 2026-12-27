@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"regexp"
@@ -38,6 +39,8 @@ func normalize(data []byte, code string, season, episode int) ([]byte, error) {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if strings.HasPrefix(strings.TrimSpace(text), "WEBVTT") {
 		text = vttToSRT(text)
+	} else if strings.Contains(text, "[Events]") && strings.Contains(text, "Dialogue:") {
+		text = assToSRT(text)
 	}
 	if !looksLikeSRT(text) {
 		return nil, errors.New("download is not an SRT or WebVTT subtitle")
@@ -163,4 +166,61 @@ func srtClock(t string) string {
 		return "00:" + t
 	}
 	return t
+}
+
+var assOverride = regexp.MustCompile(`\{[^}]*\}`)
+
+// assToSRT turns an ASS/SSA script's dialogue into SRT (an uploaded .ass):
+// times and text, styling dropped, \N line breaks kept.
+func assToSRT(ass string) string {
+	format := []string{"layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"}
+	var b strings.Builder
+	n := 0
+	inEvents := false
+	for _, line := range strings.Split(ass, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "["):
+			inEvents = strings.EqualFold(line, "[Events]")
+		case inEvents && strings.HasPrefix(line, "Format:"):
+			format = nil
+			for _, f := range strings.Split(strings.TrimPrefix(line, "Format:"), ",") {
+				format = append(format, strings.ToLower(strings.TrimSpace(f)))
+			}
+		case inEvents && strings.HasPrefix(line, "Dialogue:"):
+			fields := strings.SplitN(strings.TrimPrefix(line, "Dialogue:"), ",", len(format))
+			if len(fields) < len(format) {
+				continue
+			}
+			var start, end, text string
+			for i, f := range format {
+				switch f {
+				case "start":
+					start = strings.TrimSpace(fields[i])
+				case "end":
+					end = strings.TrimSpace(fields[i])
+				case "text":
+					text = fields[i]
+				}
+			}
+			text = strings.TrimSpace(strings.NewReplacer(`\N`, "\n", `\n`, "\n", `\h`, " ").Replace(assOverride.ReplaceAllString(text, "")))
+			st, ok1 := assTime(start)
+			en, ok2 := assTime(end)
+			if !ok1 || !ok2 || text == "" {
+				continue
+			}
+			n++
+			fmt.Fprintf(&b, "%d\n%s --> %s\n%s\n\n", n, st, en, text)
+		}
+	}
+	return b.String()
+}
+
+// assTime turns ASS's h:mm:ss.cc into SRT's hh:mm:ss,mmm.
+func assTime(t string) (string, bool) {
+	var h, m, sec, cs int
+	if _, err := fmt.Sscanf(t, "%d:%d:%d.%d", &h, &m, &sec, &cs); err != nil {
+		return "", false
+	}
+	return fmt.Sprintf("%02d:%02d:%02d,%03d", h, m, sec, cs*10), true
 }

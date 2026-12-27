@@ -334,3 +334,24 @@ func (h *subtitleHooks) pickSubtitle(ctx context.Context, m *catalog.Movie, id s
 	h.refresh(o.q, m)
 	return nil
 }
+
+// uploadSubtitle saves a subtitle the owner uploaded in Plex Web
+// (pms.Server.UploadSubtitle).
+func (h *subtitleHooks) uploadSubtitle(ctx context.Context, m *catalog.Movie, code, name string, data []byte) error {
+	q := h.query(ctx, m)
+	if _, err := h.svc.Upload(q, code, name, data); err != nil {
+		return err
+	}
+	h.refresh(q, m)
+	return nil
+}
+
+// deleteSubtitle removes a saved subtitle (pms.Server.DeleteSubtitle).
+func (h *subtitleHooks) deleteSubtitle(ctx context.Context, m *catalog.Movie, path string) error {
+	q := h.query(ctx, m)
+	if err := h.svc.Remove(q, path); err != nil {
+		return err
+	}
+	h.refresh(q, m)
+	return nil
+}

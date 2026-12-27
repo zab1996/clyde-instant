@@ -64,3 +64,31 @@ func TestOffersAndTake(t *testing.T) {
 		t.Error("an empty offer was taken")
 	}
 }
+
+// Plex Web's Upload Subtitles: an ASS file becomes the saved Spanish
+// subtitle; Remove takes it away again.
+func TestUploadAndRemove(t *testing.T) {
+	s := newService(t)
+	q := Query{IMDbID: "tt1", Title: "Film", Year: 2020, Release: "Film.2020.WEB"}
+	ass := "[Script Info]\nTitle: x\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
+		"Dialogue: 0,0:00:01.00,0:00:02.50,Default,,0,0,0,,{\\i1}Hola{\\i0}, amigo\n" +
+		"Dialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,Uno\\Ndos\n" +
+		"Dialogue: 0,0:00:05.00,0:00:06.00,Default,,0,0,0,,Tres\n"
+	sc, err := s.Upload(q, "es", "film.es.ass", []byte(ass))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(sc.Path)
+	if !strings.Contains(string(data), "00:00:01,000 --> 00:00:02,500\nHola, amigo") || !strings.Contains(string(data), "Uno\ndos") {
+		t.Errorf("%q", data)
+	}
+	if have := s.Cached(q); len(have) != 1 || have[0].Provider != "Uploaded" {
+		t.Fatalf("%+v", have)
+	}
+	if _, err := s.Upload(q, "es", "x.srt", []byte("not a subtitle")); err == nil {
+		t.Error("junk saved")
+	}
+	if err := s.Remove(q, sc.Path); err != nil || len(s.Cached(q)) != 0 {
+		t.Errorf("remove: %v, %d left", err, len(s.Cached(q)))
+	}
+}
