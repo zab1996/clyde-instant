@@ -241,7 +241,10 @@ func (s *Server) embeddedSub(ctx context.Context, m *catalog.Movie, tracks []sub
 			return subTrack{}, false
 		}
 		for _, t := range tracks {
-			if !t.external && t.forced && sameLanguage(t.lang, audio) {
+			// A picture one only for players that draw it themselves: for
+			// Plex for Roku or a browser it would mean converting the
+			// whole film to draw a few signs in.
+			if !t.external && t.forced && sameLanguage(t.lang, audio) && (!compat.ImageSubtitle(t.codec) || s.drawsImageSubs(ctx)) {
 				return t, true
 			}
 		}

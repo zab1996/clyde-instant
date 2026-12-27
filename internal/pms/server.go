@@ -149,7 +149,8 @@ type Server struct {
 	playLogged recent                         // plays described in the log (playlog.go)
 	matroska   map[string]*matroskaRun        // running protocol=http streams by session (matroska.go)
 	embSubs    map[embSubKey]*embSubJob       // the file's own subtitles read out (embeddedSubFile)
-	langFetch  map[langFetchKey]chan struct{} // subtitle downloads for one language (fetchLanguage)
+	langFetch  map[langFetchKey]chan struct{} // subtitle downloads for one language (startLanguage)
+	langMiss   map[langFetchKey]time.Time     // languages no provider had, when
 	offers     map[int]offerRef               // subtitle search results listed (subsearch.go)
 	offerSeq   int
 	subPicks   map[choiceKey]chan struct{} // picked search results downloading

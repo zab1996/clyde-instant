@@ -338,7 +338,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		burning := p.out.Video.Burn != nil
 		inFile, textInFile := s.textSubInFile(r.Context(), m)
 		anyInFile, subInFile := s.subInFile(r.Context(), m)
-		if textInFile && protocol != "http" && !hasDownloaded(m, inFile.lang) {
+		if textInFile && !inFile.forced && protocol != "http" && !hasDownloaded(m, inFile.lang) {
 			s.startLanguage(m, inFile.lang) // ready when the player asks for the key
 		}
 		for _, st := range part.Children {
@@ -351,7 +351,11 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 					st.Set("location", "sidecar") // fetched by its key, as PMS says
 				case subInFile && attr(st, "id") == anyInFile.id && protocol == "http":
 					// Copied into the Matroska stream (startMatroska).
-					st.Set("location", "segments-av").Set("format", subFormat(plexCodec(anyInFile.codec)))
+					format := subFormat(plexCodec(anyInFile.codec))
+					if strings.EqualFold(anyInFile.codec, "mov_text") {
+						format = "srt" // converted on the way in (CopySubToSRT)
+					}
+					st.Set("location", "segments-av").Set("format", format)
 					if !isAndroid(r) {
 						// Plex for Android turns a missing index into -1,
 						// which its player takes as subtitles off (Ether
@@ -603,7 +607,7 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	media, group := "", ""
 	if t, ok := s.textRendition(r, m, p, session); ok {
 		media, group = renditionTag(t, session, tokenQuery(r)), `,SUBTITLES="subs"`
-		if !t.external {
+		if !t.external && stream.TeeableSubtitle(t.codec) {
 			p.out.TeeSub = t.st.Index
 		}
 	}

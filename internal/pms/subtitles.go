@@ -185,7 +185,7 @@ func (s *Server) burnFor(r *http.Request, m *catalog.Movie) *stream.Burn {
 	if mode != "burn" {
 		return nil
 	}
-	if !t.external {
+	if !t.external && !t.forced {
 		found := false
 		for _, d := range s.subTracks(ctx, m, false) {
 			if d.external && sameLanguage(d.lang, t.lang) {
@@ -434,6 +434,11 @@ func vttCues(text string) string {
 // track read out of the file, which reads all of it (minutes for a remote
 // file, once, then kept).
 func (s *Server) inFileSub(ctx context.Context, m *catalog.Movie, t subTrack) ([]byte, error) {
+	if t.forced {
+		// A forced track has only the lines in other languages: a
+		// downloaded subtitle would show every line.
+		return s.readEmbeddedSub(ctx, m, t)
+	}
 	if data, ok := s.downloadedLike(ctx, m, t); ok {
 		return data, nil
 	}
@@ -447,6 +452,13 @@ func (s *Server) inFileSub(ctx context.Context, m *catalog.Movie, t subTrack) ([
 	}
 	return s.readEmbeddedSub(ctx, m, t)
 }
+
+// langMissFor is how long a language no provider had is not asked for
+// again for a title.
+const (
+	langMissFor = 30 * time.Minute
+	maxLangMiss = 1000
+)
 
 type langFetchKey struct {
 	m    *catalog.Movie
@@ -469,6 +481,13 @@ func (s *Server) startLanguage(m *catalog.Movie, code string) <-chan struct{} {
 	if done, running := s.langFetch[key]; running {
 		return done
 	}
+	if at, missed := s.langMiss[key]; missed && time.Since(at) < langMissFor {
+		// Nothing found a moment ago: not asked again on every subtitle
+		// request (a rendition asks once per segment).
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
 	if s.langFetch == nil {
 		s.langFetch = map[langFetchKey]chan struct{}{}
 	}
@@ -487,6 +506,14 @@ func (s *Server) startLanguage(m *catalog.Movie, code string) <-chan struct{} {
 		got := s.FetchSubtitleLanguage(ctx, m, l.Code1)
 		slog.Info("subtitle for the file's own track", "title", m.DisplayTitle(), "lang", l.Code1, "downloaded", got,
 			"took", time.Since(start).Round(time.Millisecond))
+		if !got {
+			s.mu.Lock()
+			if s.langMiss == nil || len(s.langMiss) >= maxLangMiss {
+				s.langMiss = map[langFetchKey]time.Time{}
+			}
+			s.langMiss[key] = time.Now()
+			s.mu.Unlock()
+		}
 	}()
 	return done
 }

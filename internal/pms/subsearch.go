@@ -346,7 +346,7 @@ func uploadLanguage(asked, name string, wanted []string) string {
 	parts := strings.FieldsFunc(strings.TrimSuffix(name, filepath.Ext(name)), func(c rune) bool {
 		return c == '.' || c == '_' || c == ' ' || c == '-' || c == '[' || c == ']' || c == '(' || c == ')'
 	})
-	for i := len(parts) - 1; i >= 0 && i >= len(parts)-3; i-- {
+	for i := len(parts) - 1; i >= 1 && i >= len(parts)-2; i-- { // the title's own words are not a language
 		if l, ok := lang.Find(parts[i]); ok {
 			return l.Code1
 		}

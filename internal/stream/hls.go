@@ -286,10 +286,15 @@ func (h *HLS) Segment(ctx context.Context, id string, n int) (string, error) {
 
 	waited := time.Now()
 	if err := waitSegment(ctx, s.path(n), s.path(n+1), done); err != nil {
-		if s.softwareDecode() {
+		if s.softwareDecode() || s.dropTee() {
 			return h.Segment(ctx, id, n)
 		}
 		return "", err
+	}
+	if s.dropTee() {
+		// The run failed opening the subtitle output, after the segment
+		// file was created: it is empty.
+		return h.Segment(ctx, id, n)
 	}
 	s.noteWait(n, time.Since(waited))
 	return s.path(n), nil
@@ -338,7 +343,7 @@ func (h *HLS) Cues(ctx context.Context, id string, n int) (string, bool) {
 	h.mu.Lock()
 	s := h.sessions[id]
 	h.mu.Unlock()
-	if s == nil || s.out.TeeSub == 0 || s.out.Video.Burn != nil {
+	if s == nil {
 		return "", false
 	}
 	tick := time.NewTicker(100 * time.Millisecond)
@@ -346,6 +351,10 @@ func (h *HLS) Cues(ctx context.Context, id string, n int) (string, bool) {
 	uncovered := time.Now()
 	for {
 		s.mu.Lock()
+		if s.out.TeeSub == 0 || s.out.Video.Burn != nil { // none, or dropped after a failed run
+			s.mu.Unlock()
+			return "", false
+		}
 		ready := s.closed || exists(s.path(n+1)) || n == len(s.segs)-1 && exists(s.path(n)) ||
 			s.run != nil && n >= s.low && s.run.finished()
 		// A run that will reach n soon: the player asks for the picture
@@ -379,6 +388,21 @@ func (h *HLS) Cues(ctx context.Context, id string, n int) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// dropTee stops writing the subtitle out after a run that failed with it,
+// so the picture goes on without (the subtitle then comes another way).
+// False if there was none.
+func (s *hlsSession) dropTee() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.out.TeeSub == 0 || s.run == nil || !s.run.failed() {
+		return false
+	}
+	slog.Warn("subtitle could not be written out beside the stream; going on without", "file", logName(s.file), "err", s.run.err)
+	s.out.TeeSub = 0
+	s.run = nil
+	return true
 }
 
 // Touch keeps a session alive while its viewer has paused.

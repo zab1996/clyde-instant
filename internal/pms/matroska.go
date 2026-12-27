@@ -44,6 +44,7 @@ func (s *Server) startMatroska(w http.ResponseWriter, r *http.Request) {
 		// The app shows it from the stream; Matroska carries picture
 		// subtitles (PGS) as well as text, as Ether copies them.
 		p.out.CopySub = t.st.Index
+		p.out.CopySubToSRT = strings.EqualFold(t.codec, "mov_text")
 	}
 	if m.Info().Video() == nil {
 		http.Error(w, "item has no video", http.StatusUnprocessableEntity)

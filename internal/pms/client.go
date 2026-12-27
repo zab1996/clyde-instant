@@ -46,8 +46,14 @@ type rokuKey struct{}
 // Roku, browsers): nothing could draw them in. Other apps draw them while
 // they direct play, as from PMS.
 func (s *Server) hidesImageSubs(ctx context.Context) bool {
+	return s.directPlayOnly() && !s.drawsImageSubs(ctx)
+}
+
+// drawsImageSubs: the player draws picture subtitles itself (not Plex for
+// Roku, not a browser).
+func (s *Server) drawsImageSubs(ctx context.Context) bool {
 	roku, _ := ctx.Value(rokuKey{}).(bool)
-	return s.directPlayOnly() && (roku || ClientClass(ctx) == compat.Browser)
+	return !roku && ClientClass(ctx) != compat.Browser
 }
 
 // ClientClass is the kind of client a request (context) comes from.

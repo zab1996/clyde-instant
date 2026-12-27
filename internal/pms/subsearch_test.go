@@ -264,3 +264,48 @@ func TestSubtitleUploadAndDelete(t *testing.T) {
 		t.Errorf("friend upload: %d", got)
 	}
 }
+
+// Review fixes: a language no provider has is not asked for again on every
+// request; a forced track is never replaced by a full downloaded subtitle;
+// a forced picture track is not turned on for Plex for Roku.
+func TestForcedAndMissedLanguages(t *testing.T) {
+	s := testServer()
+	s.DirectPlayOnly = func() bool { return false }
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	mi := releaseInfo("eng", "eng")
+	mi.Streams[3].Forced = true
+	m.SetStream("http://x/a.mkv", mi)
+	s.Catalog = catalog.New(m)
+	asks := 0
+	s.FetchSubtitleLanguage = func(context.Context, *catalog.Movie, string) bool { asks++; return false }
+	for range 3 {
+		<-s.startLanguage(m, "eng")
+	}
+	if asks != 1 {
+		t.Errorf("asked %d times for a language nobody has", asks)
+	}
+	path := filepath.Join(t.TempDir(), "en.srt")
+	os.WriteFile(path, []byte("1\n00:00:01,000 --> 00:00:02,000\nEvery line\n"), 0o644)
+	m.SetSidecars([]catalog.Sidecar{{Language: "en", Code2: "eng", Name: "English", Path: path}})
+	s.ExtractSubtitle = func(context.Context, string, int) ([]byte, error) {
+		return []byte("1\n00:00:05,000 --> 00:00:06,000\nSign\n"), nil
+	}
+	forced := s.subTracks(context.Background(), m, true)[1]
+	if data, err := s.inFileSub(context.Background(), m, forced); err != nil || !strings.Contains(string(data), "Sign") {
+		t.Errorf("forced track: %q %v", data, err)
+	}
+
+	pgs := &catalog.Movie{ID: 2, Title: "Remux", Year: 2020}
+	pi := releaseInfo()
+	pi.Streams = append(pi.Streams, catalog.Stream{Index: 2, Type: 3, Codec: "hdmv_pgs_subtitle", Language: "eng", Forced: true})
+	pgs.SetStream("http://x/b.mkv", pi)
+	s.Catalog = catalog.New(pgs)
+	s.SubtitleOn = func(context.Context, string) string { return "" }
+	s.ForcedSubtitles = func() bool { return true }
+	if got := selectedLang(get(s, "/library/metadata/2", "t", rokuHeaders...).Body.String()); got != "" {
+		t.Errorf("forced PGS turned on for the Roku: %q", got)
+	}
+	if got := selectedLang(get(s, "/library/metadata/2", "t", "X-Plex-Product", "Plex for Android (TV)", "X-Plex-Platform", "Android").Body.String()); got != "eng" {
+		t.Errorf("forced PGS not on for Android: %q", got)
+	}
+}
