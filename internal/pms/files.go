@@ -140,6 +140,11 @@ func writeSubtitle(w http.ResponseWriter, r *http.Request, data []byte, ext stri
 	_, _ = w.Write(data)
 }
 
+// isAndroid reports a request from Plex for Android (phones, Android TV).
+func isAndroid(r *http.Request) bool {
+	return strings.Contains(strings.ToLower(plexParam(r, "X-Plex-Product")+" "+plexParam(r, "X-Plex-Platform")), "android")
+}
+
 // isRoku reports a request from Plex for Roku.
 func isRoku(r *http.Request) bool {
 	return strings.Contains(strings.ToLower(plexParam(r, "X-Plex-Product")+" "+plexParam(r, "X-Plex-Platform")), "roku")

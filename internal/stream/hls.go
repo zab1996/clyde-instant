@@ -286,10 +286,15 @@ func (h *HLS) Segment(ctx context.Context, id string, n int) (string, error) {
 
 	waited := time.Now()
 	if err := waitSegment(ctx, s.path(n), s.path(n+1), done); err != nil {
-		if s.softwareDecode() {
+		if s.softwareDecode() || s.dropTee() {
 			return h.Segment(ctx, id, n)
 		}
 		return "", err
+	}
+	if s.dropTee() {
+		// The run failed opening the subtitle output, after the segment
+		// file was created: it is empty.
+		return h.Segment(ctx, id, n)
 	}
 	s.noteWait(n, time.Since(waited))
 	return s.path(n), nil
@@ -322,6 +327,80 @@ func (s *hlsSession) softwareDecode() bool {
 	}
 	slog.Warn("graphics card could not decode this file, decoding on the processor", "file", logName(s.file), "err", s.run.err)
 	s.out.Video.HWDecode = false
+	s.run = nil
+	return true
+}
+
+// cuesUncoveredWait is how long Cues waits for a run that will make the
+// segment asked for.
+var cuesUncoveredWait = 5 * time.Second
+
+// Cues are the subtitle cues (SRT) the session's runs wrote out so far
+// (Output.TeeSub), once segment n is made or ctx ends; false when the
+// session writes none. Runs started at different points overlap: a cue
+// can come more than once.
+func (h *HLS) Cues(ctx context.Context, id string, n int) (string, bool) {
+	h.mu.Lock()
+	s := h.sessions[id]
+	h.mu.Unlock()
+	if s == nil {
+		return "", false
+	}
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	uncovered := time.Now()
+	for {
+		s.mu.Lock()
+		if s.out.TeeSub == 0 || s.out.Video.Burn != nil { // none, or dropped after a failed run
+			s.mu.Unlock()
+			return "", false
+		}
+		ready := s.closed || exists(s.path(n+1)) || n == len(s.segs)-1 && exists(s.path(n)) ||
+			s.run != nil && n >= s.low && s.run.finished()
+		// A run that will reach n soon: the player asks for the picture
+		// alongside. None for a while: the caller gets the subtitle
+		// another way.
+		covered := s.run != nil && n >= s.low && n <= s.producedLocked()+restartAhead
+		s.mu.Unlock()
+		if ready {
+			break
+		}
+		if covered {
+			uncovered = time.Now()
+		} else if time.Since(uncovered) > cuesUncoveredWait {
+			return "", false
+		}
+		select {
+		case <-ctx.Done():
+			ready = true
+		case <-tick.C:
+		}
+		if ready {
+			break
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(s.dir, "cues-*.srt"))
+	var b strings.Builder
+	for _, f := range files {
+		if data, err := os.ReadFile(f); err == nil {
+			b.Write(data)
+			b.WriteString("\n\n")
+		}
+	}
+	return b.String(), true
+}
+
+// dropTee stops writing the subtitle out after a run that failed with it,
+// so the picture goes on without (the subtitle then comes another way).
+// False if there was none.
+func (s *hlsSession) dropTee() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.out.TeeSub == 0 || s.run == nil || !s.run.failed() {
+		return false
+	}
+	slog.Warn("subtitle could not be written out beside the stream; going on without", "file", logName(s.file), "err", s.run.err)
+	s.out.TeeSub = 0
 	s.run = nil
 	return true
 }
@@ -397,6 +476,12 @@ func (s *hlsSession) startLocked(n int) error {
 		args = append(args, "-segment_time", "100000")
 	}
 	args = append(args, filepath.Join(s.dir, "%d.ts"))
+	if s.out.TeeSub > 0 && s.out.Video.Burn == nil {
+		// The picked text subtitle, as the run reads past it: cues on the
+		// title's clock (-copyts), written out as they come.
+		args = append(args, "-map", "0:"+strconv.Itoa(s.out.TeeSub), "-c:s", "srt", "-flush_packets", "1", "-f", "srt",
+			filepath.Join(s.dir, "cues-"+strconv.Itoa(n)+".srt"))
+	}
 
 	// Segments of an earlier run may not line up with this one's.
 	old, _ := filepath.Glob(filepath.Join(s.dir, "*.ts"))

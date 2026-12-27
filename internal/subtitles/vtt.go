@@ -57,3 +57,42 @@ func vttClock(p []string) string {
 	ms, _ := strconv.Atoi((p[3] + "00")[:3])
 	return fmt.Sprintf("%02d:%s:%s.%03d", h, p[1], p[2], ms)
 }
+
+// VTTSegment is the cues of an SRT subtitle shown between from and to
+// (seconds on the title's clock) as one WebVTT segment of an HLS subtitle
+// rendition. HLS players place WebVTT on the video's MPEG-TS clock through
+// X-TIMESTAMP-MAP; the TS segments keep the title's clock with no offset
+// (-copyts, -muxdelay 0), so cue time t is MPEG-TS time t.
+func VTTSegment(srt string, from, to float64) string {
+	var b strings.Builder
+	b.WriteString("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n")
+	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(srt, "\ufeff"), "\r\n", "\n"), "\n")
+	seen := map[string]bool{} // cues written out by two runs of a stream
+	for i := 0; i < len(lines); i++ {
+		m := cueTime.FindStringSubmatch(lines[i])
+		if m == nil {
+			continue
+		}
+		start, end := seconds(m[1:5]), seconds(m[5:9])
+		var text []string
+		for i++; i < len(lines) && strings.TrimSpace(lines[i]) != ""; i++ {
+			text = append(text, vttText(strings.TrimSpace(lines[i])))
+		}
+		t := strings.Join(text, "\n")
+		key := fmt.Sprintf("%.3f|%.3f|%s", start, end, t)
+		if strings.TrimSpace(t) == "" || end <= from || start >= to || seen[key] {
+			continue
+		}
+		seen[key] = true
+		fmt.Fprintf(&b, "%s --> %s\n%s\n\n", vttClock(m[1:5]), vttClock(m[5:9]), t)
+	}
+	return b.String()
+}
+
+func seconds(p []string) float64 {
+	h, _ := strconv.Atoi(p[0])
+	mi, _ := strconv.Atoi(p[1])
+	s, _ := strconv.Atoi(p[2])
+	ms, _ := strconv.Atoi((p[3] + "00")[:3])
+	return float64(h*3600+mi*60+s) + float64(ms)/1000
+}

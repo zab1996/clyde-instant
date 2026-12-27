@@ -213,8 +213,12 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	// breaks gets a conversion, as from PMS; answering direct play would
 	// have it go on reading the original. Not direct playing, another
 	// release may fit the player better than converting this one (swap.go).
+	// With direct play only, an app allowed to direct play does, whatever
+	// its limits say, as before; one that is not may get a direct stream.
 	var p playPlan
-	if !s.conversionRefused(r, m) && (q.Get("directPlay") != "1" || s.plan(r, m).why != "") {
+	refused := s.conversionRefused(r, m)
+	keepDirect := s.directPlayOnly() && q.Get("directPlay") == "1"
+	if !refused && !keepDirect && (q.Get("directPlay") != "1" || s.plan(r, m).why != "") {
 		m, p = s.forClient(r, m)
 	}
 	direct := q.Get("directPlay") == "1" && p.why == ""
@@ -236,7 +240,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	video.Children = kept
-	media := s.withAudio(r.Context(), m, s.withSubChoice(r.Context(), m, mediaNode(m, s.tagOf(r.Context(), m), true, s.directPlayOnly())))
+	media := s.mediaFor(r.Context(), m, true)
 	media.Set("selected", true)
 	part := media.Children[0]
 	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)
@@ -264,7 +268,14 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	s.logPlay(r, m, string(mode), &p)
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
-	if !direct && s.conversionRefused(r, m) {
+	if !direct && (refused || s.planRefused(r, p)) {
+		if !refused {
+			why := p.why
+			if why == "" {
+				why = "the app cannot play the sound (" + p.audio.Codec + ")"
+			}
+			slog.Info("direct play only: refused a conversion", "title", m.DisplayTitle(), "why", why)
+		}
 		// What PMS answers when its transcoder is unavailable.
 		c.Set("generalDecisionCode", 2000).Set("generalDecisionText", "Neither direct play nor conversion is available.").
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
@@ -276,6 +287,22 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		c.Set("generalDecisionCode", 1000).Set("generalDecisionText", "Direct play OK.").
 			Set("directPlayDecisionCode", 1000).Set("directPlayDecisionText", "Direct play OK.")
 		part.Set("decision", "directplay")
+		// The picked subtitle's row says how it is delivered, as PMS 1.42
+		// does (Ether's capture): subtitles=none, the player draws it from
+		// the file (decision="ignore"); sidecar, Plex Web reads it from
+		// /subtitles/:/transcode/universal/start (location="sidecar-subs").
+		mode := strings.ToLower(q.Get("subtitles"))
+		for _, st := range part.Children {
+			if attr(st, "streamType") != 3 || attr(st, "selected") != true {
+				continue
+			}
+			switch mode {
+			case "none":
+				st.Set("decision", "ignore")
+			case "sidecar":
+				st.Set("location", "sidecar-subs")
+			}
+		}
 	} else {
 		c.Set("generalDecisionCode", 1001).Set("generalDecisionText", "Direct play not available; Conversion OK.").
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
@@ -298,7 +325,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		audio, as := p.out.Audio, p.audio
 		if audio.Convert {
-			media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+			media.Set("audioCodec", plexCodec(as.Codec)).Set("audioChannels", as.Channels)
 		}
 		vo := p.video
 		if p.why != "" {
@@ -310,6 +337,10 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		burning := p.out.Video.Burn != nil
 		inFile, textInFile := s.textSubInFile(r.Context(), m)
+		anyInFile, subInFile := s.subInFile(r.Context(), m)
+		if textInFile && !inFile.forced && protocol != "http" && !hasDownloaded(m, inFile.lang) {
+			s.startLanguage(m, inFile.lang) // ready when the player asks for the key
+		}
 		for _, st := range part.Children {
 			st.Set("decision", "copy")
 			if attr(st, "streamType") == 3 {
@@ -318,10 +349,19 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 					st.Set("decision", "burn")
 				case attr(st, "index") == nil:
 					st.Set("location", "sidecar") // fetched by its key, as PMS says
-				case textInFile && attr(st, "id") == inFile.id && protocol == "http":
+				case subInFile && attr(st, "id") == anyInFile.id && protocol == "http":
 					// Copied into the Matroska stream (startMatroska).
-					st.Set("location", "segments-av").Set("format", subFormat(inFile.codec))
-					st.Unset("index")
+					format := subFormat(plexCodec(anyInFile.codec))
+					if strings.EqualFold(anyInFile.codec, "mov_text") {
+						format = "srt" // converted on the way in (CopySubToSRT)
+					}
+					st.Set("location", "segments-av").Set("format", format)
+					if !isAndroid(r) {
+						// Plex for Android turns a missing index into -1,
+						// which its player takes as subtitles off (Ether
+						// #191); others keep the index off, as PMS does.
+						st.Unset("index")
+					}
 				case textInFile && attr(st, "id") == inFile.id:
 					// The file's own text track, as PMS gives it to HLS and
 					// DASH players (Plex for Roku): fetched by a key, which
@@ -332,7 +372,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if audio.Convert && attr(st, "streamType") == 2 && attr(st, "index") == as.Index {
-				st.Set("decision", "transcode").Set("codec", as.Codec).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
+				st.Set("decision", "transcode").Set("codec", plexCodec(as.Codec)).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
 			}
 			if p.why != "" && attr(st, "streamType") == 1 {
 				st.Set("decision", "transcode").Set("codec", "h264").Set("profile", "high").Set("width", vo.Width).
@@ -401,6 +441,10 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, p := s.forClient(r, m)
+	if s.planRefused(r, p) {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+		return
+	}
 	as := p.audio
 	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
@@ -446,8 +490,12 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
 	session := r.PathValue("session")
-	if r.PathValue("rep") == "base" {
+	switch r.PathValue("rep") {
+	case "base":
 		s.hlsPath(w, r, session, r.PathValue("seg"))
+		return
+	case "subs":
+		s.hlsSubPath(w, r, session, r.PathValue("seg"))
 		return
 	}
 	rep, err := strconv.Atoi(r.PathValue("rep"))
@@ -542,6 +590,10 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, p := s.forClient(r, m)
+	if s.planRefused(r, p) {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+		return
+	}
 	as := p.audio
 	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
@@ -552,6 +604,13 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHLS), audioOut(p.out.Audio), videoOut(p)
 	})
 	s.sessions.bindTranscode(r, session, m)
+	media, group := "", ""
+	if t, ok := s.textRendition(r, m, p, session); ok {
+		media, group = renditionTag(t, session, tokenQuery(r)), `,SUBTITLES="subs"`
+		if !t.external && stream.TeeableSubtitle(t.codec) {
+			p.out.TeeSub = t.st.Index
+		}
+	}
 	if err := s.HLS.Open(r.Context(), session, m.Source(), p.out, float64(m.Info().DurationMs)/1000); err != nil {
 		slog.Warn("hls open failed", "session", session, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -559,8 +618,8 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"\nsession/%s/base/index.m3u8%s\n",
-		bandwidthK(p, m)*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), url.PathEscape(session), tokenQuery(r))
+	_, _ = fmt.Fprintf(w, "#EXTM3U\n%s#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"%s\nsession/%s/base/index.m3u8%s\n",
+		media, bandwidthK(p, m)*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), group, url.PathEscape(session), tokenQuery(r))
 }
 
 // bandwidthK is the stream's bitrate as playlists announce it.

@@ -35,7 +35,25 @@ func Away(ctx context.Context) bool {
 // withClientClass records whether the request comes from a browser.
 func withClientClass(r *http.Request) *http.Request {
 	c := compat.ClassOf(plexParam(r, "X-Plex-Product"), plexParam(r, "X-Plex-Platform"))
-	return r.WithContext(context.WithValue(r.Context(), classKey{}, c))
+	ctx := context.WithValue(r.Context(), classKey{}, c)
+	return r.WithContext(context.WithValue(ctx, rokuKey{}, isRoku(r)))
+}
+
+type rokuKey struct{}
+
+// hidesImageSubs: with direct play only, picture subtitles (PGS, VobSub)
+// are not listed to players that cannot draw them themselves (Plex for
+// Roku, browsers): nothing could draw them in. Other apps draw them while
+// they direct play, as from PMS.
+func (s *Server) hidesImageSubs(ctx context.Context) bool {
+	return s.directPlayOnly() && !s.drawsImageSubs(ctx)
+}
+
+// drawsImageSubs: the player draws picture subtitles itself (not Plex for
+// Roku, not a browser).
+func (s *Server) drawsImageSubs(ctx context.Context) bool {
+	roku, _ := ctx.Value(rokuKey{}).(bool)
+	return !roku && ClientClass(ctx) != compat.Browser
 }
 
 // ClientClass is the kind of client a request (context) comes from.
@@ -71,22 +89,28 @@ func (s *Server) wrongForClient(ctx context.Context, m *catalog.Movie) bool {
 	return !ok
 }
 
-// browserRemux reports a browser request: with direct play only, browsers
-// alone may get a file repackaged (container only, nothing re-encoded).
+// browserRemux reports a browser request: with direct play only, a browser
+// gets a release it can play repackaged (container only, nothing
+// re-encoded, the sound converted when the owner allows that).
 func browserRemux(r *http.Request) bool { return ClientClass(r.Context()) == compat.Browser }
 
-// conversionRefused: direct play only refuses any repackaging, except for a
-// browser playing a file whose video and audio it decodes, where only the
-// container changes (and the sound, when the owner allows that).
+// conversionRefused: with direct play only, a browser is refused a file
+// whose video or sound it cannot decode. Apps are judged by their plan
+// (planRefused), once it is known.
 func (s *Server) conversionRefused(r *http.Request, m *catalog.Movie) bool {
-	if !s.directPlayOnly() {
+	if !s.directPlayOnly() || !browserRemux(r) {
 		return false
 	}
-	if browserRemux(r) {
-		ok, _ := compat.Playable(compat.Browser, m.Info(), s.audioTrack(r.Context(), m), s.convertBrowserAudio())
-		return !ok
-	}
-	return true
+	ok, _ := compat.Playable(compat.Browser, m.Info(), s.audioTrack(r.Context(), m), s.convertBrowserAudio())
+	return !ok
+}
+
+// planRefused: with direct play only an app may get a direct stream, the
+// file's own video and sound in another container (scumball: a server that
+// cannot convert, where the phone app only plays a direct stream), but
+// nothing re-encoded.
+func (s *Server) planRefused(r *http.Request, p playPlan) bool {
+	return s.directPlayOnly() && !browserRemux(r) && (p.why != "" || p.out.Audio.Convert)
 }
 
 // RequestContext is ctx as a request from viewer (plex.tv account id, 0

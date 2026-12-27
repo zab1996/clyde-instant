@@ -59,6 +59,20 @@ type Server struct {
 	// FetchSubtitles downloads the pending subtitles of m and waits for them
 	// (a player asked for one's file). Optional.
 	FetchSubtitles func(ctx context.Context, m *catalog.Movie)
+	// FetchSubtitleLanguage downloads a subtitle in one language (two-letter
+	// code) for m, even one the file carries, adds it to m's subtitles and
+	// reports whether m has one in that language now. Optional.
+	FetchSubtitleLanguage func(ctx context.Context, m *catalog.Movie, lang string) bool
+	// SearchSubtitles is Plex's subtitle search for m in one language;
+	// PickSubtitle downloads a result and adds it to m's subtitles.
+	// Optional: without them the search finds nothing.
+	SearchSubtitles func(ctx context.Context, m *catalog.Movie, lang string) []SubtitleOffer
+	PickSubtitle    func(ctx context.Context, m *catalog.Movie, id string) error
+	// UploadSubtitle saves a subtitle file the owner uploaded for m in a
+	// language; DeleteSubtitle removes a saved one (its Sidecar.Path).
+	// Both update m's subtitles. Optional.
+	UploadSubtitle func(ctx context.Context, m *catalog.Movie, lang, name string, data []byte) error
+	DeleteSubtitle func(ctx context.Context, m *catalog.Movie, path string) error
 	// ExtractSubtitle reads one of a file's own text subtitles out as SRT;
 	// nil uses ffmpeg (stream.ExtractSubtitle). Set by tests.
 	ExtractSubtitle func(ctx context.Context, file string, index int) ([]byte, error)
@@ -69,6 +83,10 @@ type Server struct {
 	// audio (a language code, "" unknown), or "" for none, per the subtitle
 	// settings. Optional.
 	SubtitleOn func(ctx context.Context, audio string) string
+	// ForcedSubtitles reports whether the file's own forced subtitle track
+	// in the audio's language is turned on when no subtitles are (the
+	// subtitle settings do not say never). Optional.
+	ForcedSubtitles func() bool
 	// SubtitleLanguages are the languages the subtitle settings want. The
 	// file's own subtitle tracks in other languages are not listed (MULTi
 	// releases carry twenty or more). Optional: nil lists them all.
@@ -127,10 +145,16 @@ type Server struct {
 	prepWG     sync.WaitGroup           // those, for tests to wait on
 	subChoices map[choiceKey]trackPick
 	audChoices map[choiceKey]trackPick
-	started    recent                   // titles PlayStarting ran for
-	playLogged recent                   // plays described in the log (playlog.go)
-	matroska   map[string]*matroskaRun  // running protocol=http streams by session (matroska.go)
-	embSubs    map[embSubKey]*embSubJob // the file's own subtitles read out (embeddedSubFile)
+	started    recent                         // titles PlayStarting ran for
+	playLogged recent                         // plays described in the log (playlog.go)
+	matroska   map[string]*matroskaRun        // running protocol=http streams by session (matroska.go)
+	embSubs    map[embSubKey]*embSubJob       // the file's own subtitles read out (embeddedSubFile)
+	langFetch  map[langFetchKey]chan struct{} // subtitle downloads for one language (startLanguage)
+	langMiss   map[langFetchKey]time.Time     // languages no provider had, when
+	offers     map[int]offerRef               // subtitle search results listed (subsearch.go)
+	offerSeq   int
+	subPicks   map[choiceKey]chan struct{} // picked search results downloading
+	hlsSubs    map[string]hlsSub           // HLS subtitle renditions by session (hlssubs.go)
 
 	sessions sessions
 	notifier notifier
@@ -222,11 +246,19 @@ func (s *Server) Handler() http.Handler {
 	get("/:/progress", s.progress)
 	mux.HandleFunc("PUT /actions/removeFromContinueWatching", s.removeFromContinue)
 	get("/library/metadata/{id}/allLeaves", s.allLeaves)
+	get("/library/metadata/{id}/subtitles", s.subtitleSearch)
+	mux.HandleFunc("PUT /library/metadata/{id}/subtitles", s.subtitlePick)
+	mux.HandleFunc("POST /library/metadata/{id}/subtitles", s.subtitleUpload)
+	mux.HandleFunc("DELETE /library/streams/{id}", s.deleteSubtitle)
 	get("/hubs/home/tvrow/{row}", s.tvRowItems)
 	get("/photo/:/transcode", s.photoTranscode)
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)
 	get("/library/streams/{id}", s.sidecarFile)
+	// Apps PUT a stream's settings (offset, forced); PMS accepts them
+	// without changing the track, as Ether does. A 404 showed an error.
+	mux.HandleFunc("PUT /library/streams/{id}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	get("/subtitles/:/transcode/universal/start", s.subtitleScript)
+	get("/video/:/transcode/universal/subtitles", s.subtitleScript)
 	mux.HandleFunc("PUT /library/parts/{id}", s.selectStreams)
 	get("/hubs", s.homeHubs)
 	get("/hubs/sections/{id}", s.sectionHubs)

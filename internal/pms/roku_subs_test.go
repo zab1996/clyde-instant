@@ -69,10 +69,6 @@ func TestRokuFileSubtitle(t *testing.T) {
 	if !strings.Contains(l, `location="segments-av"`) || strings.Contains(l, "key=") {
 		t.Errorf("http row: %s", l)
 	}
-	s.DirectPlayOnly = func() bool { return true } // answered without starting ffmpeg
-	if rec := get(s, "/video/:/transcode/universal/start.mkv?path=%2Flibrary%2Fmetadata%2F1", "t", roku...); rec.Code != 403 {
-		t.Errorf("start.mkv: %d, want this server's direct-play-only refusal", rec.Code)
-	}
 	args := strings.Join(stream.MatroskaArgs("http://x/a.mkv", stream.Output{CopySub: 2}, 0, false), " ")
 	if !strings.Contains(args, "-map 0:2 -c:s copy") {
 		t.Errorf("matroska args: %s", args)

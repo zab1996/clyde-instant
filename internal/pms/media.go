@@ -80,7 +80,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 		v.Set("art", imageURL(m, "art"))
 	}
 
-	v.Add(s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.directPlayOnly()))))
+	v.Add(s.mediaFor(ctx, m, detail))
 	if hasImage(m, "thumb") {
 		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
 	}
@@ -140,7 +140,7 @@ func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 	}
 	media.Set("bitrate", mi.BitrateK).Set("container", mi.Container)
 	if vs := mi.Video(); vs != nil {
-		media.Set("width", vs.Width).Set("height", vs.Height).Set("videoCodec", vs.Codec).
+		media.Set("width", vs.Width).Set("height", vs.Height).Set("videoCodec", plexCodec(vs.Codec)).
 			Set("videoResolution", resolutionLabel(vs.Width, vs.Height)).Set("videoFrameRate", frameRateLabel(vs.FrameRate)).
 			Set("aspectRatio", aspect(vs.Width, vs.Height))
 		if vs.Profile != "" {
@@ -148,7 +148,7 @@ func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 		}
 	}
 	if as := mi.Audio(); as != nil {
-		media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+		media.Set("audioCodec", plexCodec(as.Codec)).Set("audioChannels", as.Channels)
 	}
 	part := N("Part", "Part", A("id", m.ID), A("key", partKey(m, tag)), A("duration", mi.DurationMs),
 		A("file", partFileName(m, mi)), A("size", mi.Size), A("container", mi.Container))
@@ -224,7 +224,7 @@ func sidecarNode(m *catalog.Movie, k int, sc catalog.Sidecar) *Node {
 }
 
 func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {
-	n := N("Stream", "Stream", A("id", id), A("streamType", st.Type), A("codec", st.Codec), A("index", st.Index))
+	n := N("Stream", "Stream", A("id", id), A("streamType", st.Type), A("codec", plexCodec(st.Codec)), A("index", st.Index))
 	name := languageName(st.Language)
 	if st.Language != "" && st.Language != "und" {
 		n.Set("languageCode", st.Language).Set("language", name)
@@ -263,7 +263,33 @@ func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {
 		n.Set("channels", st.Channels).Set("samplingRate", st.SampleRate).Set("selected", selected).
 			Set("displayTitle", title).Set("extendedDisplayTitle", title)
 	case 3:
-		n.Set("displayTitle", orUnknown(name)).Set("extendedDisplayTitle", orUnknown(name))
+		// As PMS names them: "English (SRT)", "English SDH (SRT)",
+		// "English (PGS Forced)"; the track's own name leads the long one.
+		hi, forced := subFlags(st)
+		label := orUnknown(name)
+		if hi {
+			label += " SDH"
+		}
+		format := strings.ToUpper(plexCodec(st.Codec))
+		if forced {
+			format += " Forced"
+		}
+		title := label + " (" + format + ")"
+		extended := title
+		if st.Title != "" {
+			extended = st.Title + " (" + orUnknown(name) + " " + format + ")"
+			n.Set("title", st.Title)
+		}
+		n.Set("displayTitle", title).Set("extendedDisplayTitle", extended)
+		if forced {
+			n.Set("forced", true)
+		}
+		if hi {
+			n.Set("hearingImpaired", true)
+		}
+		if st.Default {
+			n.Set("default", true)
+		}
 	}
 	return n
 }
@@ -389,4 +415,37 @@ func partFileName(m *catalog.Movie, mi *catalog.MediaInfo) string {
 		return filepath.Base(m.File)
 	}
 	return fmt.Sprintf("%s (%d).%s", m.Title, m.Year, mi.Container)
+}
+
+// mediaFor is m's Media as the viewer gets it: their sound track and
+// subtitle on, once a subtitle they picked from the search is downloaded.
+func (s *Server) mediaFor(ctx context.Context, m *catalog.Movie, detail bool) *Node {
+	s.waitSubPick(ctx, m)
+	return s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.hidesImageSubs(ctx))))
+}
+
+// plexCodec is the name PMS gives a codec ffprobe names codec: the apps
+// decide from it what they can play themselves. Plex for Roku did not know
+// "subrip" (PMS says "srt") and asked for a direct stream when one of the
+// file's own subtitles was picked.
+func plexCodec(codec string) string {
+	c := strings.ToLower(codec)
+	if strings.HasPrefix(c, "pcm_") && c != "pcm_bluray" {
+		return "pcm"
+	}
+	switch c {
+	case "subrip":
+		return "srt"
+	case "hdmv_pgs_subtitle", "pgssub":
+		return "pgs"
+	case "dvd_subtitle", "dvdsub":
+		return "vobsub"
+	case "dvb_subtitle":
+		return "dvb_subtitle"
+	case "webvtt":
+		return "vtt"
+	case "dts":
+		return "dca"
+	}
+	return c
 }

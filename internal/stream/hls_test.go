@@ -84,3 +84,29 @@ func TestLogsHideTokens(t *testing.T) {
 		t.Errorf("ffmpeg message: %s", got)
 	}
 }
+
+// A subtitle the run cannot write out (here: asked to make SRT of the sound
+// track) must not take the picture down: the run is retried without it, and
+// Cues says there are none.
+func TestHLSGoesOnWithoutAFailedSubtitle(t *testing.T) {
+	clip := testClip(t)
+	h, err := NewHLS(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	ctx := context.Background()
+	if err := h.Open(ctx, "s1", clip, Output{TeeSub: 1}, 30); err != nil {
+		t.Fatal(err)
+	}
+	path, err := h.Segment(ctx, "s1", 0)
+	if err != nil {
+		t.Fatalf("segment with a failing subtitle output: %v", err)
+	}
+	if got := videoStart(t, path); got > 0.1 {
+		t.Errorf("segment 0 starts at %.3f", got)
+	}
+	if _, ok := h.Cues(ctx, "s1", 0); ok {
+		t.Error("cues offered after the subtitle output was dropped")
+	}
+}

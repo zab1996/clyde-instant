@@ -107,6 +107,20 @@ in the recorded Plex fixtures (testdata), which are kept byte-for-byte.
   setting; browsers (which cannot play MKV) get Plex's cannot-convert
   message. Clyde Instant never re-encodes in either mode.
 
+## 2026-12-26: direct stream under Direct play only; subtitles as PMS and Ether
+- Direct play only no longer refuses an app's direct stream (owner's call
+  after scumball: a server that cannot convert, a phone app that plays only
+  a direct stream). Video and sound are copied; anything that would need
+  re-encoding is still refused. An app allowed to direct play does, as
+  before; quality choices are not followed.
+- Track codecs are given by PMS's names (srt, pgs, vobsub, vtt, dca, pcm):
+  apps decide from them what they draw themselves.
+- The file's own text tracks: a subtitle in the language is downloaded
+  (seconds) before the track is read out of the file (all of it); slow
+  answers are kept open with blank lines (Ether #191). Apple and Android HLS
+  players get the picked text subtitle as a WebVTT rendition (Ether #618).
+- Plex's subtitle search (GET/PUT /library/metadata/{id}/subtitles).
+
 ## Open
 - Debrid client: StremThru `store/` vs decypharr providers (Phase 0 trial).
 - go-ptt parity with parsett 1.7.0 (golden tests).

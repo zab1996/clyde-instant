@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -119,13 +120,21 @@ func TestImageSubtitlesHiddenWithDirectPlayOnly(t *testing.T) {
 	s.Catalog = remoteMKV()
 	s.Resolve = func(context.Context, *catalog.Movie) error { return nil }
 	body := open(s, "Plex+for+Windows", "Windows").Body.String()
-	if !strings.Contains(body, "hdmv_pgs_subtitle") {
+	if !strings.Contains(body, `codec="pgs"`) {
 		t.Fatal("PGS should be listed when conversion is allowed")
 	}
 	s.DirectPlayOnly = func() bool { return true }
+	// Apps that direct play draw PGS themselves; Plex for Roku and
+	// browsers cannot, and nothing could draw them in.
 	body = open(s, "Plex+for+Windows", "Windows").Body.String()
-	if strings.Contains(body, "hdmv_pgs_subtitle") || !strings.Contains(body, `codec="subrip"`) {
-		t.Fatalf("direct play only: PGS must be hidden, SRT kept:\n%s", body)
+	if !strings.Contains(body, `codec="pgs"`) {
+		t.Fatalf("direct play only: an app should still see PGS:\n%s", body)
+	}
+	for _, c := range [][2]string{{"Plex+for+Roku", "Roku"}, {"Plex+Web", "Chrome"}} {
+		body = open(s, c[0], c[1]).Body.String()
+		if strings.Contains(body, `codec="pgs"`) || !strings.Contains(body, `codec="srt"`) {
+			t.Fatalf("direct play only, %s: PGS must be hidden, SRT kept:\n%s", c[0], body)
+		}
 	}
 }
 
@@ -152,8 +161,20 @@ func TestBrowsersMayBeRepackagedOnly(t *testing.T) {
 	if body := decide(s, "Plex+Web", "Firefox"); !strings.Contains(body, `generalDecisionCode="1001"`) || strings.Contains(body, `decision="transcode"`) && !strings.Contains(body, `decision="copy"`) {
 		t.Fatalf("browser, h264/aac mkv: want a copy-only conversion:\n%s", body)
 	}
-	if body := decide(s, "Plex+for+Windows", "Windows"); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
-		t.Fatalf("app: direct play only must refuse:\n%s", body)
+	// scumball: a server that cannot convert, the phone app plays only a
+	// direct stream. Repackaged, nothing re-encoded.
+	if body := decide(s, "Plex+for+Windows", "Windows"); !strings.Contains(body, `generalDecisionCode="1001"`) || strings.Contains(body, `decision="transcode" codec`) {
+		t.Fatalf("app: direct play only should allow a direct stream:\n%s", body)
+	}
+	// An app that cannot play the video is refused, not converted.
+	req := httptest.NewRequest("GET", "/video/:/transcode/universal/decision?path=%2Flibrary%2Fmetadata%2F1&directPlay=0&directStream=1&protocol=hls"+
+		"&X-Plex-Product=Plex+for+Windows&X-Plex-Platform=Windows&X-Plex-Client-Profile-Extra="+
+		url.QueryEscape("add-limitation(scope=videoCodec&scopeName=h264&type=upperBound&name=video.height&value=720)"), nil)
+	req.Header.Set("X-Plex-Token", "t")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if body := rec.Body.String(); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
+		t.Fatalf("app over its limit: direct play only must refuse:\n%s", body)
 	}
 	info.Streams[1].Codec = "eac3"
 	m.SetStream(m.StreamURL(), &info)
@@ -200,8 +221,9 @@ func TestSoundIsConvertedForBrowsersOnly(t *testing.T) {
 			t.Errorf("the sound must become AAC: %s", l)
 		}
 	}
-	if body := decide(s, "Plex+for+Windows", "Windows"); !strings.Contains(body, `transcodeDecisionCode="4005"`) {
-		t.Errorf("an app must not get a conversion:\n%s", body)
+	body = decide(s, "Plex+for+Windows", "Windows")
+	if strings.Contains(body, `audioCodec="aac"`) || !strings.Contains(body, `generalDecisionCode="1001"`) {
+		t.Errorf("an app gets a direct stream with its sound as it is:\n%s", body)
 	}
 }
 

@@ -16,10 +16,18 @@ import (
 type Output struct {
 	Audio Audio
 	Video Video
-	// CopySub is one of the file's own text subtitles (its stream index)
+	// CopySub is one of the file's own subtitles, text or picture (its stream index)
 	// copied into a Matroska stream, for an app that shows it from there
 	// (Plex for Roku). 0 copies none: index 0 is never a subtitle.
 	CopySub int
+	// CopySubToSRT converts CopySub to SRT instead of copying it: MP4's
+	// mov_text cannot go into Matroska as it is.
+	CopySubToSRT bool
+	// TeeSub is one of the file's own text subtitles (its stream index)
+	// an HLS session also writes out as SRT while it makes the segments, on
+	// the same clock, for players that take the subtitle as a rendition in
+	// the stream (HLS.Cues). 0 writes none.
+	TeeSub int
 }
 
 // Video says how the picture is written: copied (the zero value) or
@@ -420,4 +428,15 @@ func firstLine(out, key string) string {
 		return strings.TrimSpace(line)
 	}
 	return ""
+}
+
+// TeeableSubtitle reports a text subtitle codec ffmpeg turns into SRT. Only
+// these are written out beside HLS segments: a track it cannot convert
+// would fail the whole run, picture and all.
+func TeeableSubtitle(codec string) bool {
+	switch strings.ToLower(codec) {
+	case "subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text":
+		return true
+	}
+	return false
 }

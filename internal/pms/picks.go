@@ -43,6 +43,12 @@ var (
 	hiTrack     = regexp.MustCompile(`(?i)\b(sdh|hi|cc|hoh)\b|hearing`)
 )
 
+// subFlags reports a subtitle track for the hearing impaired (SDH) and a
+// forced one, as the file flags it or its name says.
+func subFlags(st catalog.Stream) (hi, forced bool) {
+	return st.HearingImpaired || hiTrack.MatchString(st.Title), st.Forced || forcedTrack.MatchString(st.Title)
+}
+
 // listsSubLanguage reports whether the file's own subtitle tracks in code
 // are listed: those in a language the settings want, and those that do not
 // say their language.
@@ -64,7 +70,7 @@ func (s *Server) listsSubLanguage(code string) bool {
 
 // subTracks are the subtitles listed for m, as mediaNode and
 // dropUnlistedSubs leave them; all also gives the ones not listed.
-func (s *Server) subTracks(m *catalog.Movie, all bool) []subTrack {
+func (s *Server) subTracks(ctx context.Context, m *catalog.Movie, all bool) []subTrack {
 	var out []subTrack
 	if mi := m.Info(); mi != nil && !mi.Placeholder {
 		for i := range mi.Streams {
@@ -72,11 +78,12 @@ func (s *Server) subTracks(m *catalog.Movie, all bool) []subTrack {
 			if st.Type != 3 {
 				continue
 			}
-			if !all && ((s.directPlayOnly() && compat.ImageSubtitle(st.Codec)) || !s.listsSubLanguage(st.Language)) {
+			if !all && ((s.hidesImageSubs(ctx) && compat.ImageSubtitle(st.Codec)) || !s.listsSubLanguage(st.Language)) {
 				continue
 			}
+			hi, forced := subFlags(*st)
 			out = append(out, subTrack{id: childID(m, i+1), lang: st.Language, st: st, codec: st.Codec, title: st.Title,
-				hi: hiTrack.MatchString(st.Title), forced: forcedTrack.MatchString(st.Title)})
+				hi: hi, forced: forced})
 		}
 	}
 	for k, sc := range m.Sidecars() {
@@ -100,11 +107,11 @@ func sameLanguage(a, b string) bool {
 }
 
 // subPick describes subtitle stream id of m (0: off).
-func (s *Server) subPick(m *catalog.Movie, id int) (trackPick, bool) {
+func (s *Server) subPick(ctx context.Context, m *catalog.Movie, id int) (trackPick, bool) {
 	if id == 0 {
 		return trackPick{off: true}, true
 	}
-	for _, t := range s.subTracks(m, true) {
+	for _, t := range s.subTracks(ctx, m, true) {
 		if t.id == id {
 			return trackPick{lang: t.lang, external: t.external, hi: t.hi, forced: t.forced, codec: t.codec, title: t.title}, true
 		}
@@ -115,9 +122,9 @@ func (s *Server) subPick(m *catalog.Movie, id int) (trackPick, bool) {
 // matchSub finds the listed subtitle of m that best matches p: same
 // language and forced or not; then downloaded or the file's own, SDH,
 // format and name as picked.
-func (s *Server) matchSub(m *catalog.Movie, p trackPick) (subTrack, bool) {
+func (s *Server) matchSub(ctx context.Context, m *catalog.Movie, p trackPick) (subTrack, bool) {
 	best, bestScore := subTrack{}, -1
-	for _, t := range s.subTracks(m, false) {
+	for _, t := range s.subTracks(ctx, m, false) {
 		if !sameLanguage(t.lang, p.lang) || t.forced != p.forced {
 			continue
 		}
@@ -197,12 +204,12 @@ func (s *Server) chosenSub(ctx context.Context, m *catalog.Movie) (subTrack, boo
 		if p.off {
 			return subTrack{}, false
 		}
-		if t, ok := s.matchSub(m, p); ok {
+		if t, ok := s.matchSub(ctx, m, p); ok {
 			return t, true
 		}
 		// Not in this release: as if nothing was picked.
 	}
-	tracks := s.subTracks(m, false)
+	tracks := s.subTracks(ctx, m, false)
 	scs := m.Sidecars()
 	for _, t := range tracks {
 		if t.external && scs[t.k].Selected {
@@ -227,6 +234,20 @@ func (s *Server) embeddedSub(ctx context.Context, m *catalog.Movie, tracks []sub
 	}
 	want := s.SubtitleOn(ctx, audio)
 	if want == "" {
+		// No subtitles for this audio: the file's "forced" track in the
+		// audio's language still is, for the lines in other languages
+		// (signs, foreign dialogue), as PMS turns it on.
+		if s.ForcedSubtitles == nil || !s.ForcedSubtitles() || audio == "" || audio == "und" {
+			return subTrack{}, false
+		}
+		for _, t := range tracks {
+			// A picture one only for players that draw it themselves: for
+			// Plex for Roku or a browser it would mean converting the
+			// whole film to draw a few signs in.
+			if !t.external && t.forced && sameLanguage(t.lang, audio) && (!compat.ImageSubtitle(t.codec) || s.drawsImageSubs(ctx)) {
+				return t, true
+			}
+		}
 		return subTrack{}, false
 	}
 	for _, t := range tracks {

@@ -130,3 +130,17 @@ func pgsBox(w, h, x, y, bw, bh int, at ...float64) []byte {
 	}
 	return out
 }
+
+// MP4's mov_text cannot be copied into Matroska; odd text codecs are not
+// written out beside HLS segments.
+func TestSubtitleCodecsForStreams(t *testing.T) {
+	args := strings.Join(MatroskaArgs("f.mp4", Output{CopySub: 2, CopySubToSRT: true}, 0, false), " ")
+	if !strings.Contains(args, "-map 0:2 -c:s srt") {
+		t.Errorf("%s", args)
+	}
+	for c, want := range map[string]bool{"subrip": true, "ass": true, "mov_text": true, "hdmv_pgs_subtitle": false, "eia_608": false, "hdmv_text_subtitle": false} {
+		if TeeableSubtitle(c) != want {
+			t.Errorf("%s: %v", c, !want)
+		}
+	}
+}
