@@ -277,32 +277,98 @@ func (s *Service) download(ctx context.Context, c config.Subtitles, q Query, l l
 			break
 		}
 		tried++
-		raw, err := cand.fetch(ctx)
+		if cand.Lang.Code1 == "" {
+			cand.Lang = l
+		}
+		sc, err := s.take(ctx, q, found, cand)
 		if errors.Is(err, errQuota) {
 			tried-- // not this subtitle's fault: try the next provider's
-			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
-			continue
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
+			errs = append(errs, err)
 			continue
 		}
-		srt, err := normalize(raw, l.Code1, found.Season, found.Episode)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", cand.Provider, err))
-			continue
-		}
-		sc := Sidecar{Lang: l, Provider: cand.Provider, Release: cand.Release, For: q.Release, HI: cand.HI, At: time.Now()}
-		if err := s.save(q, &sc, srt); err != nil {
-			return nil, err
-		}
-		slog.Info("subtitle downloaded", "title", q.Title, "episode", episodeLabel(found), "lang", l.Code1, "provider", cand.Provider, "subtitle", cand.Release, "for", q.Release)
-		return &sc, nil
+		return sc, nil
 	}
 	if len(cands) == 0 {
 		return nil, nil
 	}
 	return nil, errors.Join(errs...)
+}
+
+// take downloads one candidate found searching with found (q's numbering
+// that found it) and saves it as q's subtitle in its language.
+func (s *Service) take(ctx context.Context, q, found Query, cand Candidate) (*Sidecar, error) {
+	raw, err := cand.fetch(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", cand.Provider, err)
+	}
+	srt, err := normalize(raw, cand.Lang.Code1, found.Season, found.Episode)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", cand.Provider, err)
+	}
+	sc := Sidecar{Lang: cand.Lang, Provider: cand.Provider, Release: cand.Release, For: q.Release, HI: cand.HI, At: time.Now()}
+	if err := s.save(q, &sc, srt); err != nil {
+		return nil, err
+	}
+	slog.Info("subtitle downloaded", "title", q.Title, "episode", episodeLabel(found), "lang", cand.Lang.Code1, "provider", cand.Provider, "subtitle", cand.Release, "for", q.Release)
+	return &sc, nil
+}
+
+// FetchLanguage downloads a subtitle in one language for q, whatever the
+// wanted languages and the file's own tracks are: a player picked the
+// file's own track in that language, which it cannot be given in time
+// (reading it out of a remote file means reading all of it). A subtitle
+// already saved for this release is returned without a download; nil
+// when no provider has one.
+func (s *Service) FetchLanguage(ctx context.Context, q Query, code string) (*Sidecar, error) {
+	l, ok := lang.Find(code)
+	c := s.Settings()
+	if !ok || !c.AnyProvider() || q.IMDbID == "" && q.TVDBID == 0 {
+		return nil, nil
+	}
+	for _, h := range s.Cached(q) {
+		if h.Lang.Code1 == l.Code1 && h.For == q.Release {
+			return &h, nil
+		}
+	}
+	return s.download(ctx, c, q, l)
+}
+
+// Offer is a subtitle a viewer may pick from Plex's subtitle search.
+type Offer struct {
+	Candidate
+	found Query // the numbering that found it
+}
+
+// Offers searches one language for Plex's subtitle search: the ranked
+// subtitles that can be downloaded now. Searches are shared with Play's.
+func (s *Service) Offers(ctx context.Context, q Query, code string) []Offer {
+	l, ok := lang.Find(code)
+	c := s.Settings()
+	if !ok || !c.AnyProvider() || q.IMDbID == "" && q.TVDBID == 0 {
+		return nil
+	}
+	found, cands := s.searchOrders(ctx, c, q, l)
+	var out []Offer
+	for _, cand := range cands {
+		if cand.available() {
+			if cand.Lang.Code1 == "" {
+				cand.Lang = l
+			}
+			out = append(out, Offer{Candidate: cand, found: found})
+		}
+	}
+	return out
+}
+
+// Take downloads an offer the viewer picked; it replaces the subtitle in
+// its language saved for this release.
+func (s *Service) Take(ctx context.Context, q Query, o Offer) (*Sidecar, error) {
+	if o.fetch == nil {
+		return nil, errors.New("not a subtitle search result")
+	}
+	return s.take(ctx, q, o.found, o.Candidate)
 }
 
 // --- storage ---------------------------------------------------------------

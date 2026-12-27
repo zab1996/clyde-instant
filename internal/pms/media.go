@@ -80,7 +80,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 		v.Set("art", imageURL(m, "art"))
 	}
 
-	v.Add(s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.directPlayOnly()))))
+	v.Add(s.mediaFor(ctx, m, detail))
 	if hasImage(m, "thumb") {
 		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
 	}
@@ -389,4 +389,11 @@ func partFileName(m *catalog.Movie, mi *catalog.MediaInfo) string {
 		return filepath.Base(m.File)
 	}
 	return fmt.Sprintf("%s (%d).%s", m.Title, m.Year, mi.Container)
+}
+
+// mediaFor is m's Media as the viewer gets it: their sound track and
+// subtitle on, once a subtitle they picked from the search is downloaded.
+func (s *Server) mediaFor(ctx context.Context, m *catalog.Movie, detail bool) *Node {
+	s.waitSubPick(ctx, m)
+	return s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.directPlayOnly())))
 }

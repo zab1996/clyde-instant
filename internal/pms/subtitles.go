@@ -12,6 +12,7 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/compat"
+	"github.com/zab1996/clyde-instant/internal/lang"
 	"github.com/zab1996/clyde-instant/internal/stream"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
@@ -269,6 +270,20 @@ func (s *Server) embeddedSubFile(w http.ResponseWriter, r *http.Request, id int,
 		writeSubtitle(w, r, data, ext)
 		return
 	}
+	// Reading the track out of a remote file means reading all of it, far
+	// longer than a player waits (Stormy, 0.1.3: the Roku gave up and
+	// showed nothing). A downloaded subtitle in its language takes seconds;
+	// the decision already started it (startLanguage).
+	fctx, cancel := context.WithTimeout(r.Context(), langFetchWait)
+	select {
+	case <-s.startLanguage(m, t.lang):
+	case <-fctx.Done():
+	}
+	cancel()
+	if data, ok := s.downloadedLike(r.Context(), m, t); ok {
+		writeSubtitle(w, r, data, ext)
+		return
+	}
 	data, err := s.readEmbeddedSub(r.Context(), m, t)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -281,6 +296,63 @@ func (s *Server) embeddedSubFile(w http.ResponseWriter, r *http.Request, id int,
 		return
 	}
 	writeSubtitle(w, r, data, ext)
+}
+
+// langFetchWait bounds how long a request for one of the file's own tracks
+// waits for a subtitle in its language to download.
+const langFetchWait = 10 * time.Second
+
+type langFetchKey struct {
+	m    *catalog.Movie
+	lang string
+}
+
+// startLanguage downloads a subtitle in code's language for m (even though
+// the file has the language), once at a time; the channel closes when it
+// is done. Closed at once when there is nothing to download with.
+func (s *Server) startLanguage(m *catalog.Movie, code string) <-chan struct{} {
+	l, ok := lang.Find(code)
+	if s.FetchSubtitleLanguage == nil || !ok {
+		done := make(chan struct{})
+		close(done)
+		return done
+	}
+	key := langFetchKey{m, l.Code1}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if done, running := s.langFetch[key]; running {
+		return done
+	}
+	if s.langFetch == nil {
+		s.langFetch = map[langFetchKey]chan struct{}{}
+	}
+	done := make(chan struct{})
+	s.langFetch[key] = done
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			delete(s.langFetch, key)
+			s.mu.Unlock()
+			close(done)
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		start := time.Now()
+		got := s.FetchSubtitleLanguage(ctx, m, l.Code1)
+		slog.Info("subtitle for the file's own track", "title", m.DisplayTitle(), "lang", l.Code1, "downloaded", got,
+			"took", time.Since(start).Round(time.Millisecond))
+	}()
+	return done
+}
+
+// hasDownloaded reports a downloaded (not pending) subtitle of m in lang.
+func hasDownloaded(m *catalog.Movie, code string) bool {
+	for _, sc := range m.Sidecars() {
+		if !sc.Pending && sameLanguage(sc.Language, code) {
+			return true
+		}
+	}
+	return false
 }
 
 // downloadedLike is a downloaded subtitle in t's language, SDH as t when

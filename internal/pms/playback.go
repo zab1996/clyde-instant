@@ -236,7 +236,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	video.Children = kept
-	media := s.withAudio(r.Context(), m, s.withSubChoice(r.Context(), m, mediaNode(m, s.tagOf(r.Context(), m), true, s.directPlayOnly())))
+	media := s.mediaFor(r.Context(), m, true)
 	media.Set("selected", true)
 	part := media.Children[0]
 	part.Set("selected", true).Set("bitrate", m.Info().BitrateK)
@@ -310,6 +310,9 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		burning := p.out.Video.Burn != nil
 		inFile, textInFile := s.textSubInFile(r.Context(), m)
+		if textInFile && protocol != "http" && !hasDownloaded(m, inFile.lang) {
+			s.startLanguage(m, inFile.lang) // ready when the player asks for the key
+		}
 		for _, st := range part.Children {
 			st.Set("decision", "copy")
 			if attr(st, "streamType") == 3 {

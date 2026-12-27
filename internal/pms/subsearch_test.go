@@ -1,0 +1,130 @@
+package pms
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
+)
+
+var rokuHeaders = []string{"X-Plex-Product", "Plex for Roku", "X-Plex-Platform", "Roku"}
+
+// Stormy, 0.1.3: the file's own English tracks still showed nothing on the
+// Roku. Reading one out of a remote file means reading all of it, which
+// took longer than the Roku waits. A subtitle in its language is downloaded
+// instead, started by the decision, and given for the track's key.
+func TestRokuFileSubtitleDownloadsLanguage(t *testing.T) {
+	s := testServer()
+	s.DirectPlayOnly = func() bool { return false } // Roku direct streams (HLS) need it off
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	m.SetStream("http://x/a.mkv", releaseInfo("eng"))
+	s.Catalog = catalog.New(m)
+	s.ExtractSubtitle = func(context.Context, string, int) ([]byte, error) {
+		t.Error("whole file read though a subtitle could be downloaded")
+		return nil, nil
+	}
+	path := filepath.Join(t.TempDir(), "en.srt")
+	asked := make(chan string, 4)
+	s.FetchSubtitleLanguage = func(_ context.Context, got *catalog.Movie, code string) bool {
+		asked <- code
+		os.WriteFile(path, []byte("1\n00:00:01,000 --> 00:00:02,500\nDownloaded\n"), 0o644)
+		got.SetSidecars([]catalog.Sidecar{{Language: "en", Code2: "eng", Name: "English", Path: path}})
+		return true
+	}
+	if rec := put(s, fmt.Sprintf("/library/parts/1?subtitleStreamID=%d", childID(m, 3)), "t", rokuHeaders...); rec.Code != 200 {
+		t.Fatalf("pick: %d", rec.Code)
+	}
+	get(s, "/video/:/transcode/universal/decision?path=%2Flibrary%2Fmetadata%2F1&protocol=hls&directPlay=0&directStream=1&subtitles=auto&session=x", "t", rokuHeaders...)
+	select {
+	case code := <-asked:
+		if code != "en" {
+			t.Errorf("asked for %q", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the decision did not start a download")
+	}
+	rec := get(s, "/library/streams/103?format=webvtt", "t", rokuHeaders...)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Downloaded") {
+		t.Errorf("%d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// Find Subs on Plex for Roku: GET /library/metadata/{id}/subtitles was a
+// 404 and the app showed an error. It lists the search's results; a PUT
+// of one's key downloads it and turns it on.
+func TestSubtitleSearchAndPick(t *testing.T) {
+	s := testServer()
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	m.SetStream("http://x/a.mkv", releaseInfo("eng"))
+	s.Catalog = catalog.New(m)
+	s.SearchSubtitles = func(_ context.Context, _ *catalog.Movie, code string) []SubtitleOffer {
+		if code != "en" {
+			t.Errorf("searched %q", code)
+		}
+		return []SubtitleOffer{
+			{ID: "a", Provider: "SubDL", Release: "Film.2020.SDH", Language: "en", HI: true, Score: 80},
+			{ID: "b", Provider: "Gestdown", Release: "Film.2020.1080p.WEB", Language: "en", Score: 90},
+		}
+	}
+	path := filepath.Join(t.TempDir(), "en.srt")
+	picked := make(chan string, 1)
+	s.PickSubtitle = func(_ context.Context, got *catalog.Movie, id string) error {
+		time.Sleep(50 * time.Millisecond) // still downloading when the app asks again
+		os.WriteFile(path, []byte("1\n00:00:01,000 --> 00:00:02,500\nPicked\n"), 0o644)
+		got.SetSidecars([]catalog.Sidecar{{Language: "en", Code2: "eng", Name: "English", Provider: "Gestdown", Path: path}})
+		picked <- id
+		return nil
+	}
+	rec := get(s, "/library/metadata/1/subtitles?hearingImpaired=0&language=en&title=Film.mkv", "t", rokuHeaders...)
+	body := rec.Body.String()
+	if rec.Code != 200 {
+		t.Fatalf("search: %d", rec.Code)
+	}
+	rows := streamTags(body)
+	if len(rows) != 2 || !strings.Contains(rows[0], `providerTitle="Gestdown"`) {
+		t.Fatalf("not SDH first (hearingImpaired=0):\n%s", body)
+	}
+	key := regexp.MustCompile(`key="([^"]+)"`).FindStringSubmatch(rows[0])
+	if key == nil {
+		t.Fatalf("no key: %s", rows[0])
+	}
+	if rec := put(s, "/library/metadata/1/subtitles?key="+key[1], "t", rokuHeaders...); rec.Code != 200 || rec.Header().Get("X-Plex-Activity") == "" {
+		t.Fatalf("pick: %d %v", rec.Code, rec.Header())
+	}
+	// Asked again at once: the answer waits for the download and has it on.
+	body = get(s, "/library/metadata/1", "t", rokuHeaders...).Body.String()
+	if id := <-picked; id != "b" {
+		t.Errorf("picked %q", id)
+	}
+	on := ""
+	for _, l := range streamTags(body) {
+		if strings.Contains(l, `selected="1"`) {
+			on = l
+		}
+	}
+	if !strings.Contains(on, "SRT External") {
+		t.Errorf("picked subtitle not on: %q\n%s", on, body)
+	}
+	// Another viewer's key, or an unknown one, picks nothing.
+	if rec := put(s, "/library/metadata/1/subtitles?key=/library/streams/12345", "t", rokuHeaders...); rec.Code != 404 {
+		t.Errorf("unknown key: %d", rec.Code)
+	}
+}
+
+// Without a subtitle provider set up, the search is an empty list, not an
+// error.
+func TestSubtitleSearchNothing(t *testing.T) {
+	s := testServer()
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	s.Catalog = catalog.New(m)
+	rec := get(s, "/library/metadata/1/subtitles?language=en", "t", rokuHeaders...)
+	if rec.Code != 200 || len(streamTags(rec.Body.String())) != 0 {
+		t.Errorf("%d %s", rec.Code, rec.Body.String())
+	}
+}

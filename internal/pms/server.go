@@ -59,6 +59,15 @@ type Server struct {
 	// FetchSubtitles downloads the pending subtitles of m and waits for them
 	// (a player asked for one's file). Optional.
 	FetchSubtitles func(ctx context.Context, m *catalog.Movie)
+	// FetchSubtitleLanguage downloads a subtitle in one language (two-letter
+	// code) for m, even one the file carries, adds it to m's subtitles and
+	// reports whether m has one in that language now. Optional.
+	FetchSubtitleLanguage func(ctx context.Context, m *catalog.Movie, lang string) bool
+	// SearchSubtitles is Plex's subtitle search for m in one language;
+	// PickSubtitle downloads a result and adds it to m's subtitles.
+	// Optional: without them the search finds nothing.
+	SearchSubtitles func(ctx context.Context, m *catalog.Movie, lang string) []SubtitleOffer
+	PickSubtitle    func(ctx context.Context, m *catalog.Movie, id string) error
 	// ExtractSubtitle reads one of a file's own text subtitles out as SRT;
 	// nil uses ffmpeg (stream.ExtractSubtitle). Set by tests.
 	ExtractSubtitle func(ctx context.Context, file string, index int) ([]byte, error)
@@ -127,10 +136,14 @@ type Server struct {
 	prepWG     sync.WaitGroup           // those, for tests to wait on
 	subChoices map[choiceKey]trackPick
 	audChoices map[choiceKey]trackPick
-	started    recent                   // titles PlayStarting ran for
-	playLogged recent                   // plays described in the log (playlog.go)
-	matroska   map[string]*matroskaRun  // running protocol=http streams by session (matroska.go)
-	embSubs    map[embSubKey]*embSubJob // the file's own subtitles read out (embeddedSubFile)
+	started    recent                         // titles PlayStarting ran for
+	playLogged recent                         // plays described in the log (playlog.go)
+	matroska   map[string]*matroskaRun        // running protocol=http streams by session (matroska.go)
+	embSubs    map[embSubKey]*embSubJob       // the file's own subtitles read out (embeddedSubFile)
+	langFetch  map[langFetchKey]chan struct{} // subtitle downloads for one language (fetchLanguage)
+	offers     map[int]offerRef               // subtitle search results listed (subsearch.go)
+	offerSeq   int
+	subPicks   map[choiceKey]chan struct{} // picked search results downloading
 
 	sessions sessions
 	notifier notifier
@@ -222,6 +235,8 @@ func (s *Server) Handler() http.Handler {
 	get("/:/progress", s.progress)
 	mux.HandleFunc("PUT /actions/removeFromContinueWatching", s.removeFromContinue)
 	get("/library/metadata/{id}/allLeaves", s.allLeaves)
+	get("/library/metadata/{id}/subtitles", s.subtitleSearch)
+	mux.HandleFunc("PUT /library/metadata/{id}/subtitles", s.subtitlePick)
 	get("/hubs/home/tvrow/{row}", s.tvRowItems)
 	get("/photo/:/transcode", s.photoTranscode)
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/zab1996/clyde-instant/internal/compat"
 	"github.com/zab1996/clyde-instant/internal/config"
 	"github.com/zab1996/clyde-instant/internal/lang"
+	"github.com/zab1996/clyde-instant/internal/pms"
 	"github.com/zab1996/clyde-instant/internal/subtitles"
 )
 
@@ -30,10 +33,12 @@ type subtitleHooks struct {
 	mu        sync.Mutex
 	inflight  map[*catalog.Movie]chan struct{} // downloads
 	searching map[*catalog.Movie]chan struct{} // searches after resolving
+	offers    map[string]storedOffer           // Plex subtitle search results
+	offerSeq  int
 }
 
 func newSubtitleHooks(od *onDemand) *subtitleHooks {
-	return &subtitleHooks{od: od, inflight: map[*catalog.Movie]chan struct{}{}, searching: map[*catalog.Movie]chan struct{}{},
+	return &subtitleHooks{od: od, inflight: map[*catalog.Movie]chan struct{}{}, searching: map[*catalog.Movie]chan struct{}{}, offers: map[string]storedOffer{},
 		svc: &subtitles.Service{Dir: filepath.Join(od.dataDir, "subtitles"), Settings: func() config.Subtitles { return od.cfg.Get().Subs }}}
 }
 
@@ -254,4 +259,74 @@ func (h *subtitleHooks) subtitleOn(_ context.Context, audio string) string {
 // languages are the subtitle languages the settings want.
 func (h *subtitleHooks) languages() []string {
 	return append([]string(nil), h.od.cfg.Get().Subs.Languages...)
+}
+
+// refresh lists m's saved subtitles again, with what the last search found
+// still pending.
+func (h *subtitleHooks) refresh(q subtitles.Query, m *catalog.Movie) {
+	h.apply(m, withPending(h.svc.Cached(q), h.svc.Found(q, embedded(m, h.od.cfg.Get().Playback.DirectPlayOnly))))
+}
+
+// fetchLanguage downloads a subtitle in one language for m though the file
+// has that language: a player picked the file's own track, which it cannot
+// get in time (pms.Server.FetchSubtitleLanguage).
+func (h *subtitleHooks) fetchLanguage(ctx context.Context, m *catalog.Movie, code string) bool {
+	q := h.query(ctx, m)
+	sc, err := h.svc.FetchLanguage(ctx, q, code)
+	if err != nil {
+		slog.Warn("subtitles", "title", m.Title, "lang", code, "err", err)
+	}
+	if sc == nil {
+		return false
+	}
+	h.refresh(q, m)
+	return true
+}
+
+// offerLife is how long a search result can still be picked.
+const offerLife = time.Hour
+
+type storedOffer struct {
+	m     *catalog.Movie
+	q     subtitles.Query
+	offer subtitles.Offer
+	at    time.Time
+}
+
+// searchSubtitles is Plex's subtitle search (pms.Server.SearchSubtitles).
+func (h *subtitleHooks) searchSubtitles(ctx context.Context, m *catalog.Movie, code string) []pms.SubtitleOffer {
+	q := h.query(ctx, m)
+	offers := h.svc.Offers(ctx, q, code)
+	out := make([]pms.SubtitleOffer, 0, len(offers))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for id, o := range h.offers {
+		if time.Since(o.at) > offerLife {
+			delete(h.offers, id)
+		}
+	}
+	for _, o := range offers {
+		h.offerSeq++
+		id := strconv.Itoa(h.offerSeq)
+		h.offers[id] = storedOffer{m: m, q: q, offer: o, at: time.Now()}
+		out = append(out, pms.SubtitleOffer{ID: id, Provider: o.Provider, Release: o.Release, Language: o.Lang.Code1,
+			HI: o.HI, Forced: o.Forced, Score: o.Score})
+	}
+	return out
+}
+
+// pickSubtitle downloads a search result the viewer picked
+// (pms.Server.PickSubtitle).
+func (h *subtitleHooks) pickSubtitle(ctx context.Context, m *catalog.Movie, id string) error {
+	h.mu.Lock()
+	o, ok := h.offers[id]
+	h.mu.Unlock()
+	if !ok || o.m.ID != m.ID {
+		return errors.New("search result no longer known")
+	}
+	if _, err := h.svc.Take(ctx, o.q, o.offer); err != nil {
+		return err
+	}
+	h.refresh(o.q, m)
+	return nil
 }
