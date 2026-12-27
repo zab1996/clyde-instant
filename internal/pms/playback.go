@@ -321,6 +321,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		burning := p.out.Video.Burn != nil
 		inFile, textInFile := s.textSubInFile(r.Context(), m)
+		anyInFile, subInFile := s.subInFile(r.Context(), m)
 		if textInFile && protocol != "http" && !hasDownloaded(m, inFile.lang) {
 			s.startLanguage(m, inFile.lang) // ready when the player asks for the key
 		}
@@ -332,9 +333,9 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 					st.Set("decision", "burn")
 				case attr(st, "index") == nil:
 					st.Set("location", "sidecar") // fetched by its key, as PMS says
-				case textInFile && attr(st, "id") == inFile.id && protocol == "http":
+				case subInFile && attr(st, "id") == anyInFile.id && protocol == "http":
 					// Copied into the Matroska stream (startMatroska).
-					st.Set("location", "segments-av").Set("format", subFormat(inFile.codec))
+					st.Set("location", "segments-av").Set("format", subFormat(plexCodec(anyInFile.codec)))
 					st.Unset("index")
 				case textInFile && attr(st, "id") == inFile.id:
 					// The file's own text track, as PMS gives it to HLS and

@@ -421,7 +421,7 @@ func partFileName(m *catalog.Movie, mi *catalog.MediaInfo) string {
 // subtitle on, once a subtitle they picked from the search is downloaded.
 func (s *Server) mediaFor(ctx context.Context, m *catalog.Movie, detail bool) *Node {
 	s.waitSubPick(ctx, m)
-	return s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.directPlayOnly())))
+	return s.withAudio(ctx, m, s.withSubChoice(ctx, m, mediaNode(m, s.tagOf(ctx, m), detail, s.hidesImageSubs(ctx))))
 }
 
 // plexCodec is the name PMS gives a codec ffprobe names codec: the apps

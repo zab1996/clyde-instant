@@ -124,9 +124,17 @@ func TestImageSubtitlesHiddenWithDirectPlayOnly(t *testing.T) {
 		t.Fatal("PGS should be listed when conversion is allowed")
 	}
 	s.DirectPlayOnly = func() bool { return true }
+	// Apps that direct play draw PGS themselves; Plex for Roku and
+	// browsers cannot, and nothing could draw them in.
 	body = open(s, "Plex+for+Windows", "Windows").Body.String()
-	if strings.Contains(body, `codec="pgs"`) || !strings.Contains(body, `codec="srt"`) {
-		t.Fatalf("direct play only: PGS must be hidden, SRT kept:\n%s", body)
+	if !strings.Contains(body, `codec="pgs"`) {
+		t.Fatalf("direct play only: an app should still see PGS:\n%s", body)
+	}
+	for _, c := range [][2]string{{"Plex+for+Roku", "Roku"}, {"Plex+Web", "Chrome"}} {
+		body = open(s, c[0], c[1]).Body.String()
+		if strings.Contains(body, `codec="pgs"`) || !strings.Contains(body, `codec="srt"`) {
+			t.Fatalf("direct play only, %s: PGS must be hidden, SRT kept:\n%s", c[0], body)
+		}
 	}
 }
 

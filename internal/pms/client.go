@@ -35,7 +35,19 @@ func Away(ctx context.Context) bool {
 // withClientClass records whether the request comes from a browser.
 func withClientClass(r *http.Request) *http.Request {
 	c := compat.ClassOf(plexParam(r, "X-Plex-Product"), plexParam(r, "X-Plex-Platform"))
-	return r.WithContext(context.WithValue(r.Context(), classKey{}, c))
+	ctx := context.WithValue(r.Context(), classKey{}, c)
+	return r.WithContext(context.WithValue(ctx, rokuKey{}, isRoku(r)))
+}
+
+type rokuKey struct{}
+
+// hidesImageSubs: with direct play only, picture subtitles (PGS, VobSub)
+// are not listed to players that cannot draw them themselves (Plex for
+// Roku, browsers): nothing could draw them in. Other apps draw them while
+// they direct play, as from PMS.
+func (s *Server) hidesImageSubs(ctx context.Context) bool {
+	roku, _ := ctx.Value(rokuKey{}).(bool)
+	return s.directPlayOnly() && (roku || ClientClass(ctx) == compat.Browser)
 }
 
 // ClientClass is the kind of client a request (context) comes from.

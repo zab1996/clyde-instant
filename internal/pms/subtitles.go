@@ -53,7 +53,7 @@ func (s *Server) selectStreams(w http.ResponseWriter, r *http.Request) {
 		}
 		(*choices)[choiceKey{viewer(r.Context()), m.ID}] = p
 	}
-	remember("subtitleStreamID", &s.subChoices, func(id int) (trackPick, bool) { return s.subPick(m, id) })
+	remember("subtitleStreamID", &s.subChoices, func(id int) (trackPick, bool) { return s.subPick(r.Context(), m, id) })
 	remember("audioStreamID", &s.audChoices, func(id int) (trackPick, bool) { return audioPick(m, id) })
 	w.WriteHeader(http.StatusOK)
 }
@@ -167,7 +167,7 @@ func (s *Server) burnFor(r *http.Request, m *catalog.Movie) *stream.Burn {
 	}
 	if !t.external {
 		found := false
-		for _, d := range s.subTracks(m, false) {
+		for _, d := range s.subTracks(ctx, m, false) {
 			if d.external && sameLanguage(d.lang, t.lang) {
 				t, found = d, true
 				break
@@ -202,6 +202,16 @@ func (s *Server) burnFor(r *http.Request, m *catalog.Movie) *stream.Burn {
 func (s *Server) textSubInFile(ctx context.Context, m *catalog.Movie) (subTrack, bool) {
 	t, on := s.chosenSub(ctx, m)
 	if !on || t.external || t.st == nil || compat.ImageSubtitle(t.codec) {
+		return subTrack{}, false
+	}
+	return t, true
+}
+
+// subInFile is the subtitle that plays for the viewer when it is one of the
+// file's own tracks, text or picture.
+func (s *Server) subInFile(ctx context.Context, m *catalog.Movie) (subTrack, bool) {
+	t, on := s.chosenSub(ctx, m)
+	if !on || t.external || t.st == nil {
 		return subTrack{}, false
 	}
 	return t, true
@@ -256,7 +266,7 @@ func (s *Server) embeddedSubFile(w http.ResponseWriter, r *http.Request, id int,
 	}
 	var t subTrack
 	found := false
-	for _, c := range s.subTracks(m, true) {
+	for _, c := range s.subTracks(r.Context(), m, true) {
 		if !c.external && c.id%100 == id%100 {
 			t, found = c, true
 			break
