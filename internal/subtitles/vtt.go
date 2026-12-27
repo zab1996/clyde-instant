@@ -67,6 +67,7 @@ func VTTSegment(srt string, from, to float64) string {
 	var b strings.Builder
 	b.WriteString("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n")
 	lines := strings.Split(strings.ReplaceAll(strings.TrimPrefix(srt, "\ufeff"), "\r\n", "\n"), "\n")
+	seen := map[string]bool{} // cues written out by two runs of a stream
 	for i := 0; i < len(lines); i++ {
 		m := cueTime.FindStringSubmatch(lines[i])
 		if m == nil {
@@ -78,9 +79,11 @@ func VTTSegment(srt string, from, to float64) string {
 			text = append(text, vttText(strings.TrimSpace(lines[i])))
 		}
 		t := strings.Join(text, "\n")
-		if strings.TrimSpace(t) == "" || end <= from || start >= to {
+		key := fmt.Sprintf("%.3f|%.3f|%s", start, end, t)
+		if strings.TrimSpace(t) == "" || end <= from || start >= to || seen[key] {
 			continue
 		}
+		seen[key] = true
 		fmt.Fprintf(&b, "%s --> %s\n%s\n\n", vttClock(m[1:5]), vttClock(m[5:9]), t)
 	}
 	return b.String()

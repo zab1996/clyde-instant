@@ -20,6 +20,11 @@ type Output struct {
 	// copied into a Matroska stream, for an app that shows it from there
 	// (Plex for Roku). 0 copies none: index 0 is never a subtitle.
 	CopySub int
+	// TeeSub is one of the file's own text subtitles (its stream index)
+	// an HLS session also writes out as SRT while it makes the segments, on
+	// the same clock, for players that take the subtitle as a rendition in
+	// the stream (HLS.Cues). 0 writes none.
+	TeeSub int
 }
 
 // Video says how the picture is written: copied (the zero value) or

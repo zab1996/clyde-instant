@@ -86,6 +86,7 @@ func TestAppleTVSubtitleRendition(t *testing.T) {
 			last = i
 		}
 	}
+	call("GET", "/video/:/transcode/universal/session/tv1/base/0.ts") // players fetch picture and subtitles side by side
 	first := call("GET", "/video/:/transcode/universal/session/tv1/subs/0.vtt").Body.String()
 	late := call("GET", "/video/:/transcode/universal/session/tv1/subs/"+strconv.Itoa(last)+".vtt").Body.String()
 	if !strings.Contains(first, "Early line") || strings.Contains(first, "Late line") || !strings.Contains(late, "Late line") ||

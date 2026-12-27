@@ -326,6 +326,61 @@ func (s *hlsSession) softwareDecode() bool {
 	return true
 }
 
+// cuesUncoveredWait is how long Cues waits for a run that will make the
+// segment asked for.
+var cuesUncoveredWait = 5 * time.Second
+
+// Cues are the subtitle cues (SRT) the session's runs wrote out so far
+// (Output.TeeSub), once segment n is made or ctx ends; false when the
+// session writes none. Runs started at different points overlap: a cue
+// can come more than once.
+func (h *HLS) Cues(ctx context.Context, id string, n int) (string, bool) {
+	h.mu.Lock()
+	s := h.sessions[id]
+	h.mu.Unlock()
+	if s == nil || s.out.TeeSub == 0 || s.out.Video.Burn != nil {
+		return "", false
+	}
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	uncovered := time.Now()
+	for {
+		s.mu.Lock()
+		ready := s.closed || exists(s.path(n+1)) || n == len(s.segs)-1 && exists(s.path(n)) ||
+			s.run != nil && n >= s.low && s.run.finished()
+		// A run that will reach n soon: the player asks for the picture
+		// alongside. None for a while: the caller gets the subtitle
+		// another way.
+		covered := s.run != nil && n >= s.low && n <= s.producedLocked()+restartAhead
+		s.mu.Unlock()
+		if ready {
+			break
+		}
+		if covered {
+			uncovered = time.Now()
+		} else if time.Since(uncovered) > cuesUncoveredWait {
+			return "", false
+		}
+		select {
+		case <-ctx.Done():
+			ready = true
+		case <-tick.C:
+		}
+		if ready {
+			break
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(s.dir, "cues-*.srt"))
+	var b strings.Builder
+	for _, f := range files {
+		if data, err := os.ReadFile(f); err == nil {
+			b.Write(data)
+			b.WriteString("\n\n")
+		}
+	}
+	return b.String(), true
+}
+
 // Touch keeps a session alive while its viewer has paused.
 func (h *HLS) Touch(id string) {
 	h.mu.Lock()
@@ -397,6 +452,12 @@ func (s *hlsSession) startLocked(n int) error {
 		args = append(args, "-segment_time", "100000")
 	}
 	args = append(args, filepath.Join(s.dir, "%d.ts"))
+	if s.out.TeeSub > 0 && s.out.Video.Burn == nil {
+		// The picked text subtitle, as the run reads past it: cues on the
+		// title's clock (-copyts), written out as they come.
+		args = append(args, "-map", "0:"+strconv.Itoa(s.out.TeeSub), "-c:s", "srt", "-flush_packets", "1", "-f", "srt",
+			filepath.Join(s.dir, "cues-"+strconv.Itoa(n)+".srt"))
+	}
 
 	// Segments of an earlier run may not line up with this one's.
 	old, _ := filepath.Glob(filepath.Join(s.dir, "*.ts"))

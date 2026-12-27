@@ -600,14 +600,17 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHLS), audioOut(p.out.Audio), videoOut(p)
 	})
 	s.sessions.bindTranscode(r, session, m)
+	media, group := "", ""
+	if t, ok := s.textRendition(r, m, p, session); ok {
+		media, group = renditionTag(t, session, tokenQuery(r)), `,SUBTITLES="subs"`
+		if !t.external {
+			p.out.TeeSub = t.st.Index
+		}
+	}
 	if err := s.HLS.Open(r.Context(), session, m.Source(), p.out, float64(m.Info().DurationMs)/1000); err != nil {
 		slog.Warn("hls open failed", "session", session, "err", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	media, group := "", ""
-	if t, ok := s.textRendition(r, m, p, session); ok {
-		media, group = renditionTag(t, session, tokenQuery(r)), `,SUBTITLES="subs"`
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-cache")

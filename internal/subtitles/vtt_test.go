@@ -20,6 +20,10 @@ func TestVTTSegment(t *testing.T) {
 	if got != want {
 		t.Errorf("got %q", got)
 	}
+	// Two runs of a stream wrote the same cue: once.
+	if s := VTTSegment(srt+"\n\n1\n00:00:05,500 --> 00:00:07,000\nTwo\n", 4, 10); strings.Count(s, "Two") != 1 {
+		t.Errorf("got %q", s)
+	}
 	// A cue running across the cut is in both segments.
 	if s := VTTSegment(srt, 0, 6); !strings.Contains(s, "One") || !strings.Contains(s, "Two") {
 		t.Errorf("got %q", s)

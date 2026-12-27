@@ -22,7 +22,8 @@ import (
 // rendition in the HLS stream itself, not from a sidecar key (Ether #618:
 // FireTV listed the track selected and no cues ever came). The picked text
 // subtitle, downloaded or the file's own, is offered as one, cut along the
-// video's segments.
+// video's segments. The file's own track is written out by the segmenter
+// itself as it reads past it (stream.Output.TeeSub, as Ether tees it).
 
 // hlsSub is the subtitle a session's rendition carries.
 type hlsSub struct {
@@ -54,9 +55,6 @@ func (s *Server) textRendition(r *http.Request, m *catalog.Movie, p playPlan, se
 	t, on := s.chosenSub(r.Context(), m)
 	if !on || (!t.external && (t.st == nil || compat.ImageSubtitle(t.codec))) {
 		return subTrack{}, false
-	}
-	if !t.external && !hasDownloaded(m, t.lang) {
-		s.startLanguage(m, t.lang) // ready by the first subtitle segment
 	}
 	s.mu.Lock()
 	if s.hlsSubs == nil || len(s.hlsSubs) >= maxHLSSubs {
@@ -109,7 +107,14 @@ func (s *Server) hlsSubPath(w http.ResponseWriter, r *http.Request, session, nam
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), hlsSubSegmentWait)
 	defer cancel()
-	srt, err := s.subData(ctx, hs.m, hs.t)
+	var srt []byte
+	if cues, ok := s.HLS.Cues(ctx, session, n); ok {
+		// The file's own track, from the stream as it is made: no download,
+		// no second read of the file.
+		srt = []byte(cues)
+	} else {
+		srt, err = s.subData(ctx, hs.m, hs.t)
+	}
 	if err != nil {
 		slog.Info("subtitle segment sent empty: subtitle not ready", "title", hs.m.DisplayTitle(), "lang", hs.t.lang, "segment", n, "err", err)
 	}
