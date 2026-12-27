@@ -256,6 +256,10 @@ func (h *subtitleHooks) subtitleOn(_ context.Context, audio string) string {
 	return ""
 }
 
+// forcedSubtitles: forced tracks are turned on unless the settings say
+// subtitles never are.
+func (h *subtitleHooks) forcedSubtitles() bool { return h.od.cfg.Get().Subs.Select != "never" }
+
 // languages are the subtitle languages the settings want.
 func (h *subtitleHooks) languages() []string {
 	return append([]string(nil), h.od.cfg.Get().Subs.Languages...)

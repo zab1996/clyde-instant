@@ -167,3 +167,33 @@ func TestFileSubtitleKeptOpen(t *testing.T) {
 		t.Errorf("Plex Web: %d %q", rec.Code, rec.Body.String())
 	}
 }
+
+// English audio, subtitles only for other languages: the file's forced
+// English track (signs, foreign lines) is still turned on, as PMS does,
+// and the Android row of a Matroska stream keeps its index (#191).
+func TestForcedTrackOnAndAndroidIndex(t *testing.T) {
+	s := testServer()
+	s.DirectPlayOnly = func() bool { return false }
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	mi := releaseInfo("eng", "eng")
+	mi.Streams[3].Forced = true
+	m.SetStream("http://x/a.mkv", mi)
+	s.Catalog = catalog.New(m)
+	s.SubtitleOn = func(context.Context, string) string { return "" }
+	forced := true
+	s.ForcedSubtitles = func() bool { return forced }
+	if got := selectedLang(get(s, "/library/metadata/1", "t").Body.String()); got != "eng" {
+		t.Fatalf("forced English not on: %q", got)
+	}
+	android := []string{"X-Plex-Product", "Plex for Android (TV)", "X-Plex-Platform", "Android"}
+	body := get(s, "/video/:/transcode/universal/decision?path=%2Flibrary%2Fmetadata%2F1&protocol=http&directPlay=0&directStream=1&session=a", "t", android...).Body.String()
+	for _, l := range streamTags(body) {
+		if strings.Contains(l, `selected="1"`) && (!strings.Contains(l, `index="3"`) || !strings.Contains(l, `location="segments-av"`)) {
+			t.Errorf("android row: %s", l)
+		}
+	}
+	forced = false
+	if got := selectedLang(get(s, "/library/metadata/1", "t").Body.String()); got != "" {
+		t.Errorf("subtitles never: %q on", got)
+	}
+}

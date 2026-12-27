@@ -234,6 +234,17 @@ func (s *Server) embeddedSub(ctx context.Context, m *catalog.Movie, tracks []sub
 	}
 	want := s.SubtitleOn(ctx, audio)
 	if want == "" {
+		// No subtitles for this audio: the file's "forced" track in the
+		// audio's language still is, for the lines in other languages
+		// (signs, foreign dialogue), as PMS turns it on.
+		if s.ForcedSubtitles == nil || !s.ForcedSubtitles() || audio == "" || audio == "und" {
+			return subTrack{}, false
+		}
+		for _, t := range tracks {
+			if !t.external && t.forced && sameLanguage(t.lang, audio) {
+				return t, true
+			}
+		}
 		return subTrack{}, false
 	}
 	for _, t := range tracks {

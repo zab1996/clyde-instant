@@ -352,7 +352,12 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 				case subInFile && attr(st, "id") == anyInFile.id && protocol == "http":
 					// Copied into the Matroska stream (startMatroska).
 					st.Set("location", "segments-av").Set("format", subFormat(plexCodec(anyInFile.codec)))
-					st.Unset("index")
+					if !isAndroid(r) {
+						// Plex for Android turns a missing index into -1,
+						// which its player takes as subtitles off (Ether
+						// #191); others keep the index off, as PMS does.
+						st.Unset("index")
+					}
 				case textInFile && attr(st, "id") == inFile.id:
 					// The file's own text track, as PMS gives it to HLS and
 					// DASH players (Plex for Roku): fetched by a key, which

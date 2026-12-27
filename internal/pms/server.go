@@ -78,6 +78,10 @@ type Server struct {
 	// audio (a language code, "" unknown), or "" for none, per the subtitle
 	// settings. Optional.
 	SubtitleOn func(ctx context.Context, audio string) string
+	// ForcedSubtitles reports whether the file's own forced subtitle track
+	// in the audio's language is turned on when no subtitles are (the
+	// subtitle settings do not say never). Optional.
+	ForcedSubtitles func() bool
 	// SubtitleLanguages are the languages the subtitle settings want. The
 	// file's own subtitle tracks in other languages are not listed (MULTi
 	// releases carry twenty or more). Optional: nil lists them all.
@@ -242,6 +246,9 @@ func (s *Server) Handler() http.Handler {
 	get("/photo/:/transcode", s.photoTranscode)
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)
 	get("/library/streams/{id}", s.sidecarFile)
+	// Apps PUT a stream's settings (offset, forced); PMS accepts them
+	// without changing the track, as Ether does. A 404 showed an error.
+	mux.HandleFunc("PUT /library/streams/{id}", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	get("/subtitles/:/transcode/universal/start", s.subtitleScript)
 	get("/video/:/transcode/universal/subtitles", s.subtitleScript)
 	mux.HandleFunc("PUT /library/parts/{id}", s.selectStreams)
