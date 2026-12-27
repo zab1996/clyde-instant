@@ -213,8 +213,12 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	// breaks gets a conversion, as from PMS; answering direct play would
 	// have it go on reading the original. Not direct playing, another
 	// release may fit the player better than converting this one (swap.go).
+	// With direct play only, an app allowed to direct play does, whatever
+	// its limits say, as before; one that is not may get a direct stream.
 	var p playPlan
-	if !s.conversionRefused(r, m) && (q.Get("directPlay") != "1" || s.plan(r, m).why != "") {
+	refused := s.conversionRefused(r, m)
+	keepDirect := s.directPlayOnly() && q.Get("directPlay") == "1"
+	if !refused && !keepDirect && (q.Get("directPlay") != "1" || s.plan(r, m).why != "") {
 		m, p = s.forClient(r, m)
 	}
 	direct := q.Get("directPlay") == "1" && p.why == ""
@@ -264,7 +268,14 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 	s.logPlay(r, m, string(mode), &p)
 	s.sessions.touch(r, m, func(ss *Session) { ss.Mode = mode })
 
-	if !direct && s.conversionRefused(r, m) {
+	if !direct && (refused || s.planRefused(r, p)) {
+		if !refused {
+			why := p.why
+			if why == "" {
+				why = "the app cannot play the sound (" + p.audio.Codec + ")"
+			}
+			slog.Info("direct play only: refused a conversion", "title", m.DisplayTitle(), "why", why)
+		}
 		// What PMS answers when its transcoder is unavailable.
 		c.Set("generalDecisionCode", 2000).Set("generalDecisionText", "Neither direct play nor conversion is available.").
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
@@ -404,6 +415,10 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, p := s.forClient(r, m)
+	if s.planRefused(r, p) {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+		return
+	}
 	as := p.audio
 	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)
@@ -545,6 +560,10 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, p := s.forClient(r, m)
+	if s.planRefused(r, p) {
+		http.Error(w, "this server is set to direct play only", http.StatusForbidden)
+		return
+	}
 	as := p.audio
 	if m.Info().Video() == nil || as == nil {
 		http.Error(w, "item needs one video and one audio stream", http.StatusUnprocessableEntity)

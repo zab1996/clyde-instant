@@ -203,9 +203,9 @@ func TestBurnPlan(t *testing.T) {
 	if b := p.out.Video.Burn; b == nil || b.File != "" || b.Stream != 3 {
 		t.Errorf("Roku PGS: why=%q burn=%+v", p.why, b)
 	}
-	// Direct play only: never converted.
+	// Direct play only: never converted (the plan is refused).
 	s.DirectPlayOnly = func() bool { return true }
-	if p := plan("protocol=hls&directPlay=0&directStream=1&subtitles=burn", false); p.why != "" {
+	if p := plan("protocol=hls&directPlay=0&directStream=1&subtitles=burn", false); p.why != "" && !s.planRefused(httptest.NewRequest("GET", "/", nil), p) {
 		t.Errorf("direct play only converted: %q", p.why)
 	}
 }

@@ -120,8 +120,9 @@ type playPlan struct {
 }
 
 // plan decides, from what the client asked for, what is copied and what is
-// converted. With Direct play only on, nothing is converted except a
-// browser's sound, as before.
+// converted. With Direct play only on, a browser's plan is a copy (its sound
+// aside); an app's says what would need converting, which is then refused
+// (planRefused), and quality choices are not followed.
 func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 	audio, as := s.sound(r.Context(), m)
 	p := playPlan{out: stream.Output{Audio: audio}, audio: as}
@@ -130,7 +131,8 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 		return p
 	}
 	p.video = *vs
-	if s.directPlayOnly() {
+	dpo := s.directPlayOnly()
+	if dpo && ClientClass(r.Context()) == compat.Browser {
 		return p
 	}
 	q := r.URL.Query()
@@ -173,6 +175,9 @@ func (s *Server) plan(r *http.Request, m *catalog.Movie) playPlan {
 		p.why = "the app cannot play " + vs.Codec
 	case limited(prof.limits, vs) != "":
 		p.why = limited(prof.limits, vs)
+	case dpo:
+		// Direct play only: a quality the viewer picked does not convert;
+		// they get the original, as from a server that cannot convert.
 	case reqH > 0 && (vs.Height > reqH+8 || vs.Width > reqW+8):
 		p.why = fmt.Sprintf("the app asked for %dx%d", reqW, reqH)
 	case compat.OverBitrate(float64(srcK), float64(maxK)):
