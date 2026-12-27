@@ -43,6 +43,12 @@ var (
 	hiTrack     = regexp.MustCompile(`(?i)\b(sdh|hi|cc|hoh)\b|hearing`)
 )
 
+// subFlags reports a subtitle track for the hearing impaired (SDH) and a
+// forced one, as the file flags it or its name says.
+func subFlags(st catalog.Stream) (hi, forced bool) {
+	return st.HearingImpaired || hiTrack.MatchString(st.Title), st.Forced || forcedTrack.MatchString(st.Title)
+}
+
 // listsSubLanguage reports whether the file's own subtitle tracks in code
 // are listed: those in a language the settings want, and those that do not
 // say their language.
@@ -75,8 +81,9 @@ func (s *Server) subTracks(m *catalog.Movie, all bool) []subTrack {
 			if !all && ((s.directPlayOnly() && compat.ImageSubtitle(st.Codec)) || !s.listsSubLanguage(st.Language)) {
 				continue
 			}
+			hi, forced := subFlags(*st)
 			out = append(out, subTrack{id: childID(m, i+1), lang: st.Language, st: st, codec: st.Codec, title: st.Title,
-				hi: hiTrack.MatchString(st.Title), forced: forcedTrack.MatchString(st.Title)})
+				hi: hi, forced: forced})
 		}
 	}
 	for k, sc := range m.Sidecars() {

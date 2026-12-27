@@ -63,7 +63,7 @@ func (s *Server) withAudio(ctx context.Context, m *catalog.Movie, media *Node) *
 	if as == nil || m.Info().Placeholder { // nothing is claimed before the file is known
 		return media
 	}
-	media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+	media.Set("audioCodec", plexCodec(as.Codec)).Set("audioChannels", as.Channels)
 	for _, part := range media.Children {
 		for _, st := range part.Children {
 			if attr(st, "streamType") == 2 {

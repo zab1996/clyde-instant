@@ -39,8 +39,11 @@ func TestStreamTitlesReadWell(t *testing.T) {
 		{catalog.Stream{Type: 1, Codec: "h264", Width: 1920, Height: 800}, "1080p (H.264)"},
 		{catalog.Stream{Type: 1, Codec: "mpeg4", Width: 320, Height: 240}, "SD (MPEG4)"},
 		{catalog.Stream{Type: 2, Codec: "ac3", Language: "ita", Channels: 6}, "Italian (AC3 5.1)"},
-		{catalog.Stream{Type: 3, Codec: "subrip", Language: "por"}, "Portuguese"},
-		{catalog.Stream{Type: 3, Codec: "subrip"}, "Unknown"},
+		// As PMS: the format, SDH and forced; the apps decide from codec.
+		{catalog.Stream{Type: 3, Codec: "subrip", Language: "por"}, "Portuguese (SRT)"},
+		{catalog.Stream{Type: 3, Codec: "subrip"}, "Unknown (SRT)"},
+		{catalog.Stream{Type: 3, Codec: "hdmv_pgs_subtitle", Language: "eng", Forced: true}, "English (PGS Forced)"},
+		{catalog.Stream{Type: 3, Codec: "subrip", Language: "eng", Title: "English SDH"}, "English SDH (SRT)"},
 	} {
 		if got := attr(streamNode(1, tc.st, 0, false), "displayTitle"); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

@@ -309,7 +309,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		}
 		audio, as := p.out.Audio, p.audio
 		if audio.Convert {
-			media.Set("audioCodec", as.Codec).Set("audioChannels", as.Channels)
+			media.Set("audioCodec", plexCodec(as.Codec)).Set("audioChannels", as.Channels)
 		}
 		vo := p.video
 		if p.why != "" {
@@ -346,7 +346,7 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if audio.Convert && attr(st, "streamType") == 2 && attr(st, "index") == as.Index {
-				st.Set("decision", "transcode").Set("codec", as.Codec).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
+				st.Set("decision", "transcode").Set("codec", plexCodec(as.Codec)).Set("channels", as.Channels).Set("samplingRate", as.SampleRate)
 			}
 			if p.why != "" && attr(st, "streamType") == 1 {
 				st.Set("decision", "transcode").Set("codec", "h264").Set("profile", "high").Set("width", vo.Width).

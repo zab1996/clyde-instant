@@ -120,12 +120,12 @@ func TestImageSubtitlesHiddenWithDirectPlayOnly(t *testing.T) {
 	s.Catalog = remoteMKV()
 	s.Resolve = func(context.Context, *catalog.Movie) error { return nil }
 	body := open(s, "Plex+for+Windows", "Windows").Body.String()
-	if !strings.Contains(body, "hdmv_pgs_subtitle") {
+	if !strings.Contains(body, `codec="pgs"`) {
 		t.Fatal("PGS should be listed when conversion is allowed")
 	}
 	s.DirectPlayOnly = func() bool { return true }
 	body = open(s, "Plex+for+Windows", "Windows").Body.String()
-	if strings.Contains(body, "hdmv_pgs_subtitle") || !strings.Contains(body, `codec="subrip"`) {
+	if strings.Contains(body, `codec="pgs"`) || !strings.Contains(body, `codec="srt"`) {
 		t.Fatalf("direct play only: PGS must be hidden, SRT kept:\n%s", body)
 	}
 }
