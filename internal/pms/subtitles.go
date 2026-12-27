@@ -2,7 +2,6 @@ package pms
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -77,7 +76,12 @@ func (s *Server) withSubChoice(ctx context.Context, m *catalog.Movie, media *Nod
 	return media
 }
 
-// subtitleScript is /subtitles/:/transcode/universal/start: Plex Web asks for
+// inFileScriptWait bounds how long Plex Web's subtitle script waits for one
+// of the file's own tracks.
+const inFileScriptWait = 30 * time.Second
+
+// subtitleScript is /subtitles/:/transcode/universal/start (direct play) and
+// /video/:/transcode/universal/subtitles (a stream): Plex Web asks for
 // the selected subtitle of what it plays as an ASS script, timed from the
 // start of the file. The request does not say which one that is.
 func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
@@ -99,8 +103,24 @@ func (s *Server) subtitleScript(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if pick < 0 {
-		// A subtitle inside the file would need the whole file read first.
-		http.NotFound(w, r)
+		// One of the file's own text tracks: from a downloaded subtitle in
+		// its language, else read out of the file (inFileSub).
+		t, ok := s.textSubInFile(r.Context(), m)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), inFileScriptWait)
+		defer cancel()
+		srt, err := s.inFileSub(ctx, m, t)
+		if err != nil {
+			slog.Info("subtitle of the file's own not ready for the browser", "title", m.DisplayTitle(), "lang", t.lang, "err", err)
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/x-ssa; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write([]byte(subtitles.ToASS(string(srt))))
 		return
 	}
 	srt, err := s.sidecarData(r.Context(), m, scs[pick])
@@ -234,10 +254,9 @@ func subFormat(codec string) string {
 	}
 }
 
-// embSubWait bounds how long a request waits for a subtitle being read out
-// of the file; the reading goes on, and a later request gets it.
+// embSubReadTime bounds reading a subtitle out of a file; it goes on when
+// the request that started it ends, and a later request gets it.
 const (
-	embSubWait     = 20 * time.Second
 	embSubReadTime = 10 * time.Minute
 	maxEmbSubs     = 200
 )
@@ -255,9 +274,7 @@ type embSubJob struct {
 }
 
 // embeddedSubFile serves one of the file's own text subtitles by the key the
-// decision gave (embeddedSubKey): a downloaded subtitle in its language when
-// there is one (no reading of the file), else the track itself read out of
-// the file, which reads all of it, so it is kept for the next requests.
+// decision gave (embeddedSubKey); see inFileSub for where it comes from.
 func (s *Server) embeddedSubFile(w http.ResponseWriter, r *http.Request, id int, ext string) {
 	m := s.item(r.Context(), id/100)
 	if m == nil || m.Info() == nil {
@@ -276,41 +293,160 @@ func (s *Server) embeddedSubFile(w http.ResponseWriter, r *http.Request, id int,
 		http.NotFound(w, r)
 		return
 	}
-	if data, ok := s.downloadedLike(r.Context(), m, t); ok {
-		writeSubtitle(w, r, data, ext)
-		return
-	}
-	// Reading the track out of a remote file means reading all of it, far
-	// longer than a player waits (Stormy, 0.1.3: the Roku gave up and
-	// showed nothing). A downloaded subtitle in its language takes seconds;
-	// the decision already started it (startLanguage).
-	fctx, cancel := context.WithTimeout(r.Context(), langFetchWait)
-	select {
-	case <-s.startLanguage(m, t.lang):
-	case <-fctx.Done():
-	}
-	cancel()
-	if data, ok := s.downloadedLike(r.Context(), m, t); ok {
-		writeSubtitle(w, r, data, ext)
-		return
-	}
-	data, err := s.readEmbeddedSub(r.Context(), m, t)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			slog.Info("subtitle still being read out of the file", "title", m.DisplayTitle(), "lang", t.lang)
+	if isRoku(r) {
+		// Plex for Roku asks for every subtitle it was given a key for as
+		// playback starts; only the one playing is got ready.
+		if c, on := s.chosenSub(r.Context(), m); !on || c.id != t.id {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		slog.Warn("subtitle could not be read out of the file", "title", m.DisplayTitle(), "lang", t.lang, "err", err)
+	}
+	s.serveInFileSub(w, r, m, t, ext)
+}
+
+// Getting one of the file's own tracks ready can take long (a download, or
+// the whole file read). Players give up on a silent subtitle request long
+// before that (ExoPlayer's read timeout is 8 s; Ether #191). A track not
+// ready within inFileQuiet gets its answer started at once and a blank line
+// every inFileKeepAlive until the cues arrive, as Ether does. Blank lines
+// are allowed between WebVTT blocks and skipped by SRT readers.
+var (
+	inFileQuiet     = 2 * time.Second
+	inFileKeepAlive = 4 * time.Second
+)
+
+// inFileMax bounds the whole wait for one of the file's own tracks.
+const inFileMax = 10 * time.Minute
+
+// serveInFileSub answers with one of the file's own text tracks in the
+// format the request asks for (format=, or the address's extension).
+func (s *Server) serveInFileSub(w http.ResponseWriter, r *http.Request, m *catalog.Movie, t subTrack, ext string) {
+	format := strings.ToLower(r.URL.Query().Get("format"))
+	if format == "" {
+		format = strings.ToLower(ext)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), inFileMax)
+	defer cancel()
+	done := make(chan inFileResult, 1)
+	go func() {
+		data, err := s.inFileSub(ctx, m, t)
+		done <- inFileResult{data, err}
+	}()
+	quiet := time.NewTimer(inFileQuiet)
+	defer quiet.Stop()
+	var got inFileResult
+	select {
+	case got = <-done:
+	case <-r.Context().Done():
+		return
+	case <-quiet.C:
+		if format == "ass" || format == "ssa" {
+			// An ASS script must start with its header: no blank lines.
+			select {
+			case got = <-done:
+			case <-ctx.Done():
+				return
+			}
+			break
+		}
+		s.keepAliveSub(ctx, w, r, m, t, format, done)
+		return
+	}
+	if got.err != nil {
+		slog.Warn("subtitle of the file's own could not be got", "title", m.DisplayTitle(), "lang", t.lang, "err", got.err)
 		http.NotFound(w, r)
 		return
 	}
-	writeSubtitle(w, r, data, ext)
+	writeSubtitle(w, r, got.data, ext)
 }
 
-// langFetchWait bounds how long a request for one of the file's own tracks
-// waits for a subtitle in its language to download.
-const langFetchWait = 10 * time.Second
+type inFileResult struct {
+	data []byte
+	err  error
+}
+
+// keepAliveSub starts the answer and keeps it open with blank lines until
+// the track is ready, then sends its cues.
+func (s *Server) keepAliveSub(ctx context.Context, w http.ResponseWriter, r *http.Request, m *catalog.Movie, t subTrack, format string,
+	done <-chan inFileResult) {
+	vtt := format == "webvtt" || format == "vtt"
+	header, ctype := "\n", "text/srt; charset=utf-8"
+	if vtt {
+		header, ctype = "WEBVTT\n\n", "text/vtt; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	write := func(b string) bool {
+		if _, err := w.Write([]byte(b)); err != nil {
+			return false
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return true
+	}
+	slog.Info("subtitle of the file's own not ready: answer kept open", "title", m.DisplayTitle(), "lang", t.lang)
+	if !write(header) {
+		return
+	}
+	alive := time.NewTicker(inFileKeepAlive)
+	defer alive.Stop()
+	for {
+		select {
+		case got := <-done:
+			if got.err != nil {
+				slog.Warn("subtitle of the file's own could not be got", "title", m.DisplayTitle(), "lang", t.lang, "err", got.err)
+				return
+			}
+			body := string(got.data)
+			if vtt {
+				body = vttCues(subtitles.ToVTT(body))
+			}
+			write(body)
+			return
+		case <-alive.C:
+			if !write("\n") {
+				return
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// vttCues drops a WebVTT header block (through its first blank line), for
+// cues sent after a header that already went.
+func vttCues(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	if !strings.HasPrefix(text, "WEBVTT") {
+		return text
+	}
+	_, cues, _ := strings.Cut(text, "\n\n")
+	return cues
+}
+
+// inFileSub is one of the file's own text tracks as SRT: a downloaded
+// subtitle in its language when there is one; else one downloaded now
+// (seconds; started already by the decision, startLanguage); else the
+// track read out of the file, which reads all of it (minutes for a remote
+// file, once, then kept).
+func (s *Server) inFileSub(ctx context.Context, m *catalog.Movie, t subTrack) ([]byte, error) {
+	if data, ok := s.downloadedLike(ctx, m, t); ok {
+		return data, nil
+	}
+	select {
+	case <-s.startLanguage(m, t.lang):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if data, ok := s.downloadedLike(ctx, m, t); ok {
+		return data, nil
+	}
+	return s.readEmbeddedSub(ctx, m, t)
+}
 
 type langFetchKey struct {
 	m    *catalog.Movie
@@ -388,8 +524,8 @@ func (s *Server) downloadedLike(ctx context.Context, m *catalog.Movie, t subTrac
 	return data, true
 }
 
-// readEmbeddedSub reads t out of m's file once; requests wait for it up to
-// embSubWait.
+// readEmbeddedSub reads t out of m's file once; requests wait for it until
+// ctx ends.
 func (s *Server) readEmbeddedSub(ctx context.Context, m *catalog.Movie, t subTrack) ([]byte, error) {
 	key := embSubKey{m.Source(), t.st.Index}
 	s.mu.Lock()
@@ -419,13 +555,11 @@ func (s *Server) readEmbeddedSub(ctx context.Context, m *catalog.Movie, t subTra
 		}()
 	}
 	s.mu.Unlock()
-	wctx, cancel := context.WithTimeout(ctx, embSubWait)
-	defer cancel()
 	select {
 	case <-job.done:
 		return job.data, job.err
-	case <-wctx.Done():
-		return nil, wctx.Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 

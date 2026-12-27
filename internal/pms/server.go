@@ -242,6 +242,7 @@ func (s *Server) Handler() http.Handler {
 	get("/library/parts/{id}/{ts}/{file}", s.partFile)
 	get("/library/streams/{id}", s.sidecarFile)
 	get("/subtitles/:/transcode/universal/start", s.subtitleScript)
+	get("/video/:/transcode/universal/subtitles", s.subtitleScript)
 	mux.HandleFunc("PUT /library/parts/{id}", s.selectStreams)
 	get("/hubs", s.homeHubs)
 	get("/hubs/sections/{id}", s.sectionHubs)

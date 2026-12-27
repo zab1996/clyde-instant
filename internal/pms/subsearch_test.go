@@ -128,3 +128,42 @@ func TestSubtitleSearchNothing(t *testing.T) {
 		t.Errorf("%d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// A track that takes long to get ready (read out of a remote file): the
+// answer starts at once and stays open, so the player does not give up,
+// then the cues follow. Tracks the Roku is not playing are not got ready.
+func TestFileSubtitleKeptOpen(t *testing.T) {
+	defer func(q, k time.Duration) { inFileQuiet, inFileKeepAlive = q, k }(inFileQuiet, inFileKeepAlive)
+	inFileQuiet, inFileKeepAlive = 20*time.Millisecond, 20*time.Millisecond
+	s := testServer()
+	s.DirectPlayOnly = func() bool { return false }
+	m := &catalog.Movie{ID: 1, Title: "Film", Year: 2020}
+	m.SetStream("http://x/a.mkv", releaseInfo("eng", "spa"))
+	s.Catalog = catalog.New(m)
+	reads := make(chan int, 4)
+	s.ExtractSubtitle = func(_ context.Context, _ string, index int) ([]byte, error) {
+		reads <- index
+		time.Sleep(150 * time.Millisecond)
+		return []byte("1\n00:00:01,000 --> 00:00:02,500\nFrom the file\n"), nil
+	}
+	if rec := put(s, fmt.Sprintf("/library/parts/1?subtitleStreamID=%d", childID(m, 3)), "t", rokuHeaders...); rec.Code != 200 {
+		t.Fatalf("pick: %d", rec.Code)
+	}
+	if rec := get(s, "/library/streams/104?format=webvtt", "t", rokuHeaders...); rec.Code != 204 {
+		t.Errorf("Spanish, not playing: %d, want 204 at once", rec.Code)
+	}
+	rec := get(s, "/library/streams/103?format=webvtt", "t", rokuHeaders...)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.HasPrefix(body, "WEBVTT\n\n\n") || !strings.Contains(body, "00:00:01.000 --> 00:00:02.500\nFrom the file") ||
+		strings.Count(body, "WEBVTT") != 1 {
+		t.Errorf("%d %q", rec.Code, body)
+	}
+	if got := <-reads; got != 2 || len(reads) != 0 {
+		t.Errorf("read track %d (and %d more)", got, len(reads))
+	}
+	// Plex Web direct play asks for it as an ASS script.
+	rec = get(s, "/subtitles/:/transcode/universal/start?path=%2Flibrary%2Fmetadata%2F1", "t", "X-Plex-Product", "Plex Web", "X-Plex-Platform", "Chrome")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "From the file") {
+		t.Errorf("Plex Web: %d %q", rec.Code, rec.Body.String())
+	}
+}
