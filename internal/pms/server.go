@@ -144,6 +144,7 @@ type Server struct {
 	offers     map[int]offerRef               // subtitle search results listed (subsearch.go)
 	offerSeq   int
 	subPicks   map[choiceKey]chan struct{} // picked search results downloading
+	hlsSubs    map[string]hlsSub           // HLS subtitle renditions by session (hlssubs.go)
 
 	sessions sessions
 	notifier notifier

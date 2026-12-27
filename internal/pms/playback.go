@@ -287,6 +287,22 @@ func (s *Server) decision(w http.ResponseWriter, r *http.Request) {
 		c.Set("generalDecisionCode", 1000).Set("generalDecisionText", "Direct play OK.").
 			Set("directPlayDecisionCode", 1000).Set("directPlayDecisionText", "Direct play OK.")
 		part.Set("decision", "directplay")
+		// The picked subtitle's row says how it is delivered, as PMS 1.42
+		// does (Ether's capture): subtitles=none, the player draws it from
+		// the file (decision="ignore"); sidecar, Plex Web reads it from
+		// /subtitles/:/transcode/universal/start (location="sidecar-subs").
+		mode := strings.ToLower(q.Get("subtitles"))
+		for _, st := range part.Children {
+			if attr(st, "streamType") != 3 || attr(st, "selected") != true {
+				continue
+			}
+			switch mode {
+			case "none":
+				st.Set("decision", "ignore")
+			case "sidecar":
+				st.Set("location", "sidecar-subs")
+			}
+		}
 	} else {
 		c.Set("generalDecisionCode", 1001).Set("generalDecisionText", "Direct play not available; Conversion OK.").
 			Set("directPlayDecisionCode", 3000).Set("directPlayDecisionText", "App cannot direct play this item. Direct play is disabled.").
@@ -465,8 +481,12 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) segment(w http.ResponseWriter, r *http.Request) {
 	session := r.PathValue("session")
-	if r.PathValue("rep") == "base" {
+	switch r.PathValue("rep") {
+	case "base":
 		s.hlsPath(w, r, session, r.PathValue("seg"))
+		return
+	case "subs":
+		s.hlsSubPath(w, r, session, r.PathValue("seg"))
 		return
 	}
 	rep, err := strconv.Atoi(r.PathValue("rep"))
@@ -580,10 +600,14 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	media, group := "", ""
+	if t, ok := s.textRendition(r, m, p, session); ok {
+		media, group = renditionTag(t, session, tokenQuery(r)), `,SUBTITLES="subs"`
+	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"\nsession/%s/base/index.m3u8%s\n",
-		bandwidthK(p, m)*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), url.PathEscape(session), tokenQuery(r))
+	_, _ = fmt.Fprintf(w, "#EXTM3U\n%s#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS=\"%s,%s\"%s\nsession/%s/base/index.m3u8%s\n",
+		media, bandwidthK(p, m)*1000, vs.Width, vs.Height, codecsString(vs), codecsString(as), group, url.PathEscape(session), tokenQuery(r))
 }
 
 // bandwidthK is the stream's bitrate as playlists announce it.
