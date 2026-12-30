@@ -277,6 +277,9 @@ func TestHubsIdentifierFilter(t *testing.T) {
 			t.Errorf("%s: want only an empty Continue Watching:\n%s", path, got)
 		}
 	}
+	if !strings.Contains(get("/media/providers"), `key="/hubs/promoted" type="promoted"`) {
+		t.Error("providers lack the promoted feature: Plex Web would not ask for Home's rows")
+	}
 	if !strings.Contains(get("/media/providers"), `type="continuewatching"`) {
 		t.Error("providers lack the continuewatching feature")
 	}
