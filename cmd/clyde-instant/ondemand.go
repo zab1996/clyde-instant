@@ -61,6 +61,7 @@ type onDemand struct {
 	imageCache   *lru.Cache[image]  // posters and art in use, bounded (imageCacheBytes)
 	imageDisk    *diskcache.Cache   // the same on disk, so a restart keeps them; nil when it cannot be made
 	posterPause  atomic.Int64       // the poster service failed: not asked until then (unix)
+	posterFailed atomic.Int32       // its failures in a row
 	subs         *subtitleHooks
 }
 

@@ -26,6 +26,7 @@ import (
 const (
 	posterTimeout  = 6 * time.Second // then the plain poster is shown
 	posterPause    = 5 * time.Minute // how long a failing service is left alone
+	posterFails    = 3               // failures in a row that make it failing: one title may just be broken
 	posterMaxSide  = 4000
 	posterMaxBytes = 10 << 20
 )
@@ -42,7 +43,8 @@ var posterSlots = make(chan struct{}, 8)
 func posterDay() int64 { return time.Now().Unix() / 86400 }
 
 // posterStamp changes with the poster service, and daily while there is one
-// (tags such as Trending come and go). 0 without one.
+// (tags such as Trending come and go) and when it is back after failing, or
+// apps would keep the plain posters shown meanwhile. 0 without one.
 func (od *onDemand) posterStamp() int64 {
 	pattern := od.cfg.Get().PosterURL
 	if pattern == "" {
@@ -50,7 +52,11 @@ func (od *onDemand) posterStamp() int64 {
 	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(pattern))
-	return int64(h.Sum32()) + posterDay()
+	stamp := int64(h.Sum32()) + posterDay()
+	if until := od.posterPause.Load(); until <= time.Now().Unix() {
+		stamp += until
+	}
+	return stamp
 }
 
 // posterAddress fills in pattern for a movie, or a show's poster holder.
@@ -108,12 +114,14 @@ func (od *onDemand) servicePoster(ctx context.Context, m *catalog.Movie) ([]byte
 	case errors.Is(err, budget.ErrLimited):
 		return nil, false
 	case err != nil:
-		if ctx.Err() == nil { // not just an app that scrolled on
+		if ctx.Err() == nil && od.posterFailed.Add(1) >= posterFails { // not just an app that scrolled on
+			od.posterFailed.Store(0)
 			od.posterPause.Store(time.Now().Add(posterPause).Unix())
 			slog.Warn("poster service failed; plain posters for 5 minutes", "err", err)
 		}
 		return nil, false
 	}
+	od.posterFailed.Store(0)
 	od.imageCache.Put(key, image{data, "image/jpeg"}, int64(len(data)))
 	if od.imageDisk != nil {
 		od.imageDisk.Put(key, data)

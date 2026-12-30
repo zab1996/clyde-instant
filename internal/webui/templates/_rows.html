@@ -30,6 +30,7 @@ function rowFields(sel) {
   form.querySelector(".kind-help").textContent = help;
 }
 document.querySelectorAll("select[name=kind]").forEach(rowFields);
+addEventListener("pageshow", () => document.querySelectorAll("select[name=kind]").forEach(rowFields));
 
 // Long lists (services, languages, countries) are typed into to filter them.
 // The select stays the form's value; without JavaScript it is used as it is.
@@ -77,9 +78,17 @@ document.querySelectorAll("select[data-search]").forEach((sel, n) => {
     input.placeholder = ""; input.value = sel.options[sel.selectedIndex].text;
   }
   function choose(i) { sel.selectedIndex = i; close(); }
+  // Leaving the field keeps what was typed when it can only mean one thing:
+  // the whole name, or the only match.
+  function leave() {
+    if (list.hidden) return;
+    const q = plain(input.value.trim()), v = shown();
+    const hit = q && (v.find(o => plain(o.textContent) === q) || (v.length === 1 && v[0]));
+    if (hit) choose(options.indexOf(hit)); else close();
+  }
   input.addEventListener("focus", open);
   input.addEventListener("click", open);
-  input.addEventListener("blur", close);
+  input.addEventListener("blur", leave);
   input.addEventListener("input", () => { const q = input.value; if (list.hidden) { open(); input.value = q; } filter(q); mark(shown()[0]); });
   input.addEventListener("keydown", ev => {
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
@@ -90,9 +99,12 @@ document.querySelectorAll("select[data-search]").forEach((sel, n) => {
     } else if (ev.key === "Enter" && !list.hidden) {
       ev.preventDefault(); // choosing, not adding the row yet
       if (at >= 0) choose(at);
+    } else if (ev.key === "Tab" && !list.hidden && input.value.trim() && at >= 0) { choose(at); // the marked one
     } else if (ev.key === "Escape" && !list.hidden) { ev.preventDefault(); close(); }
   });
   sel.style.display = "none"; sel.after(box); box.append(input, list); close();
+  // Going back to the page, the browser puts the select's old choice back.
+  addEventListener("pageshow", () => { if (list.hidden) close(); });
 });
 
 // Drag a row by its handle (mouse or touch), or focus the handle and use the

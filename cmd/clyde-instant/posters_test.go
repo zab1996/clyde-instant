@@ -87,13 +87,27 @@ func TestServicePoster(t *testing.T) {
 	if n := hits.Load(); n != 2 {
 		t.Errorf("%d requests for two titles", n)
 	}
-	for id := 3; id < 6; id++ { // a failing service is left alone
+	before := od.posterStamp()
+	for id := 3; id < 5; id++ { // one or two broken titles do not stop the rest
+		get(id)
+	}
+	if od.posterPause.Load() != 0 {
+		t.Fatal("paused after two failures")
+	}
+	for id := 5; id < 9; id++ { // the third in a row does
 		if _, ok := get(id); ok {
 			t.Error("poster from a failing service")
 		}
 	}
-	if n := hits.Load(); n != 3 {
-		t.Errorf("%d requests, want 3: a failing service was asked again", n)
+	if n := hits.Load(); n != 5 {
+		t.Errorf("%d requests, want 5: a failing service was asked again", n)
+	}
+	if od.posterStamp() != before {
+		t.Error("the stamp changed during the pause: apps would fetch plain posters again")
+	}
+	od.posterPause.Store(time.Now().Unix() - 1)
+	if od.posterStamp() == before {
+		t.Error("the stamp did not change after the pause: apps would keep the plain posters")
 	}
 }
 
