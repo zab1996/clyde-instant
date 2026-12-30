@@ -112,3 +112,17 @@ func TestManifestEscapesTheSession(t *testing.T) {
 		t.Errorf("manifest: %v\n%s", err, rec.Body)
 	}
 }
+
+// Every track of the file that says its language has the languageTag PMS gives.
+func TestTracksHaveALanguageTag(t *testing.T) {
+	for _, typ := range []int{2, 3} {
+		for code, want := range map[string]any{"eng": "en", "fra": "fr", "kan": "kn", "und": nil, "": nil} {
+			if got := attr(streamNode(1, catalog.Stream{Type: typ, Codec: "x", Language: code}, 0, false), "languageTag"); got != want {
+				t.Errorf("type %d %q: %v, want %v", typ, code, got, want)
+			}
+		}
+	}
+	if got := attr(streamNode(1, catalog.Stream{Type: 3, Codec: "subrip", Language: "kan"}, 0, false), "displayTitle"); got != "Kannada (SRT)" {
+		t.Errorf("a less common language: %v", got)
+	}
+}

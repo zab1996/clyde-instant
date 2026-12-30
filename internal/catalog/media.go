@@ -188,6 +188,11 @@ func Probe(ctx context.Context, file string) (*MediaInfo, error) {
 		st := Stream{Index: s.Index, Codec: s.CodecName, Profile: strings.ToLower(s.Profile),
 			Language: s.Tags["language"], Title: s.Tags["title"], Default: s.Disposition["default"] == 1,
 			Forced: s.Disposition["forced"] == 1, HearingImpaired: s.Disposition["hearing_impaired"] == 1}
+		if (s.CodecType == "audio" || s.CodecType == "subtitle") && (st.Language == "" || st.Language == "und") {
+			if l, ok := lang.InTitle(st.Title); ok {
+				st.Language = l.Code2 // the file doesn't say, but the track's name does
+			}
+		}
 		switch s.CodecType {
 		case "video":
 			if s.Disposition["attached_pic"] == 1 {
