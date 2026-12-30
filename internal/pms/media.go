@@ -234,6 +234,10 @@ func streamNode(id int, st catalog.Stream, bitrateK int, selected bool) *Node {
 	name := languageName(st.Language)
 	if st.Language != "" && st.Language != "und" {
 		n.Set("languageCode", st.Language).Set("language", name)
+		// PMS always gives it; apps may name the track by it.
+		if tag := lang.Tag(st.Language); tag != "" {
+			n.Set("languageTag", tag)
+		}
 	}
 	switch st.Type {
 	case 1:
@@ -403,8 +407,8 @@ func channelLabel(ch int) string {
 }
 
 func languageName(code string) string {
-	if l, ok := lang.Find(code); ok {
-		return l.Name
+	if name := lang.Name(code); name != "" {
+		return name
 	}
 	return code
 }

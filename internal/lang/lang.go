@@ -5,6 +5,10 @@ package lang
 import (
 	"sort"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
 )
 
 // Language is one language under the names the providers and Plex use.
@@ -51,6 +55,69 @@ func Find(s string) (Language, bool) {
 		}
 	}
 	return Language{}, false
+}
+
+// Tag is a code's short form ("eng" → "en"), as PMS gives in languageTag;
+// "" when the code is no language.
+func Tag(code string) string {
+	if l, ok := Find(code); ok {
+		return l.Code1
+	}
+	if b, ok := base(code); ok {
+		return b.String()
+	}
+	return ""
+}
+
+// Name is a code's English name, also for languages not in the list above; ""
+// when the code is no language.
+func Name(code string) string {
+	if l, ok := Find(code); ok {
+		return l.Name
+	}
+	if b, ok := base(code); ok {
+		return display.English.Languages().Name(b)
+	}
+	return ""
+}
+
+func base(code string) (language.Base, bool) {
+	code, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(code)), "-")
+	b, err := language.ParseBase(code)
+	return b, err == nil && b.String() != "und"
+}
+
+// names maps each language's English and own name, lower case, to it.
+var names = func() map[string]Language {
+	out := map[string]Language{}
+	for _, l := range langs {
+		out[strings.ToLower(l.Name)] = l
+		if own := strings.ToLower(display.Self.Name(language.Make(l.Code1))); own != "" {
+			out[own] = l
+		}
+	}
+	return out
+}()
+
+// InTitle finds the language a track's name says ("Español (Latino)", "English
+// SDH", "ENG"). A name with none, or with more than one, says nothing.
+func InTitle(title string) (Language, bool) {
+	title = strings.TrimSpace(title)
+	if len(title) == 3 {
+		return Find(title)
+	}
+	var found Language
+	for _, w := range strings.FieldsFunc(strings.ToLower(title), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }) {
+		l, ok := names[w]
+		if !ok {
+			continue
+		}
+		if found.Code1 != "" && found != l {
+			return Language{}, false
+		}
+		found = l
+	}
+	return found, found.Code1 != ""
 }
 
 // Same reports whether two language codes or names mean one language.
