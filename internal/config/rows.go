@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // LibraryRow is one row of a Plex library's home (Movies or TV Shows), in
 // the order shown. Built-in kinds need nothing else; discover kinds use the
@@ -13,6 +16,9 @@ type LibraryRow struct {
 	// Home shows it on Plex's Home as well, whether or not its library does;
 	// nil: as Home was before this could be chosen (OnHome).
 	Home *bool `json:"home,omitempty"`
+	// HomeTitle is its name on Home when that differs from Title: a row
+	// renamed while Home still had names of its own (keepHome).
+	HomeTitle string `json:"home_title,omitempty"`
 
 	Genre    int    `json:"genre,omitempty"`     // TMDB genre id
 	Provider int    `json:"provider,omitempty"`  // TMDB watch provider id (Netflix 8, ...)
@@ -50,6 +56,8 @@ type LibraryRows struct {
 	Users map[string]UserRows `json:"users,omitempty"`
 	// Region is the country streaming services are looked up in (US, GB...).
 	Region string `json:"region,omitempty"`
+	// HomeKept: keepHome has run, so a row missing from Home was taken off.
+	HomeKept bool `json:"home_kept,omitempty"`
 }
 
 // UserRows are one viewer's own rows; a nil list follows everyone's.
@@ -67,7 +75,7 @@ func cloneRows(rows []LibraryRow) []LibraryRow {
 }
 
 func (r LibraryRows) clone() LibraryRows {
-	out := LibraryRows{Movies: cloneRows(r.Movies), TV: cloneRows(r.TV), Region: r.Region}
+	out := LibraryRows{Movies: cloneRows(r.Movies), TV: cloneRows(r.TV), Region: r.Region, HomeKept: r.HomeKept}
 	if r.Users != nil {
 		out.Users = make(map[string]UserRows, len(r.Users))
 		for id, u := range r.Users {
@@ -75,6 +83,47 @@ func (r LibraryRows) clone() LibraryRows {
 		}
 	}
 	return out
+}
+
+// keepHome carries over Plex's Home from versions where it did not follow
+// these rows: a row of Home that was removed from its library comes back
+// switched off there, and a renamed one keeps its old name on Home. Once.
+func (r *LibraryRows) keepHome() {
+	if r.HomeKept {
+		return
+	}
+	r.HomeKept = true
+	r.Movies, r.TV = withHome(r.Movies, "movies"), withHome(r.TV, "tv")
+	for id, u := range r.Users {
+		u.Movies, u.TV = withHome(u.Movies, "movies"), withHome(u.TV, "tv")
+		r.Users[id] = u
+	}
+}
+
+func withHome(rows []LibraryRow, section string) []LibraryRow {
+	if rows == nil {
+		return nil // the defaults
+	}
+	defaults := DefaultMovieRows()
+	if section == "tv" {
+		defaults = DefaultTVRows()
+	}
+	rows, next := cloneRows(rows), 0
+	for _, d := range defaults {
+		if d.Kind == "continue" || !d.OnHome(section) {
+			continue
+		}
+		at := slices.IndexFunc(rows, func(r LibraryRow) bool { return r.ID == d.ID })
+		if at < 0 {
+			on := true
+			d.Enabled, d.Home = false, &on
+			rows, at = slices.Insert(rows, next, d), next
+		} else if rows[at].Home == nil && rows[at].Title != d.Title {
+			rows[at].HomeTitle = d.Title
+		}
+		next = at + 1
+	}
+	return rows
 }
 
 // RowsForUser is what a viewer sees in a library, and whether those rows are

@@ -342,6 +342,7 @@ func Open(path string, seed func() Config) (*Store, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		s.cfg = seed()
+		s.cfg.Rows.keepHome()
 		if s.cfg.Keys == nil {
 			s.cfg.Keys = map[string]string{}
 		}
@@ -356,6 +357,7 @@ func Open(path string, seed func() Config) (*Store, error) {
 	if err := json.Unmarshal(b, &s.cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	s.cfg.Rows.keepHome()
 	if s.cfg.Keys == nil {
 		s.cfg.Keys = map[string]string{}
 	}

@@ -132,6 +132,9 @@ func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 			if r.List != "" {
 				parts = append(parts, "list "+r.List)
 			}
+			if r.HomeTitle != "" && v.AtHome {
+				parts = append(parts, "called “"+r.HomeTitle+"” on Home")
+			}
 			v.Detail = strings.Join(parts, " · ")
 			out = append(out, v)
 		}
@@ -260,7 +263,7 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 				rows[at].Home = &on
 			case "rename":
 				if t := strings.TrimSpace(r.FormValue("title")); t != "" {
-					rows[at].Title = t
+					rows[at].Title, rows[at].HomeTitle = t, "" // one name again
 				}
 			case "delete":
 				rows = append(rows[:at], rows[at+1:]...)

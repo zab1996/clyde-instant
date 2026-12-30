@@ -27,6 +27,9 @@ func (od *onDemand) libraryRows(wl *watchlists, watched *watch.Store, viewer fun
 				continue
 			}
 			row := pms.LibraryRow{ID: r.ID, Title: r.Title, Kind: r.Kind}
+			if home && r.HomeTitle != "" {
+				row.Title = r.HomeTitle
+			}
 			switch {
 			case r.Kind == "continue":
 			case r.Kind == "watchlist":
