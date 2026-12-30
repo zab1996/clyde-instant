@@ -11,6 +11,7 @@ require (
 	github.com/javi11/nntppool/v5 v5.0.0
 	github.com/javi11/rardecode/v2 v2.2.4
 	github.com/javi11/sevenzip v1.6.2-0.20251026160715-ca961b7f1239
+	golang.org/x/image v0.47.0
 	golang.org/x/text v0.43.0
 )
 

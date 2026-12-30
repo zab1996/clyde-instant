@@ -56,6 +56,20 @@
 </form>
 {{end}}
 
+{{define "sec_posters"}}
+<form method="post" action="/instant/settings/posters" class="panel">
+<input type="hidden" name="return" value="{{.Return}}">
+<div class="panel-head"><h2>Posters with ratings and tags</h2></div>
+<div class="panel-body">
+  <label for="poster_url">Poster address</label>
+  <input type="text" id="poster_url" name="poster_url" value="{{.C.PosterURL}}" placeholder="Off: plain TMDB posters" autocomplete="off" spellcheck="false">
+  <div class="help">Shows movie and show posters with a rating, genre, or tags such as Trending and 4K drawn on them, made by <a href="https://btttr.cc/configure" target="_blank" rel="noopener">btttr.cc</a> (free, no account). There, choose <b>AIOMetadata / Other Addon</b>, pick what to show, and paste the address it gives you here. The tags are about the title, not the release that plays.
+    Any service that takes an address with <span class="mono">{imdb_id}</span>, or <span class="mono">{type}</span> (movie or series) and <span class="mono">{tmdb_id}</span>, works too. The service is asked for each title you browse, once a day; a title it does not have keeps its plain poster. Empty: off.</div>
+</div>
+<div class="panel-foot"><button class="primary">Save posters</button></div>
+</form>
+{{end}}
+
 {{define "sec_storage"}}
 <form method="post" action="/instant/settings/storage" class="panel">
 <input type="hidden" name="return" value="{{.Return}}">
@@ -166,14 +180,17 @@
     <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}"><input type="hidden" name="user" value="{{.User}}">
     <button class="small" name="action" value="reset">{{if .User}}Follow Everyone again{{else}}Reset to defaults{{end}}</button></form></div>{{end}}</div>
 <div class="table-wrap"><table>
-<thead><tr><th style="width:34px"></th><th style="width:56px">On</th><th>Row</th><th>Kind</th><th></th></tr></thead>
-{{$lib := .Library}}{{$ret := .Return}}{{$user := .User}}
+<thead><tr><th style="width:34px"></th><th style="width:64px">Library</th><th style="width:56px">Home</th><th>Row</th><th>Kind</th><th></th></tr></thead>
+{{$lib := .Library}}{{$ret := .Return}}{{$user := .User}}{{$title := .Title}}
 <tbody data-library="{{.Library}}" data-user="{{.User}}" data-own="{{.Own}}">
-{{range $i, $r := .Rows}}<tr data-id="{{$r.ID}}"{{if not $r.Enabled}} class="row-off"{{end}}>
+{{range $i, $r := .Rows}}<tr data-id="{{$r.ID}}"{{if not (or $r.Enabled $r.AtHome)}} class="row-off"{{end}}>
   <td><button type="button" class="drag" title="Drag to reorder" aria-label="Move {{$r.Title}}: drag, or use the up and down arrow keys">⠿</button></td>
   <td><form method="post" action="/instant/settings/rows"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}">
     <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="toggle">
-    <input type="checkbox" {{if $r.Enabled}}checked{{end}} onchange="this.form.submit()" title="Show this row"></form></td>
+    <input type="checkbox" {{if $r.Enabled}}checked{{end}} onchange="this.form.submit()" title="Show this row in the {{$title}} library" aria-label="{{$r.Title}}: in the {{$title}} library"></form></td>
+  <td>{{if eq $r.Kind "continue"}}<input type="checkbox" checked disabled title="Home always has one Continue Watching row, for films and shows together" aria-label="{{$r.Title}}: always on Home">{{else}}<form method="post" action="/instant/settings/rows"><input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}">
+    <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="toggle_home">
+    <input type="checkbox" {{if $r.AtHome}}checked{{end}} onchange="this.form.submit()" title="Show this row on Plex's Home" aria-label="{{$r.Title}}: on Home"></form>{{end}}</td>
   <td><form method="post" action="/instant/settings/rows" class="actions" style="flex-wrap:nowrap">
     <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}">
     <input type="hidden" name="id" value="{{$r.ID}}"><input type="hidden" name="action" value="rename">
@@ -182,7 +199,7 @@
   <td><form method="post" action="/instant/settings/rows" class="actions" style="justify-content:flex-end">
     <input type="hidden" name="return" value="{{$ret}}"><input type="hidden" name="library" value="{{$lib}}"><input type="hidden" name="user" value="{{$user}}"><input type="hidden" name="id" value="{{$r.ID}}">
     <button class="small danger" name="action" value="delete" onclick="return confirm('Remove {{$r.Title}}?')">Remove</button></form></td>
-</tr>{{else}}<tr><td colspan="5" class="muted">No rows: the library shows only its full list.</td></tr>{{end}}
+</tr>{{else}}<tr><td colspan="6" class="muted">No rows: the library shows only its full list.</td></tr>{{end}}
 </tbody></table></div>
 <form method="post" action="/instant/settings/rows" style="border-top:1px solid var(--line)">
 <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="library" value="{{.Library}}"><input type="hidden" name="user" value="{{.User}}"><input type="hidden" name="action" value="add">
@@ -192,7 +209,9 @@
     <div class="help kind-help"></div></div>
   <div><label>Title</label><input type="text" name="title" placeholder="e.g. Horror Night"></div>
   <div data-f="genre"><label>Genre</label><select name="genre"><option value="">Any</option>{{range .Genres}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
-  <div data-f="provider"><label>Streaming service</label><select name="provider"><option value="">Any</option>{{range .Providers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+  <div data-f="provider"><label>Streaming service</label><select name="provider" data-search="Type to filter services"><option value="">Any</option>{{range .Providers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></div>
+  <div data-f="language"><label>Original language</label><select name="language" data-search="Type to filter languages"><option value="">Any</option>{{range .Languages}}<option value="{{.Code}}">{{.Name}}</option>{{end}}</select></div>
+  <div data-f="country"><label>Country of origin</label><select name="country" data-search="Type to filter countries"><option value="">Any</option>{{range .Countries}}<option value="{{.Code}}">{{.Name}}</option>{{end}}</select></div>
   <div data-f="years"><label>Years</label><div style="display:flex;gap:6px"><input type="number" name="year_from" placeholder="1990"><input type="number" name="year_to" placeholder="1999"></div></div>
   <div data-f="sort"><label>Order</label><select name="sort"><option value="popular">Most popular</option><option value="rating">Best rated</option><option value="newest">Newest first</option></select></div>
   <div data-f="votes"><label>Minimum votes</label><input type="number" name="min_votes" min="0" placeholder="0"></div>

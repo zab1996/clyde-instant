@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/anime"
@@ -59,6 +60,8 @@ type onDemand struct {
 	burnedSubs   *lru.Cache[string] // releases with other subtitles in the picture
 	imageCache   *lru.Cache[image]  // posters and art in use, bounded (imageCacheBytes)
 	imageDisk    *diskcache.Cache   // the same on disk, so a restart keeps them; nil when it cannot be made
+	posterPause  atomic.Int64       // the poster service failed: not asked until then (unix)
+	posterFailed atomic.Int32       // its failures in a row
 	subs         *subtitleHooks
 }
 
@@ -537,6 +540,8 @@ func (od *onDemand) images(ctx context.Context, m *catalog.Movie, kind string) (
 	path, size := m.PosterPath, "w500"
 	if kind == "art" {
 		path, size = m.ArtPath, "w1280"
+	} else if data, ok := od.servicePoster(ctx, m); ok {
+		return data, "image/jpeg", nil
 	}
 	if path == "" {
 		return nil, "", fmt.Errorf("no image")

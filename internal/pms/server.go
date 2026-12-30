@@ -97,7 +97,13 @@ type Server struct {
 	// LibraryRows are a library's rows ("movies" or "tv") for the viewer
 	// with this token, in order; nil keeps the built-in rows.
 	LibraryRows func(ctx context.Context, section, token string) []LibraryRow
-	Images      func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
+	// HomeRows are the library's rows that are on Home, also those switched
+	// off in the library itself; nil keeps the built-in Home.
+	HomeRows func(ctx context.Context, section, token string) []LibraryRow
+	Images   func(ctx context.Context, m *catalog.Movie, kind string) ([]byte, string, error)
+	// PosterStamp changes when movie and show posters do, so that apps, which
+	// keep a picture by its address, fetch them again (optional).
+	PosterStamp func() int64
 	// Outdated reports a movie whose release was picked before the owner
 	// changed the Versions, so it is picked again (optional).
 	Outdated func(m *catalog.Movie) bool
@@ -261,6 +267,9 @@ func (s *Server) Handler() http.Handler {
 	get("/video/:/transcode/universal/subtitles", s.subtitleScript)
 	mux.HandleFunc("PUT /library/parts/{id}", s.selectStreams)
 	get("/hubs", s.homeHubs)
+	get("/hubs/promoted", s.homeHubs) // Home in Plex's own apps, one request per pinned library
+	get("/hubs/popularInLibraries", s.emptyList)
+	get("/hubs/sections/{id}/continueWatching/items", s.continueList)
 	get("/hubs/sections/{id}", s.sectionHubs)
 	get("/hubs/home/recentlyAdded", s.recentlyAddedHub)
 	get("/hubs/home/row/{row}", s.rowItems)

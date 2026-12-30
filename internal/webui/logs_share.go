@@ -133,6 +133,9 @@ func (s *Server) settingsSummary(ctx context.Context) string {
 	p("Clyde Instant %s on %s/%s", AppVersion, runtime.GOOS, runtime.GOARCH)
 	p("Direct play only: %s · convert sound for browsers: %s · Usenet mode: %s · Usenet disk cache: %d GB", onOff(c.Playback.DirectPlayOnly), onOff(c.Playback.ConvertBrowserAudio),
 		map[bool]string{true: "priority", false: "balanced"}[c.UsenetMode == "priority"], c.Storage.CacheMaxGB)
+	if u, err := url.Parse(c.PosterURL); err == nil && u.Host != "" {
+		p("Posters from: %s", u.Hostname())
+	}
 	var set []string
 	for k, ok := range s.App.Keys() {
 		if ok {

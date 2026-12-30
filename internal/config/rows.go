@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // LibraryRow is one row of a Plex library's home (Movies or TV Shows), in
 // the order shown. Built-in kinds need nothing else; discover kinds use the
@@ -9,7 +12,13 @@ type LibraryRow struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Kind    string `json:"kind"`
-	Enabled bool   `json:"enabled"`
+	Enabled bool   `json:"enabled"` // shown in its library
+	// Home shows it on Plex's Home as well, whether or not its library does;
+	// nil: as Home was before this could be chosen (OnHome).
+	Home *bool `json:"home,omitempty"`
+	// HomeTitle is its name on Home when that differs from Title: a row
+	// renamed while Home still had names of its own (keepHome).
+	HomeTitle string `json:"home_title,omitempty"`
 
 	Genre    int    `json:"genre,omitempty"`     // TMDB genre id
 	Provider int    `json:"provider,omitempty"`  // TMDB watch provider id (Netflix 8, ...)
@@ -17,7 +26,25 @@ type LibraryRow struct {
 	YearTo   int    `json:"year_to,omitempty"`
 	Sort     string `json:"sort,omitempty"` // popular, rating, newest
 	MinVotes int    `json:"min_votes,omitempty"`
-	List     string `json:"list,omitempty"` // TMDB list id, or MDBList "user/list"
+	Language string `json:"language,omitempty"` // original language, ISO 639-1 (ko)
+	Country  string `json:"country,omitempty"`  // country of origin, ISO 3166-1 (KR)
+	List     string `json:"list,omitempty"`     // TMDB list id, or MDBList "user/list"
+}
+
+// OnHome reports whether the row, of section "movies" or "tv", is on Plex's
+// Home. Continue Watching always is: Home has one for both libraries.
+func (r LibraryRow) OnHome(section string) bool {
+	switch {
+	case r.Kind == "continue":
+		return true
+	case r.Home != nil:
+		return *r.Home
+	case r.ID != r.Kind: // added by hand
+		return false
+	case section == "tv":
+		return r.Kind == "trending" || r.Kind == "popular"
+	}
+	return r.Kind == "mylist" || r.Kind == "trending" || r.Kind == "popular" || r.Kind == "recent"
 }
 
 // LibraryRows are the rows of both libraries. A nil list means the defaults;
@@ -29,6 +56,8 @@ type LibraryRows struct {
 	Users map[string]UserRows `json:"users,omitempty"`
 	// Region is the country streaming services are looked up in (US, GB...).
 	Region string `json:"region,omitempty"`
+	// HomeKept: keepHome has run, so a row missing from Home was taken off.
+	HomeKept bool `json:"home_kept,omitempty"`
 }
 
 // UserRows are one viewer's own rows; a nil list follows everyone's.
@@ -46,7 +75,7 @@ func cloneRows(rows []LibraryRow) []LibraryRow {
 }
 
 func (r LibraryRows) clone() LibraryRows {
-	out := LibraryRows{Movies: cloneRows(r.Movies), TV: cloneRows(r.TV), Region: r.Region}
+	out := LibraryRows{Movies: cloneRows(r.Movies), TV: cloneRows(r.TV), Region: r.Region, HomeKept: r.HomeKept}
 	if r.Users != nil {
 		out.Users = make(map[string]UserRows, len(r.Users))
 		for id, u := range r.Users {
@@ -54,6 +83,47 @@ func (r LibraryRows) clone() LibraryRows {
 		}
 	}
 	return out
+}
+
+// keepHome carries over Plex's Home from versions where it did not follow
+// these rows: a row of Home that was removed from its library comes back
+// switched off there, and a renamed one keeps its old name on Home. Once.
+func (r *LibraryRows) keepHome() {
+	if r.HomeKept {
+		return
+	}
+	r.HomeKept = true
+	r.Movies, r.TV = withHome(r.Movies, "movies"), withHome(r.TV, "tv")
+	for id, u := range r.Users {
+		u.Movies, u.TV = withHome(u.Movies, "movies"), withHome(u.TV, "tv")
+		r.Users[id] = u
+	}
+}
+
+func withHome(rows []LibraryRow, section string) []LibraryRow {
+	if rows == nil {
+		return nil // the defaults
+	}
+	defaults := DefaultMovieRows()
+	if section == "tv" {
+		defaults = DefaultTVRows()
+	}
+	rows, next := cloneRows(rows), 0
+	for _, d := range defaults {
+		if d.Kind == "continue" || !d.OnHome(section) {
+			continue
+		}
+		at := slices.IndexFunc(rows, func(r LibraryRow) bool { return r.ID == d.ID })
+		if at < 0 {
+			on := true
+			d.Enabled, d.Home = false, &on
+			rows, at = slices.Insert(rows, next, d), next
+		} else if rows[at].Home == nil && rows[at].Title != d.Title {
+			rows[at].HomeTitle = d.Title
+		}
+		next = at + 1
+	}
+	return rows
 }
 
 // RowsForUser is what a viewer sees in a library, and whether those rows are
@@ -124,7 +194,7 @@ var RowKinds = []RowKind{
 	{"genre", "Genre", "Popular titles of one genre.", true, true, false},
 	{"provider", "Streaming service", "What a service (Netflix, Disney+...) carries in your region.", true, true, false},
 	{"decade", "Years", "Popular titles from a range of years (a decade).", true, true, false},
-	{"discover", "Custom mix", "Genre, service, years, sort and minimum votes together.", true, true, false},
+	{"discover", "Custom mix", "Genre, service, language, country, years, sort and minimum votes together.", true, true, false},
 	{"tmdb_list", "TMDB list", "A public list on themoviedb.org, by its number.", true, true, false},
 	{"mdblist", "MDBList list", "A public list on mdblist.com, by its address.", true, true, false},
 }

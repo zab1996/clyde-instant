@@ -227,6 +227,16 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 		msg = "Playback saved"
+	case "posters":
+		err = s.Config.Update(func(c *config.Config) error {
+			u := strings.TrimSpace(r.FormValue("poster_url"))
+			if err := config.CheckPosterURL(u); err != nil {
+				return err
+			}
+			c.PosterURL = u
+			return nil
+		})
+		msg = "Posters saved"
 	case "keys":
 		msg, err = s.saveKeys(r)
 	case "usenet":

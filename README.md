@@ -86,7 +86,11 @@ debrid and Usenet.
   different Version away from home, e.g. 4K at home and 1080p remote. Rows
   can be copied from one person to others.
 - **Your rows:** choose, order and add the rows of the Movies and TV Shows
-  libraries (genre, streaming service, years, TMDB and public MDBList lists).
+  libraries (genre, streaming service, language, country, years, TMDB and
+  public MDBList lists), and which of them are on Plex's Home too.
+- **Posters with ratings and tags (optional):** paste a poster address from
+  [btttr.cc](https://btttr.cc/configure) (or a similar service) under
+  Settings → Metadata; titles it does not have keep their TMDB poster.
 - **Subtitles:** downloaded on Play from OpenSubtitles (login only, no API key),
   SubDL, SubSource, Gestdown and TVsubtitles, matched to the release that plays.
   They show in Plex apps and in Plex Web.

@@ -10,8 +10,19 @@ import (
 	"github.com/zab1996/clyde-instant/internal/catalog"
 )
 
-func imageURL(m *catalog.Movie, kind string) string {
-	return fmt.Sprintf("/library/metadata/%d/%s/%d", m.ID, kind, m.AddedAt)
+func (s *Server) imageURL(m *catalog.Movie, kind string) string {
+	if m.Show != nil { // an episode's still is never a service's poster
+		return fmt.Sprintf("/library/metadata/%d/%s/%d", m.ID, kind, m.AddedAt)
+	}
+	return s.tvImage(m.ID, kind, m.AddedAt)
+}
+
+// tvImage is the address of a show's or season's picture.
+func (s *Server) tvImage(id int, kind string, ts int64) string {
+	if kind == "thumb" && s.PosterStamp != nil {
+		ts += s.PosterStamp()
+	}
+	return fmt.Sprintf("/library/metadata/%d/%s/%d", id, kind, ts)
 }
 
 func hasImage(m *catalog.Movie, kind string) bool {

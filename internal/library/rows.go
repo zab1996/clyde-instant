@@ -14,14 +14,14 @@ import (
 // rowKey identifies a row's TMDB query, so rows asking the same thing share
 // one cached answer (an hour) whatever they are called.
 func rowKey(tv bool, r config.LibraryRow, region string) string {
-	return fmt.Sprintf("row:%t:%s:%d:%d:%d:%d:%s:%d:%s:%s", tv, r.Kind, r.Genre, r.Provider, r.YearFrom, r.YearTo, r.Sort, r.MinVotes, r.List, region)
+	return fmt.Sprintf("row:%t:%s:%d:%d:%d:%d:%s:%d:%s:%s:%s:%s", tv, r.Kind, r.Genre, r.Provider, r.YearFrom, r.YearTo, r.Sort, r.MinVotes, r.Language, r.Country, r.List, region)
 }
 
 // fetchFor turns a row into its TMDB query; nil for kinds that are not
 // TMDB rows (continue, watchlist...).
 func (l *Library) fetchFor(tv bool, r config.LibraryRow, region string) func(context.Context) ([]int, error) {
 	d := tmdb.Discover{TV: tv, Genre: r.Genre, Provider: r.Provider, Region: region, YearFrom: r.YearFrom, YearTo: r.YearTo,
-		Sort: r.Sort, MinVotes: r.MinVotes}
+		Sort: r.Sort, MinVotes: r.MinVotes, Language: r.Language, Country: r.Country}
 	if r.Sort == "newest" {
 		d.Until = l.now().Format("2006-01-02")
 		if !tv {
