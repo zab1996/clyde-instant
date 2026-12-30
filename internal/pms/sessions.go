@@ -48,6 +48,8 @@ type Session struct {
 	AudioOut          string // what the sound is converted to, "" when it is not
 	VideoOut          string // what the picture is converted to, "" when it is not
 
+	Burn bool // a subtitle is drawn into the picture
+
 	Mode       string
 	State      string // playing, paused, buffering
 	PositionMs int64

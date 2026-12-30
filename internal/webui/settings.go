@@ -187,6 +187,8 @@ func (s *Server) settingsSave(w http.ResponseWriter, r *http.Request) {
 	case "server":
 		err = s.Config.Update(func(c *config.Config) error {
 			c.Server.Name = strings.TrimSpace(r.FormValue("name"))
+			c.Server.MoviesName = strings.TrimSpace(r.FormValue("movies_name"))
+			c.Server.TVName = strings.TrimSpace(r.FormValue("tv_name"))
 			c.Server.Listen = strings.TrimSpace(r.FormValue("listen"))
 			c.Server.Publish = lines(r.FormValue("publish"))
 			port, perr := strconv.Atoi(strings.TrimSpace(r.FormValue("remote_port")))

@@ -94,6 +94,10 @@ type Server struct {
 	// Watchlist is the viewer's own Plex watchlist (by the token their app
 	// sends), for the "Your Watchlist" rows of Movies and TV Shows.
 	Watchlist func(ctx context.Context, token string) ([]*catalog.Movie, []*catalog.Show)
+	// LibraryNames are the owner's names for the two libraries; "" keeps
+	// "Movies" or "TV Shows". Only the name changes, never the key or uuid
+	// that shares and pinned libraries go by. Optional.
+	LibraryNames func() (movies, tv string)
 	// LibraryRows are a library's rows ("movies" or "tv") for the viewer
 	// with this token, in order; nil keeps the built-in rows.
 	LibraryRows func(ctx context.Context, section, token string) []LibraryRow
@@ -199,15 +203,34 @@ func (s *Server) identityNames() (name, owner string) {
 // Sessions lists what clients are playing now.
 func (s *Server) Sessions() []Session { return s.sessions.list() }
 
+// moviesName and tvName are the libraries' names in Plex apps.
+func (s *Server) moviesName() string {
+	if s.LibraryNames != nil {
+		if movies, _ := s.LibraryNames(); movies != "" {
+			return movies
+		}
+	}
+	return "Movies"
+}
+
+func (s *Server) tvName() string {
+	if s.LibraryNames != nil {
+		if _, tv := s.LibraryNames(); tv != "" {
+			return tv
+		}
+	}
+	return "TV Shows"
+}
+
 func (s *Server) sectionUUID() string   { return s.libraryUUID("movies") }
 func (s *Server) tvSectionUUID() string { return s.libraryUUID("tv") }
 
 // Sections are the libraries, as registered with plex.tv (key, type, title,
 // uuid), so the owner can share them.
 func (s *Server) Sections() []plextv.Section {
-	out := []plextv.Section{{Key: moviesSectionID, Type: "movie", Title: "Movies", UUID: s.sectionUUID()}}
+	out := []plextv.Section{{Key: moviesSectionID, Type: "movie", Title: s.moviesName(), UUID: s.sectionUUID()}}
 	if s.TV != nil {
-		out = append(out, plextv.Section{Key: tvSectionID, Type: "show", Title: "TV Shows", UUID: s.tvSectionUUID()})
+		out = append(out, plextv.Section{Key: tvSectionID, Type: "show", Title: s.tvName(), UUID: s.tvSectionUUID()})
 	}
 	return out
 }

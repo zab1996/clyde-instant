@@ -17,9 +17,9 @@ import (
 
 // itemContainer wraps one movie or episode, naming the library it is in.
 func (s *Server) itemContainer(m *catalog.Movie) *Node {
-	id, title, uuid := moviesSectionID, "Movies", s.sectionUUID()
+	id, title, uuid := moviesSectionID, s.moviesName(), s.sectionUUID()
 	if m.IsEpisode() {
-		id, title, uuid = tvSectionID, "TV Shows", s.tvSectionUUID()
+		id, title, uuid = tvSectionID, s.tvName(), s.tvSectionUUID()
 	}
 	return Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", id),
 		A("librarySectionTitle", title), A("librarySectionUUID", uuid), A("mediaTagPrefix", mediaTagPrefix),
@@ -55,7 +55,7 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 	v := N("Video", "Metadata",
 		A("ratingKey", strconv.Itoa(m.ID)), A("key", fmt.Sprintf("/library/metadata/%d", m.ID)),
 		A("guid", fmt.Sprintf("com.plexapp.agents.themoviedb://%d?lang=en", m.TMDBID)),
-		A("type", "movie"), A("title", m.Title), A("librarySectionTitle", "Movies"),
+		A("type", "movie"), A("title", m.Title), A("librarySectionTitle", s.moviesName()),
 		A("librarySectionID", moviesSectionID), A("librarySectionKey", moviesSectionKey),
 		A("year", m.Year), A("duration", mi.DurationMs), A("addedAt", m.AddedAt), A("updatedAt", m.AddedAt))
 	if m.Studio != "" {
@@ -128,16 +128,15 @@ func addCredits(n *Node, cast []catalog.Person, directors, writers []string) {
 // convert the video to burn it in. A downloaded SRT stands in for them.
 func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 	mi := m.Info()
-	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs))
 	if mi.Placeholder {
 		// Not probed yet: no release is picked, so nothing is known about the
 		// file. Saying nothing, as for a title whose file is being analysed,
 		// beats a guess: apps choose direct play and their decoder from these
 		// fields, and a guessed "H.264 1080p" for what turns out to be 4K HEVC
 		// can set them up wrong. They ask again at Play, which waits for it.
-		return media.Add(N("Part", "Part", A("id", m.ID), A("key", partKey(m, tag)), A("duration", mi.DurationMs),
-			A("file", partFileName(m, mi))))
+		return blankMedia(m, tag, mi)
 	}
+	media := N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs))
 	media.Set("bitrate", mi.BitrateK).Set("container", mi.Container)
 	if vs := mi.Video(); vs != nil {
 		media.Set("width", vs.Width).Set("height", vs.Height).Set("videoCodec", plexCodec(vs.Codec)).
@@ -178,6 +177,13 @@ func mediaNode(m *catalog.Movie, tag string, detail, hideImageSubs bool) *Node {
 		}
 	}
 	return media.Add(part)
+}
+
+// blankMedia is a title's media with nothing said about the file.
+func blankMedia(m *catalog.Movie, tag string, mi *catalog.MediaInfo) *Node {
+	return N("Media", "Media", A("id", m.ID), A("duration", mi.DurationMs)).Add(
+		N("Part", "Part", A("id", m.ID), A("key", partKey(m, tag)), A("duration", mi.DurationMs),
+			A("file", partFileName(m, mi))))
 }
 
 // childID numbers an item's streams and markers. Plex Web is JavaScript,

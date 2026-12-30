@@ -68,7 +68,7 @@ func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 	section := N("Directory", "Directory", A("agent", "tv.plex.agents.movie"), A("language", "en-US"),
 		A("refreshing", false), A("scanner", "Plex Movie"), A("uuid", s.sectionUUID()),
 		A("id", strconv.Itoa(moviesSectionID)), A("key", moviesSectionKey),
-		A("hubKey", "/hubs/sections/1"), A("type", "movie"), A("title", "Movies"),
+		A("hubKey", "/hubs/sections/1"), A("type", "movie"), A("title", s.moviesName()),
 		A("updatedAt", s.latestAdded()), A("scannedAt", s.latestAdded()))
 	section.Add(
 		N("Pivot", "Pivot", A("id", "recommended"), A("key", "/hubs/sections/1"), A("type", "hub"),

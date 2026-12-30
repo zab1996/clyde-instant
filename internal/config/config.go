@@ -57,9 +57,13 @@ type Config struct {
 }
 
 type Server struct {
-	Name    string   `json:"name"`
-	Listen  string   `json:"listen"`  // host:port for the PMS protocol and web UI
-	Publish []string `json:"publish"` // URLs given to plex.tv for clients
+	Name string `json:"name"`
+	// MoviesName and TVName are the libraries' names in Plex apps; empty:
+	// "Movies" and "TV Shows".
+	MoviesName string   `json:"movies_name,omitempty"`
+	TVName     string   `json:"tv_name,omitempty"`
+	Listen     string   `json:"listen"`  // host:port for the PMS protocol and web UI
+	Publish    []string `json:"publish"` // URLs given to plex.tv for clients
 	// RemotePort is the port forwarded on the router to Listen's port, for
 	// remote access as Plex does it: the public address plex.tv sees is
 	// published with it, and secure plex.direct connections are served.

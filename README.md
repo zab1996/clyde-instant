@@ -88,6 +88,7 @@ debrid and Usenet.
 - **Your rows:** choose, order and add the rows of the Movies and TV Shows
   libraries (genre, streaming service, language, country, years, TMDB and
   public MDBList lists), and which of them are on Plex's Home too.
+  The two libraries can be renamed under Settings → Server.
 - **Posters with ratings and tags (optional):** paste a poster address from
   [btttr.cc](https://btttr.cc/configure) (or a similar service) under
   Settings → Metadata; titles it does not have keep their TMDB poster.
