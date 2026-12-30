@@ -13,16 +13,17 @@ import (
 	"github.com/zab1996/clyde-instant/internal/watch"
 )
 
-// libraryRows are a library's enabled rows, in order, for one viewer: their
-// own when they have any, else everyone's. viewer maps a token to its account.
-func (od *onDemand) libraryRows(wl *watchlists, watched *watch.Store, viewer func(context.Context, string) int64) func(ctx context.Context, section, token string) []pms.LibraryRow {
+// libraryRows are a library's rows that are on, in order, for one viewer:
+// their own when they have any, else everyone's. home: those on Plex's Home
+// instead. viewer maps a token to its account.
+func (od *onDemand) libraryRows(wl *watchlists, watched *watch.Store, viewer func(context.Context, string) int64, home bool) func(ctx context.Context, section, token string) []pms.LibraryRow {
 	return func(ctx context.Context, section, token string) []pms.LibraryRow {
 		c := od.cfg.Get()
 		var out []pms.LibraryRow
 		user := viewer(ctx, token)
 		rows, _ := c.RowsForUser(section, strconv.FormatInt(user, 10))
 		for _, r := range rows {
-			if !r.Enabled {
+			if on := map[bool]bool{false: r.Enabled, true: r.OnHome(section)}[home]; !on {
 				continue
 			}
 			row := pms.LibraryRow{ID: r.ID, Title: r.Title, Kind: r.Kind}

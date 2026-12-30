@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 type rowView struct {
 	config.LibraryRow
 	KindLabel, Detail string
+	AtHome            bool // on Plex's Home
 }
 
 // Viewer is a person who may use the server, by plex.tv account id.
@@ -45,6 +47,7 @@ type rowsData struct {
 	Kinds                       []config.RowKind
 	MovieGenres, TVGenres       []tmdb.Named
 	MovieProviders, TVProviders []tmdb.Named
+	Languages, Countries        []tmdb.Named
 	Region                      string
 }
 
@@ -57,7 +60,16 @@ func nameOf(list []tmdb.Named, id int) string {
 	return "#" + strconv.Itoa(id)
 }
 
-// rowsPageData gathers the rows and the genre and service names (from TMDB,
+func nameOfCode(list []tmdb.Named, code string) string {
+	for _, n := range list {
+		if n.Code == code {
+			return n.Name
+		}
+	}
+	return code
+}
+
+// rowsPageData gathers the rows and the genre, service, language and country names (from TMDB,
 // cached a day; empty without a TMDB key).
 func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 	c := s.Config.Get()
@@ -76,6 +88,8 @@ func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 		d.TVGenres, _ = lib.TMDB.Genres(ctx, true)
 		d.MovieProviders, _ = lib.TMDB.Providers(ctx, false, d.Region)
 		d.TVProviders, _ = lib.TMDB.Providers(ctx, true, d.Region)
+		d.Languages, _ = lib.TMDB.Languages(ctx)
+		d.Countries, _ = lib.TMDB.Countries(ctx)
 	}
 	view := func(tv bool, rows []config.LibraryRow) []rowView {
 		genres, providers := d.MovieGenres, d.MovieProviders
@@ -84,7 +98,7 @@ func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 		}
 		var out []rowView
 		for _, r := range rows {
-			v := rowView{LibraryRow: r}
+			v := rowView{LibraryRow: r, AtHome: r.OnHome(map[bool]string{true: "tv", false: "movies"}[tv])}
 			if k, ok := config.KindOf(r.Kind); ok {
 				v.KindLabel = k.Label
 			}
@@ -94,6 +108,12 @@ func (s *Server) rowsPageData(ctx context.Context, user string) rowsData {
 			}
 			if r.Provider > 0 {
 				parts = append(parts, nameOf(providers, r.Provider)+" ("+d.Region+")")
+			}
+			if r.Language != "" {
+				parts = append(parts, nameOfCode(d.Languages, r.Language))
+			}
+			if r.Country != "" {
+				parts = append(parts, "from "+nameOfCode(d.Countries, r.Country))
 			}
 			switch {
 			case r.YearFrom > 0 && r.YearTo > 0:
@@ -235,6 +255,9 @@ func (s *Server) saveRows(r *http.Request) (string, error) {
 			switch action {
 			case "toggle":
 				rows[at].Enabled = !rows[at].Enabled
+			case "toggle_home":
+				on := !rows[at].OnHome(section)
+				rows[at].Home = &on
 			case "rename":
 				if t := strings.TrimSpace(r.FormValue("title")); t != "" {
 					rows[at].Title = t
@@ -304,6 +327,11 @@ func (s *Server) copyRows(r *http.Request, user, name string) (string, error) {
 	return fmt.Sprintf("%s copied to %d people", from, len(targets)), err
 }
 
+var (
+	rowLanguage = regexp.MustCompile(`^[a-z]{2}$`)
+	rowCountry  = regexp.MustCompile(`^[A-Z]{2}$`)
+)
+
 func rowFromForm(r *http.Request, section string) (config.LibraryRow, error) {
 	kind := r.FormValue("kind")
 	k, ok := config.KindOf(kind)
@@ -330,7 +358,13 @@ func rowFromForm(r *http.Request, section string) (config.LibraryRow, error) {
 		}
 	case "discover":
 		row.Genre, row.Provider, row.YearFrom, row.YearTo, row.MinVotes = num("genre"), num("provider"), num("year_from"), num("year_to"), num("min_votes")
-		row.Sort = r.FormValue("sort")
+		row.Sort, row.Language, row.Country = r.FormValue("sort"), r.FormValue("language"), r.FormValue("country")
+		if row.Language != "" && !rowLanguage.MatchString(row.Language) {
+			return row, fmt.Errorf("pick a language from the list")
+		}
+		if row.Country != "" && !rowCountry.MatchString(row.Country) {
+			return row, fmt.Errorf("pick a country from the list")
+		}
 	case "tmdb_list":
 		row.List = strings.TrimSpace(r.FormValue("list"))
 		if i := strings.Index(row.List, "/list/"); i >= 0 { // a pasted list URL

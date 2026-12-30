@@ -9,7 +9,10 @@ type LibraryRow struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
 	Kind    string `json:"kind"`
-	Enabled bool   `json:"enabled"`
+	Enabled bool   `json:"enabled"` // shown in its library
+	// Home shows it on Plex's Home as well, whether or not its library does;
+	// nil: as Home was before this could be chosen (OnHome).
+	Home *bool `json:"home,omitempty"`
 
 	Genre    int    `json:"genre,omitempty"`     // TMDB genre id
 	Provider int    `json:"provider,omitempty"`  // TMDB watch provider id (Netflix 8, ...)
@@ -17,7 +20,25 @@ type LibraryRow struct {
 	YearTo   int    `json:"year_to,omitempty"`
 	Sort     string `json:"sort,omitempty"` // popular, rating, newest
 	MinVotes int    `json:"min_votes,omitempty"`
-	List     string `json:"list,omitempty"` // TMDB list id, or MDBList "user/list"
+	Language string `json:"language,omitempty"` // original language, ISO 639-1 (ko)
+	Country  string `json:"country,omitempty"`  // country of origin, ISO 3166-1 (KR)
+	List     string `json:"list,omitempty"`     // TMDB list id, or MDBList "user/list"
+}
+
+// OnHome reports whether the row, of section "movies" or "tv", is on Plex's
+// Home. Continue Watching always is: Home has one for both libraries.
+func (r LibraryRow) OnHome(section string) bool {
+	switch {
+	case r.Kind == "continue":
+		return true
+	case r.Home != nil:
+		return *r.Home
+	case r.ID != r.Kind: // added by hand
+		return false
+	case section == "tv":
+		return r.Kind == "trending" || r.Kind == "popular"
+	}
+	return r.Kind == "mylist" || r.Kind == "trending" || r.Kind == "popular" || r.Kind == "recent"
 }
 
 // LibraryRows are the rows of both libraries. A nil list means the defaults;
@@ -124,7 +145,7 @@ var RowKinds = []RowKind{
 	{"genre", "Genre", "Popular titles of one genre.", true, true, false},
 	{"provider", "Streaming service", "What a service (Netflix, Disney+...) carries in your region.", true, true, false},
 	{"decade", "Years", "Popular titles from a range of years (a decade).", true, true, false},
-	{"discover", "Custom mix", "Genre, service, years, sort and minimum votes together.", true, true, false},
+	{"discover", "Custom mix", "Genre, service, language, country, years, sort and minimum votes together.", true, true, false},
 	{"tmdb_list", "TMDB list", "A public list on themoviedb.org, by its number.", true, true, false},
 	{"mdblist", "MDBList list", "A public list on mdblist.com, by its address.", true, true, false},
 }

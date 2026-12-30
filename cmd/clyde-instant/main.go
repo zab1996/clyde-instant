@@ -217,8 +217,10 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		SubtitleOn:            od.subs.subtitleOn,
 		SubtitleLanguages:     od.subs.languages,
 		Watchlist:             wl.For,
-		LibraryRows:           od.libraryRows(wl, watched, own.viewer),
+		LibraryRows:           od.libraryRows(wl, watched, own.viewer, false),
+		HomeRows:              od.libraryRows(wl, watched, own.viewer, true),
 		Images:                od.images,
+		PosterStamp:           od.posterStamp,
 		Refresh:               od.refresh,
 		Outdated:              od.outdated,
 		Markers: func(ctx context.Context, m *catalog.Movie) []markers.Marker {

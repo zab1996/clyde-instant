@@ -121,3 +121,36 @@ func TestCopyRowsToOthers(t *testing.T) {
 		t.Error("Users page lacks the Copy rows form")
 	}
 }
+
+func TestCustomMixLanguageAndCountry(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	add := func(lang, country string) string {
+		loc, _ := url.QueryUnescape(post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {"/instant/users"}, "library": {"tv"},
+			"action": {"add"}, "kind": {"discover"}, "title": {"K-drama"}, "language": {lang}, "country": {country}}).Header().Get("Location"))
+		return loc
+	}
+	add("ko", "KR")
+	rows := s.Config.Get().RowsFor("tv")
+	if r := rows[len(rows)-1]; r.Title != "K-drama" || r.Language != "ko" || r.Country != "KR" {
+		t.Errorf("row = %+v", r)
+	}
+	for _, bad := range [][2]string{{"korean", ""}, {"", "kr"}} {
+		if loc := add(bad[0], bad[1]); !strings.Contains(loc, "Not saved") {
+			t.Errorf("%v accepted: %s", bad, loc)
+		}
+	}
+}
+
+func TestRowHomeToggle(t *testing.T) {
+	s, _, h, cookie := newTest(t)
+	row := func() config.LibraryRow { return s.Config.Get().RowsFor("tv")[4] } // On the Air
+	toggle := func() {
+		post(t, h, cookie, "/instant/settings/rows", url.Values{"return": {"/instant/users"}, "library": {"tv"}, "action": {"toggle_home"}, "id": {"on_the_air"}})
+	}
+	for _, want := range []bool{true, false} {
+		toggle()
+		if r := row(); r.ID != "on_the_air" || r.OnHome("tv") != want || !r.Enabled {
+			t.Errorf("row = %+v, want on Home %v and still in the library", r, want)
+		}
+	}
+}

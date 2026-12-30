@@ -38,6 +38,16 @@ func (s *Server) homeHubs(w http.ResponseWriter, r *http.Request) {
 	if want("home.continue") {
 		c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue"))
 	}
+	if s.HomeRows != nil {
+		// Asked only for Continue Watching (Plezy): the rows need not be built.
+		if !onlyContinue(r) {
+			for _, hub := range s.homeRowHubs(r, want) {
+				c.Add(hub)
+			}
+		}
+		writeNode(w, r, c)
+		return
+	}
 	for _, hr := range homeRows {
 		if want(hr.identifier) {
 			c.Add(s.rowHub(r.Context(), hr.row, "/hubs/home/row/"+hr.row, hr.title, hr.identifier))
@@ -55,7 +65,16 @@ func (s *Server) homeHubs(w http.ResponseWriter, r *http.Request) {
 // (Plezy builds Continue Watching from identifier=home.continue,home.ondeck
 // and lists every item it gets back). No identifier: every row.
 func hubsWanted(r *http.Request) func(string) bool {
-	var ids []string
+	ids := hubIDs(r)
+	return func(id string) bool { return len(ids) == 0 || slices.Contains(ids, id) }
+}
+
+func onlyContinue(r *http.Request) bool {
+	ids := hubIDs(r)
+	return len(ids) > 0 && !slices.ContainsFunc(ids, func(id string) bool { return id != "home.continue" && id != "home.ondeck" })
+}
+
+func hubIDs(r *http.Request) (ids []string) {
 	for _, v := range r.URL.Query()["identifier"] {
 		for _, id := range strings.Split(v, ",") {
 			if id = strings.TrimSpace(id); id != "" {
@@ -63,7 +82,7 @@ func hubsWanted(r *http.Request) func(string) bool {
 			}
 		}
 	}
-	return func(id string) bool { return len(ids) == 0 || slices.Contains(ids, id) }
+	return ids
 }
 
 // keepWantedHubs drops the hubs an identifier= filter did not ask for.

@@ -366,6 +366,7 @@ var builtin = []struct {
 	// TMDB allows about 50 requests a second.
 	{"TMDB", Rule{PerSecond: 40, Burst: 40}, []string{"api.themoviedb.org"}},
 	{"TMDB images", Rule{PerSecond: 20, Burst: 40}, []string{"image.tmdb.org"}},
+	{"btttr.cc posters", Rule{PerSecond: 20, Burst: 40}, []string{"btttr.cc"}},
 	{"TVDB", Rule{PerSecond: 5, Burst: 10}, []string{"api4.thetvdb.com"}},
 	{"Torrentio", Rule{PerSecond: 1, Burst: 3}, []string{"torrentio.strem.fun"}},
 	{"Nyaa", Rule{PerSecond: 0.5, Burst: 2}, []string{"nyaa.si"}},

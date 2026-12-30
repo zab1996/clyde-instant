@@ -40,6 +40,10 @@ type Config struct {
 	Scrapers []Scraper `json:"scrapers"`
 	// Rows are the Plex libraries' rows (Settings > Library rows).
 	Rows LibraryRows `json:"library_rows,omitempty"`
+	// PosterURL is where movie and show posters come from when set: a poster
+	// service's address (btttr.cc, RPDB) with {imdb_id}, or {type} and
+	// {tmdb_id}, in it. Empty: TMDB's own posters.
+	PosterURL string `json:"poster_url,omitempty"`
 	// UserVersions is the Version of each viewer with one of their own, by
 	// plex.tv account id; the others have the active one.
 	UserVersions map[string]string `json:"user_versions,omitempty"`
@@ -67,6 +71,21 @@ type Server struct {
 	// TimeZone is where "today" is (an IANA name such as America/Toronto);
 	// empty: this machine's.
 	TimeZone string `json:"time_zone,omitempty"`
+}
+
+// CheckPosterURL says what is wrong with a poster address, if anything.
+func CheckPosterURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("poster address: a full address starting with https://")
+	}
+	if !strings.Contains(raw, "{imdb_id}") && !strings.Contains(raw, "{tmdb_id}") {
+		return errors.New("poster address: it needs {imdb_id} or {tmdb_id} where the title goes")
+	}
+	return nil
 }
 
 // Zone is the time zone in use.

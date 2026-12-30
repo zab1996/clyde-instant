@@ -1,10 +1,10 @@
 {{define "rows_section"}}
-<div class="note">These are the rows Plex apps show at the top of the <b>Movies</b> and <b>TV Shows</b> libraries, in this order. Turn rows off, rename them, or add your own: a genre, a streaming service, a range of years, a custom mix, or a public TMDB list. Each row is refreshed at most once an hour.</div>
+<div class="note">These are the rows Plex apps show at the top of the <b>Movies</b> and <b>TV Shows</b> libraries, in this order. <b>Library</b> shows a row there, <b>Home</b> puts it on Plex's Home screen: Continue Watching first, then the Movies rows, then the TV Shows rows. Turn rows off, rename them, or add your own: a genre, a streaming service, a range of years, a custom mix, or a public TMDB list. Each row is refreshed at most once an hour.</div>
 {{$d := .Rows}}
 <p class="panel-desc" style="margin:0 0 14px">{{if $d.User}}What <b>{{$d.UserName}}</b> sees. Until you change a library here it follows Everyone; after that it keeps its own rows, and changes to Everyone no longer reach it.
   {{else}}What people see unless they have rows of their own.{{end}}</p>
-{{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.MoviesOwn}}
-{{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.TVOwn}}
+{{template "rows_panel" dict "Title" "Movies" "Library" "movies" "Rows" $d.Movies "Kinds" $d.Kinds "Genres" $d.MovieGenres "Providers" $d.MovieProviders "Languages" $d.Languages "Countries" $d.Countries "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.MoviesOwn}}
+{{template "rows_panel" dict "Title" "TV Shows" "Library" "tv" "Rows" $d.TV "Kinds" $d.Kinds "Genres" $d.TVGenres "Providers" $d.TVProviders "Languages" $d.Languages "Countries" $d.Countries "Return" .Return "User" $d.User "UserName" $d.UserName "Own" $d.TVOwn}}
 {{if or $d.User (gt (len $d.Tabs) 0)}}<form method="post" action="/instant/settings/rows" class="panel">
 <input type="hidden" name="return" value="{{.Return}}"><input type="hidden" name="action" value="copy"><input type="hidden" name="user" value="{{$d.User}}">
 <div class="panel-head"><h2>Copy rows</h2></div>
@@ -24,12 +24,76 @@
 <script>
 function rowFields(sel) {
   const form = sel.closest("form"), k = sel.value;
-  const show = {genre: ["genre", "sort"], provider: ["provider", "sort"], decade: ["years", "sort"], discover: ["genre", "provider", "years", "sort", "votes"], tmdb_list: ["list"], mdblist: ["mdblist"]}[k] || [];
+  const show = {genre: ["genre", "sort"], provider: ["provider", "sort"], decade: ["years", "sort"], discover: ["genre", "provider", "language", "country", "years", "sort", "votes"], tmdb_list: ["list"], mdblist: ["mdblist"]}[k] || [];
   form.querySelectorAll("[data-f]").forEach(el => el.style.display = show.includes(el.dataset.f) ? "" : "none");
   const help = sel.options[sel.selectedIndex].dataset.help || "";
   form.querySelector(".kind-help").textContent = help;
 }
 document.querySelectorAll("select[name=kind]").forEach(rowFields);
+
+// Long lists (services, languages, countries) are typed into to filter them.
+// The select stays the form's value; without JavaScript it is used as it is.
+document.querySelectorAll("select[data-search]").forEach((sel, n) => {
+  const box = document.createElement("div"), input = document.createElement("input"), list = document.createElement("div");
+  box.className = "combo"; list.className = "combo-list"; list.id = "combo-" + n; list.hidden = true;
+  const label = sel.closest("div").querySelector("label");
+  for (const [k, v] of Object.entries({type: "text", autocomplete: "off", spellcheck: "false", role: "combobox", "aria-label": label.textContent,
+    "aria-autocomplete": "list", "aria-expanded": "false", "aria-controls": list.id})) input.setAttribute(k, v);
+  list.setAttribute("role", "listbox");
+  const options = [...sel.options].map((o, i) => {
+    const el = document.createElement("div");
+    el.textContent = o.text; el.id = list.id + "-" + i; el.setAttribute("role", "option");
+    // Keeps the field focused, so its blur does not close the list first.
+    el.addEventListener("mousedown", ev => ev.preventDefault());
+    el.addEventListener("click", () => choose(i));
+    list.append(el);
+    return el;
+  });
+  const none = document.createElement("div");
+  none.className = "combo-none"; none.textContent = "Nothing matches"; list.append(none);
+  // Accents do not matter: "turk" finds "Türkiye".
+  const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  let at = -1;
+  const shown = () => options.filter(o => !o.hidden);
+  function mark(el) {
+    options.forEach(o => o.classList.toggle("at", o === el));
+    at = options.indexOf(el);
+    if (el) { el.scrollIntoView({block: "nearest"}); input.setAttribute("aria-activedescendant", el.id); }
+    else input.removeAttribute("aria-activedescendant");
+  }
+  function filter(q) {
+    const words = plain(q).split(/\s+/).filter(Boolean);
+    options.forEach(o => { const t = plain(o.textContent); o.hidden = !words.every(w => t.includes(w)); });
+    none.hidden = shown().length > 0;
+  }
+  function open() {
+    if (!list.hidden) return;
+    list.hidden = false; input.setAttribute("aria-expanded", "true");
+    input.value = ""; input.placeholder = sel.dataset.search;
+    filter(""); mark(options[sel.selectedIndex]);
+  }
+  function close() {
+    list.hidden = true; input.setAttribute("aria-expanded", "false"); mark(null);
+    input.placeholder = ""; input.value = sel.options[sel.selectedIndex].text;
+  }
+  function choose(i) { sel.selectedIndex = i; close(); }
+  input.addEventListener("focus", open);
+  input.addEventListener("click", open);
+  input.addEventListener("blur", close);
+  input.addEventListener("input", () => { const q = input.value; if (list.hidden) { open(); input.value = q; } filter(q); mark(shown()[0]); });
+  input.addEventListener("keydown", ev => {
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      if (list.hidden) { open(); return; }
+      const v = shown(), i = v.indexOf(options[at]) + (ev.key === "ArrowDown" ? 1 : -1);
+      if (v[i]) mark(v[i]);
+    } else if (ev.key === "Enter" && !list.hidden) {
+      ev.preventDefault(); // choosing, not adding the row yet
+      if (at >= 0) choose(at);
+    } else if (ev.key === "Escape" && !list.hidden) { ev.preventDefault(); close(); }
+  });
+  sel.style.display = "none"; sel.after(box); box.append(input, list); close();
+});
 
 // Drag a row by its handle (mouse or touch), or focus the handle and use the
 // arrow keys. The order is saved as soon as the row is dropped.

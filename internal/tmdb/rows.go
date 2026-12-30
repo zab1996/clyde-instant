@@ -42,9 +42,11 @@ func (c *Client) ListItems(ctx context.Context, id string) (movies, shows []int,
 	return movies, shows, nil
 }
 
-// Named is an id with a name (a genre, a streaming service).
+// Named is an id with a name (a genre, a streaming service), or a code with
+// one (a language, a country).
 type Named struct {
 	ID   int
+	Code string
 	Name string
 }
 
@@ -94,7 +96,7 @@ func (c *Client) Genres(ctx context.Context, tv bool) ([]Named, error) {
 		}
 		var out []Named
 		for _, g := range res.Genres {
-			out = append(out, Named{g.ID, g.Name})
+			out = append(out, Named{ID: g.ID, Name: g.Name})
 		}
 		return out, nil
 	})
@@ -120,8 +122,39 @@ func (c *Client) Providers(ctx context.Context, tv bool, region string) ([]Named
 		})
 		var out []Named
 		for _, p := range res.Results {
-			out = append(out, Named{p.ID, p.Name})
+			out = append(out, Named{ID: p.ID, Name: p.Name})
 		}
+		return out, nil
+	})
+}
+
+// Languages lists the languages a title can be from, by English name.
+func (c *Client) Languages(ctx context.Context) ([]Named, error) {
+	return c.coded(ctx, "/configuration/languages")
+}
+
+// Countries lists the countries a title can be from, by English name.
+func (c *Client) Countries(ctx context.Context) ([]Named, error) {
+	return c.coded(ctx, "/configuration/countries")
+}
+
+func (c *Client) coded(ctx context.Context, path string) ([]Named, error) {
+	return c.named(ctx, path, func() ([]Named, error) {
+		var res []struct {
+			Language string `json:"iso_639_1"`
+			Country  string `json:"iso_3166_1"`
+			Name     string `json:"english_name"`
+		}
+		if err := c.get(ctx, path, nil, &res); err != nil {
+			return nil, err
+		}
+		var out []Named
+		for _, x := range res {
+			if x.Name != "" && x.Language != "xx" { // xx: no language
+				out = append(out, Named{Code: x.Language + x.Country, Name: x.Name})
+			}
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 		return out, nil
 	})
 }
@@ -134,6 +167,8 @@ type Discover struct {
 	YearFrom, YearTo  int
 	Sort              string // popular, rating, newest
 	MinVotes          int
+	Language          string // original language (ko)
+	Country           string // country of origin (KR)
 	DigitalSince      string // movies: released to stream/buy on or after this date
 	OnlyReleasedUntil string // movies: released on or before this date
 	// Until caps the date sorted on (movies' first release, series' first
@@ -162,6 +197,12 @@ func (d Discover) Values() url.Values {
 		q.Set("with_watch_providers", strconv.Itoa(d.Provider))
 		q.Set("watch_region", d.Region)
 		q.Set("with_watch_monetization_types", "flatrate|free|ads")
+	}
+	if d.Language != "" {
+		q.Set("with_original_language", d.Language)
+	}
+	if d.Country != "" {
+		q.Set("with_origin_country", d.Country)
 	}
 	if d.YearFrom > 0 {
 		q.Set(dateField+".gte", strconv.Itoa(d.YearFrom)+"-01-01")

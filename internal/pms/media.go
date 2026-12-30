@@ -74,18 +74,18 @@ func (s *Server) movieNode(ctx context.Context, m *catalog.Movie, detail bool) *
 		v.Set("originallyAvailableAt", m.Released)
 	}
 	if hasImage(m, "thumb") {
-		v.Set("thumb", imageURL(m, "thumb"))
+		v.Set("thumb", s.imageURL(m, "thumb"))
 	}
 	if hasImage(m, "art") {
-		v.Set("art", imageURL(m, "art"))
+		v.Set("art", s.imageURL(m, "art"))
 	}
 
 	v.Add(s.mediaFor(ctx, m, detail))
 	if hasImage(m, "thumb") {
-		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", imageURL(m, "thumb"))))
+		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "coverPoster"), A("url", s.imageURL(m, "thumb"))))
 	}
 	if hasImage(m, "art") {
-		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "background"), A("url", imageURL(m, "art"))))
+		v.Add(N("Image", "Image", A("alt", m.Title), A("type", "background"), A("url", s.imageURL(m, "art"))))
 	}
 	for i, g := range m.Genres {
 		v.Add(N("Genre", "Genre", A("id", i+1), A("filter", fmt.Sprintf("genre=%d", i+1)), A("tag", g)))

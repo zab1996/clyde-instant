@@ -232,6 +232,18 @@ func TestSettingsSections(t *testing.T) {
 		t.Errorf("storage = %+v %+v", c.Storage, c.Playback)
 	}
 
+	const poster = "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg"
+	post(t, h, cookie, "/instant/settings/posters", url.Values{"return": {ret}, "poster_url": {" " + poster + " "}})
+	for _, bad := range []string{"btttr.cc/{imdb_id}.jpg", "https://btttr.cc/poster.jpg"} {
+		rec = post(t, h, cookie, "/instant/settings/posters", url.Values{"return": {ret}, "poster_url": {bad}})
+		if loc := rec.Header().Get("Location"); !strings.Contains(loc, "Not+saved") {
+			t.Errorf("bad poster address %q accepted: %s", bad, loc)
+		}
+	}
+	if got := s.Config.Get().PosterURL; got != poster {
+		t.Errorf("poster address = %q", got)
+	}
+
 	post(t, h, cookie, "/instant/settings/usenet", url.Values{"return": {ret}, "name": {"Main"}, "host": {"news.example.com"},
 		"port": {"563"}, "tls": {"on"}, "username": {"u"}, "password": {"secret"}, "connections": {"20"}, "enabled": {"on"}})
 	c = s.Config.Get()

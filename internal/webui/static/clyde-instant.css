@@ -341,3 +341,13 @@ tr.row-off td:not(:first-child) { opacity: .5; }
 .prio label > span { overflow-wrap: anywhere; min-width: 0; }
 .prio input { width: 90px; flex: none; text-align: right; }
 .prio-off .prio { opacity: 0.45; }
+
+/* --- filterable list (long selects) --------------------------------------- */
+.combo { position: relative; }
+.combo-list { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); max-height: 280px; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--accent-line); border-radius: 7px; padding: 4px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
+.combo-list > div { padding: 6px 10px; border-radius: 5px; font: 12px var(--mono); cursor: pointer; }
+.combo-list > div:hover { background: #262626; }
+.combo-list > div.at { background: var(--accent); color: #fff; }
+.combo-list > .combo-none { color: var(--muted); cursor: default; background: none; }
+.combo-list > [hidden] { display: none; }

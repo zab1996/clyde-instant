@@ -63,10 +63,6 @@ func (s *Server) tvContainer(title2 string) *Node {
 		A("viewGroup", "show"), A("viewMode", 65592))
 }
 
-func tvImage(id int, kind string, ts int64) string {
-	return fmt.Sprintf("/library/metadata/%d/%s/%d", id, kind, ts)
-}
-
 func showLeafCount(sh *catalog.Show) int {
 	n := 0
 	for _, se := range sh.Seasons {
@@ -99,10 +95,10 @@ func (s *Server) showNode(ctx context.Context, sh *catalog.Show) *Node {
 		d.Set("duration", sh.Runtime*60000)
 	}
 	if sh.PosterPath != "" {
-		d.Set("thumb", tvImage(sh.ID, "thumb", sh.AddedAt))
+		d.Set("thumb", s.tvImage(sh.ID, "thumb", sh.AddedAt))
 	}
 	if sh.ArtPath != "" {
-		d.Set("art", tvImage(sh.ID, "art", sh.AddedAt))
+		d.Set("art", s.tvImage(sh.ID, "art", sh.AddedAt))
 	}
 	for i, g := range sh.Genres {
 		d.Add(N("Genre", "Genre", A("id", i+1), A("filter", fmt.Sprintf("genre=%d", i+1)), A("tag", g)))
@@ -124,13 +120,13 @@ func (s *Server) seasonNode(ctx context.Context, se *catalog.Season) *Node {
 		d.Set("summary", se.Summary)
 	}
 	if se.Poster != "" || sh.PosterPath != "" {
-		d.Set("thumb", tvImage(se.ID, "thumb", sh.AddedAt))
+		d.Set("thumb", s.tvImage(se.ID, "thumb", sh.AddedAt))
 	}
 	if sh.PosterPath != "" {
-		d.Set("parentThumb", tvImage(sh.ID, "thumb", sh.AddedAt))
+		d.Set("parentThumb", s.tvImage(sh.ID, "thumb", sh.AddedAt))
 	}
 	if sh.ArtPath != "" {
-		d.Set("art", tvImage(sh.ID, "art", sh.AddedAt))
+		d.Set("art", s.tvImage(sh.ID, "art", sh.AddedAt))
 	}
 	return d
 }
@@ -152,11 +148,11 @@ func (s *Server) episodeAttrs(v *Node, m *catalog.Movie) {
 		v.Set("contentRating", sh.ContentRating)
 	}
 	if sh.PosterPath != "" {
-		v.Set("grandparentThumb", tvImage(sh.ID, "thumb", sh.AddedAt)).
-			Set("parentThumb", tvImage(seasonKey, "thumb", sh.AddedAt))
+		v.Set("grandparentThumb", s.tvImage(sh.ID, "thumb", sh.AddedAt)).
+			Set("parentThumb", s.tvImage(seasonKey, "thumb", sh.AddedAt))
 	}
 	if sh.ArtPath != "" {
-		v.Set("grandparentArt", tvImage(sh.ID, "art", sh.AddedAt))
+		v.Set("grandparentArt", s.tvImage(sh.ID, "art", sh.AddedAt))
 	}
 }
 
@@ -400,6 +396,8 @@ func (s *Server) tvImageFor(w http.ResponseWriter, r *http.Request, sh *catalog.
 	holder := &catalog.Movie{PosterPath: sh.PosterPath, ArtPath: sh.ArtPath}
 	if se != nil && se.Poster != "" {
 		holder.PosterPath = se.Poster
+	} else { // the show's poster, which a poster service may have
+		holder.Show, holder.TMDBID, holder.IMDbID = sh, sh.TMDBID, sh.IMDbID
 	}
 	s.serveImage(w, r, holder, kind)
 }
