@@ -6,23 +6,27 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
 )
 
 // Live notifications: /:/websockets/notifications (Plex apps, Plex Web) and
-// /:/eventsource/notifications (other Plex servers, newer apps). Only the
-// "playing" kind is sent: it is what the Dashboard's Now Playing listens to
-// before it reads /status/sessions again.
+// /:/eventsource/notifications (other Plex servers, newer apps). Sent are
+// "playing", which the Dashboard's Now Playing listens to before it reads
+// /status/sessions again, "timeline" (a title changed: an open details page
+// asks for it again) and "activity" (a subtitle downloading, subsearch.go).
 
 // notifyPing is how often an idle channel is pinged, as PMS does.
 const notifyPing = 10 * time.Second
 
 type notice struct {
-	kind   string // "playing"
+	kind   string // "playing", "timeline", "activity"
 	userID int64  // whose it is: the owner sees all, others only their own
 	ws     []byte // {"NotificationContainer":{...}}
 	sse    []byte // {"PlaySessionStateNotification":{...}}
@@ -91,6 +95,25 @@ func playingNotice(s Session) notice {
 	}})
 	sse, _ := json.Marshal(map[string]any{"PlaySessionStateNotification": item})
 	return notice{kind: "playing", userID: s.UserID, ws: ws, sse: sse}
+}
+
+// changedNotice is PMS's TimelineEntry for a title whose details changed
+// (state 5: done). The season and show of an episode, and a film itself as its
+// own root, are what make an open details page refresh (Ether's findings).
+func (s *Server) changedNotice(userID int64, m *catalog.Movie) notice {
+	section, kind, root := moviesSectionID, 1, m.ID
+	item := map[string]any{"identifier": "com.plexapp.plugins.library", "itemID": strconv.Itoa(m.ID),
+		"title": m.Title, "state": 5, "updatedAt": time.Now().Unix()}
+	if m.IsEpisode() {
+		section, kind, root = tvSectionID, 4, m.Show.ID
+		item["parentItemID"] = strconv.Itoa(catalog.SeasonKey(m.Show.TMDBID, m.Season))
+	}
+	item["sectionID"], item["type"], item["rootItemID"] = strconv.Itoa(section), kind, strconv.Itoa(root)
+	ws, _ := json.Marshal(map[string]any{"NotificationContainer": map[string]any{
+		"type": "timeline", "size": 1, "TimelineEntry": []any{item},
+	}})
+	sse, _ := json.Marshal(map[string]any{"TimelineEntry": item})
+	return notice{kind: "timeline", userID: userID, ws: ws, sse: sse}
 }
 
 // sessionChanged reports a session start, timeline or stop to listeners.

@@ -9,6 +9,11 @@
 <div class="panel-body"><div class="fields">
   <div><label for="name">Name in Plex apps</label>
     <input type="text" id="name" name="name" value="{{.C.Server.Name}}"></div>
+  <div><label for="movies_name">Movies library name</label>
+    <input type="text" id="movies_name" name="movies_name" value="{{.C.Server.MoviesName}}" placeholder="Movies" maxlength="60" autocomplete="off"></div>
+  <div><label for="tv_name">TV library name</label>
+    <input type="text" id="tv_name" name="tv_name" value="{{.C.Server.TVName}}" placeholder="TV Shows" maxlength="60" autocomplete="off">
+    <div class="help">What the two libraries are called in Plex apps. Shares and pinned libraries stay as they are; an app may need a restart to show a new name.</div></div>
   <div><label for="listen">Listen address</label>
     <input type="text" id="listen" name="listen" value="{{.C.Server.Listen}}">
     <div class="help">host:port. 0.0.0.0 means every network interface. A new address takes over within a second; open the web UI there.</div></div>

@@ -80,6 +80,7 @@ func (s *Server) startMatroska(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.ParseFloat(q.Get("offset"), 64)
 	s.sessions.touch(r, m, func(ss *Session) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHTTP), audioOut(p.out.Audio), videoOut(p)
+		ss.Burn = p.out.Video.Burn != nil
 	})
 	s.sessions.bindTranscode(r, session, m)
 	s.logPlay(r, m, modeOf(p, ModeHTTP), &p)

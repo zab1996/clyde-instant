@@ -454,6 +454,7 @@ func (s *Server) startMPD(w http.ResponseWriter, r *http.Request) {
 	offset, _ := strconv.ParseFloat(q.Get("offset"), 64)
 	s.sessions.touch(r, m, func(ss *Session) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeDASH), audioOut(p.out.Audio), videoOut(p)
+		ss.Burn = p.out.Video.Burn != nil
 	})
 	s.sessions.bindTranscode(r, session, m)
 	if err := s.Streams.Start(session, m.Source(), p.out, offset); err != nil {
@@ -602,6 +603,7 @@ func (s *Server) startM3U8(w http.ResponseWriter, r *http.Request) {
 	vs := &p.video
 	s.sessions.touch(r, m, func(ss *Session) {
 		ss.Mode, ss.AudioOut, ss.VideoOut = modeOf(p, ModeHLS), audioOut(p.out.Audio), videoOut(p)
+		ss.Burn = p.out.Video.Burn != nil
 	})
 	s.sessions.bindTranscode(r, session, m)
 	media, group := "", ""

@@ -34,7 +34,7 @@ func (s *Server) tvSectionDirectory() *Node {
 	return N("Directory", "Directory",
 		A("allowSync", false), A("art", "/:/resources/show-fanart.jpg"), A("composite", ""),
 		A("filters", true), A("refreshing", false), A("thumb", "/:/resources/show.png"),
-		A("key", strconv.Itoa(tvSectionID)), A("type", "show"), A("title", "TV Shows"),
+		A("key", strconv.Itoa(tvSectionID)), A("type", "show"), A("title", s.tvName()),
 		A("agent", "tv.plex.agents.series"), A("scanner", "Plex TV Series"), A("language", "en-US"),
 		A("uuid", s.tvSectionUUID()), A("updatedAt", s.latestAdded()), A("createdAt", s.latestAdded()),
 		A("scannedAt", s.latestAdded()), A("content", true), A("directory", true),
@@ -46,7 +46,7 @@ func (s *Server) tvProviderSection() *Node {
 	return N("Directory", "Directory", A("agent", "tv.plex.agents.series"), A("language", "en-US"),
 		A("refreshing", false), A("scanner", "Plex TV Series"), A("uuid", s.tvSectionUUID()),
 		A("id", strconv.Itoa(tvSectionID)), A("key", tvSectionKey),
-		A("hubKey", "/hubs/sections/2"), A("type", "show"), A("title", "TV Shows"),
+		A("hubKey", "/hubs/sections/2"), A("type", "show"), A("title", s.tvName()),
 		A("updatedAt", s.latestAdded()), A("scannedAt", s.latestAdded())).Add(
 		N("Pivot", "Pivot", A("id", "recommended"), A("key", "/hubs/sections/2"), A("type", "hub"),
 			A("title", "Recommended"), A("context", "content.discover"), A("symbol", "star")),
@@ -57,9 +57,9 @@ func (s *Server) tvProviderSection() *Node {
 func (s *Server) tvContainer(title2 string) *Node {
 	return Container(A("allowSync", false), A("art", "/:/resources/show-fanart.jpg"),
 		A("identifier", libraryProvider), A("librarySectionID", tvSectionID),
-		A("librarySectionTitle", "TV Shows"), A("librarySectionUUID", s.tvSectionUUID()),
+		A("librarySectionTitle", s.tvName()), A("librarySectionUUID", s.tvSectionUUID()),
 		A("mediaTagPrefix", mediaTagPrefix), A("mediaTagVersion", mediaTagVersion),
-		A("thumb", "/:/resources/show.png"), A("title1", "TV Shows"), A("title2", title2),
+		A("thumb", "/:/resources/show.png"), A("title1", s.tvName()), A("title2", title2),
 		A("viewGroup", "show"), A("viewMode", 65592))
 }
 
@@ -75,7 +75,7 @@ func (s *Server) showNode(ctx context.Context, sh *catalog.Show) *Node {
 	d := N("Directory", "Metadata",
 		A("ratingKey", strconv.Itoa(sh.ID)), A("key", fmt.Sprintf("/library/metadata/%d/children", sh.ID)),
 		A("guid", fmt.Sprintf("com.plexapp.agents.themoviedb://%d?lang=en", sh.TMDBID)),
-		A("type", "show"), A("title", sh.Title), A("librarySectionTitle", "TV Shows"),
+		A("type", "show"), A("title", sh.Title), A("librarySectionTitle", s.tvName()),
 		A("librarySectionID", tvSectionID), A("librarySectionKey", tvSectionKey),
 		A("year", sh.Year), A("childCount", len(sh.Seasons)), A("leafCount", showLeafCount(sh)),
 		A("viewedLeafCount", s.watchedLeaves(ctx, sh.TMDBID, -1)), A("addedAt", sh.AddedAt), A("updatedAt", sh.AddedAt))
@@ -114,7 +114,7 @@ func (s *Server) seasonNode(ctx context.Context, se *catalog.Season) *Node {
 		A("parentTitle", sh.Title), A("parentYear", sh.Year),
 		A("guid", fmt.Sprintf("com.plexapp.agents.themoviedb://%d/%d?lang=en", sh.TMDBID, se.Number)),
 		A("type", "season"), A("title", se.Title), A("index", se.Number),
-		A("librarySectionTitle", "TV Shows"), A("librarySectionID", tvSectionID), A("librarySectionKey", tvSectionKey),
+		A("librarySectionTitle", s.tvName()), A("librarySectionID", tvSectionID), A("librarySectionKey", tvSectionKey),
 		A("leafCount", se.Episodes), A("viewedLeafCount", s.watchedLeaves(ctx, sh.TMDBID, se.Number)), A("addedAt", sh.AddedAt), A("updatedAt", sh.AddedAt))
 	if se.Summary != "" {
 		d.Set("summary", se.Summary)
@@ -136,7 +136,7 @@ func (s *Server) seasonNode(ctx context.Context, se *catalog.Season) *Node {
 func (s *Server) episodeAttrs(v *Node, m *catalog.Movie) {
 	sh := m.Show
 	seasonKey := catalog.SeasonKey(sh.TMDBID, m.Season)
-	v.Set("type", "episode").Set("librarySectionTitle", "TV Shows").
+	v.Set("type", "episode").Set("librarySectionTitle", s.tvName()).
 		Set("librarySectionID", tvSectionID).Set("librarySectionKey", tvSectionKey).
 		Set("guid", fmt.Sprintf("com.plexapp.agents.themoviedb://%d/%d/%d?lang=en", sh.TMDBID, m.Season, m.Number)).
 		Set("index", m.Number).Set("parentIndex", m.Season).
@@ -336,7 +336,7 @@ func (s *Server) tvRowHub(ctx context.Context, row, title, identifier string) *N
 
 func (s *Server) tvSectionHubs(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", tvSectionID),
-		A("librarySectionTitle", "TV Shows"), A("librarySectionUUID", s.tvSectionUUID()))
+		A("librarySectionTitle", s.tvName()), A("librarySectionUUID", s.tvSectionUUID()))
 	if s.LibraryRows != nil {
 		for _, hub := range s.rowHubs(r, "tv") {
 			c.Add(hub)

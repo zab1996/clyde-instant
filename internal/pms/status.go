@@ -34,9 +34,14 @@ func (s *Server) statusSessions(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sessionNode(ctx context.Context, ss Session) *Node {
 	// The item as its viewer sees it (their watch state, their Version).
 	v := s.movieNode(RequestContext(ctx, ss.UserID, ss.Remote), ss.item, false)
+	for i, ch := range v.Children {
+		if ch.Tag == "Media" { // with its tracks, which the Dashboard names
+			v.Children[i] = s.mediaFor(RequestContext(ctx, ss.UserID, ss.Remote), ss.item, true)
+		}
+	}
 	v.Set("sessionKey", strconv.Itoa(ss.Key))
 	v.Set("viewOffset", ss.PositionMs)
-	markDecision(v, ss.Mode)
+	markDecision(v, ss)
 
 	var acct Account
 	if s.Account != nil && ss.UserID != 0 {
@@ -87,26 +92,48 @@ func (s *Server) sessionNode(ctx context.Context, ss Session) *Node {
 	return v
 }
 
-// markDecision sets the Part's decision the Dashboard shows (Direct Play,
-// Direct Stream, Transcode) and marks the media as the one selected.
-func markDecision(v *Node, mode string) {
-	decision := "directplay"
-	switch mode {
-	case ModeDASH, ModeHLS, ModeHTTP:
-		decision = "copy"
-	case ModeConvert:
-		decision = "transcode"
-	}
+// markDecision marks the media as the one selected, keeps the tracks in use
+// (the video, the chosen sound and subtitle) and says how each is delivered,
+// as PMS does: the Dashboard's Video, Audio and Subtitle lines read the tracks
+// and show "None" without them. A direct stream is a "transcode" part whose
+// tracks are copied.
+func markDecision(v *Node, ss Session) {
+	direct := ss.Mode == "" || ss.Mode == ModeDirectPlay
 	for _, m := range v.Children {
 		if m.Tag != "Media" {
 			continue
 		}
 		m.Set("selected", true)
 		for _, p := range m.Children {
-			if p.Tag == "Part" {
-				p.Set("decision", decision)
-				p.Set("selected", true)
+			if p.Tag != "Part" {
+				continue
 			}
+			p.Set("selected", true)
+			if direct {
+				p.Set("decision", "directplay")
+			} else {
+				p.Set("decision", "transcode")
+			}
+			kept := p.Children[:0]
+			for _, st := range p.Children {
+				kind := attr(st, "streamType")
+				if kind != 1 && attr(st, "selected") != true {
+					continue
+				}
+				kept = append(kept, st)
+				if direct {
+					continue
+				}
+				decision := "copy"
+				switch {
+				case kind == 1 && ss.VideoOut != "", kind == 2 && ss.AudioOut != "":
+					decision = "transcode"
+				case kind == 3 && ss.Burn:
+					decision = "burn"
+				}
+				st.Set("decision", decision)
+			}
+			p.Children = kept
 		}
 	}
 }
@@ -124,11 +151,15 @@ func transcodeNode(ss Session) *Node {
 	if ss.AudioOut != "" {
 		audio = "transcode"
 	}
+	subtitle := "copy"
+	if ss.Burn {
+		subtitle = "burn"
+	}
 	protocol := map[string]string{ModeDASH: "dash", ModeHLS: "hls", ModeHTTP: "http"}[ss.Mode]
 	t := N("TranscodeSession", "TranscodeSession",
 		A("key", "/transcode/sessions/"+ss.Client), A("throttled", false),
 		A("progress", 0), A("speed", 1), A("duration", ss.DurationMs),
-		A("videoDecision", video), A("audioDecision", audio), A("subtitleDecision", "copy"),
+		A("videoDecision", video), A("audioDecision", audio), A("subtitleDecision", subtitle),
 		A("protocol", protocol), A("transcodeHwRequested", false))
 	if ss.Mode == ModeConvert {
 		t.Set("protocol", "hls")

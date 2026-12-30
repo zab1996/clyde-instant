@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/zab1996/clyde-instant/internal/catalog"
 )
 
 // statusServer is a test server with an owner (token "owner", account 1)
@@ -239,4 +241,89 @@ func waitListeners(t *testing.T, s *Server, n int) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("listeners never reached %d", n)
+}
+
+// The Dashboard's Video, Audio and Subtitle lines come from the tracks in use;
+// without them it says "None" (scumball's report).
+func TestStatusSessionsListTheTracksInUse(t *testing.T) {
+	s := statusServer()
+	cat := remoteMKV()
+	cat.Movie(1).SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 120021, Streams: []catalog.Stream{
+		{Index: 0, Type: 1, Codec: "hevc", Width: 3840, Height: 2160},
+		{Index: 1, Type: 2, Codec: "eac3", Language: "eng", Channels: 6},
+		{Index: 2, Type: 2, Codec: "aac", Language: "fra", Channels: 2},
+		{Index: 3, Type: 3, Codec: "subrip", Language: "eng"}}})
+	s.Catalog = cat
+	h := s.Handler()
+	play(t, h, "friend", "c-friend", "playing")
+	get := func() string {
+		req := httptest.NewRequest("GET", "/status/sessions", nil)
+		req.Header.Set("X-Plex-Token", "owner")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+	mode := func(fn func(*Session)) {
+		s.sessions.mu.Lock()
+		defer s.sessions.mu.Unlock()
+		fn(s.sessions.byClient["c-friend"])
+	}
+	streams := func(b string) (out []string) {
+		for _, l := range strings.Split(b, "<") {
+			if strings.HasPrefix(l, "Stream ") {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+
+	b := get()
+	st := streams(b)
+	if len(st) != 2 || !strings.Contains(st[0], `codec="hevc"`) || !strings.Contains(st[1], `codec="eac3"`) {
+		t.Fatalf("want the video and the English sound:\n%s", b)
+	}
+	if !strings.Contains(b, `decision="directplay"`) || strings.Contains(st[0], "decision=") {
+		t.Errorf("direct play:\n%s", b)
+	}
+
+	for _, c := range []struct {
+		name, video, audio string
+		set                func(*Session)
+	}{
+		{"direct stream", "copy", "copy", func(ss *Session) { ss.Mode = ModeHLS }},
+		{"sound converted", "copy", "transcode", func(ss *Session) { ss.AudioOut = "AAC" }},
+		{"all converted", "transcode", "transcode", func(ss *Session) { ss.Mode, ss.VideoOut = ModeConvert, "H.264 1080p" }},
+	} {
+		mode(c.set)
+		b = get()
+		st = streams(b)
+		if len(st) != 2 || !strings.Contains(st[0], `decision="`+c.video+`"`) || !strings.Contains(st[1], `decision="`+c.audio+`"`) ||
+			!strings.Contains(b, "<TranscodeSession") {
+			t.Errorf("%s:\n%s", c.name, b)
+		}
+	}
+}
+
+// The owner's names replace "Movies" and "TV Shows" wherever a library is
+// named, and nothing a share or a pinned library goes by changes.
+func TestLibraryNames(t *testing.T) {
+	s := testServer()
+	before := s.Sections()
+	s.LibraryNames = func() (string, string) { return "On Demand Films", "" }
+	after := s.Sections()
+	if after[0].Title != "On Demand Films" || after[0].Key != before[0].Key || after[0].UUID != before[0].UUID {
+		t.Errorf("sections: %+v, were %+v", after, before)
+	}
+	if s.tvName() != "TV Shows" {
+		t.Errorf("an empty name should keep the default, got %q", s.tvName())
+	}
+	for _, path := range []string{"/library/sections", "/media/providers", "/library/sections/1/all", "/hubs/sections/1", "/library/metadata/1"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		if b := rec.Body.String(); !strings.Contains(b, "On Demand Films") || strings.Contains(b, `"Movies"`) {
+			t.Errorf("%s does not use the name:\n%.600s", path, b)
+		}
+	}
 }

@@ -217,12 +217,16 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		SubtitleOn:            od.subs.subtitleOn,
 		SubtitleLanguages:     od.subs.languages,
 		Watchlist:             wl.For,
-		LibraryRows:           od.libraryRows(wl, watched, own.viewer, false),
-		HomeRows:              od.libraryRows(wl, watched, own.viewer, true),
-		Images:                od.images,
-		PosterStamp:           od.posterStamp,
-		Refresh:               od.refresh,
-		Outdated:              od.outdated,
+		LibraryNames: func() (string, string) {
+			c := cfgStore.Get().Server
+			return c.MoviesName, c.TVName
+		},
+		LibraryRows: od.libraryRows(wl, watched, own.viewer, false),
+		HomeRows:    od.libraryRows(wl, watched, own.viewer, true),
+		Images:      od.images,
+		PosterStamp: od.posterStamp,
+		Refresh:     od.refresh,
+		Outdated:    od.outdated,
 		Markers: func(ctx context.Context, m *catalog.Movie) []markers.Marker {
 			if m.IsEpisode() {
 				return marks.ForEpisode(ctx, m.TMDBID, m.Season, m.Number, m.Info())
@@ -317,7 +321,8 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 				slog.Warn("segments folder", "err", err)
 			}
 		}
-		if cur.Server.Name != old.Server.Name || cur.Server.Listen != old.Server.Listen ||
+		if cur.Server.Name != old.Server.Name || cur.Server.MoviesName != old.Server.MoviesName ||
+			cur.Server.TVName != old.Server.TVName || cur.Server.Listen != old.Server.Listen ||
 			!slices.Equal(cur.Server.Publish, old.Server.Publish) || cur.Server.RemotePort != old.Server.RemotePort {
 			select {
 			case republish <- struct{}{}:

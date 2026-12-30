@@ -138,7 +138,7 @@ func (s *Server) sectionHubs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := Container(A("allowSync", false), A("identifier", libraryProvider), A("librarySectionID", moviesSectionID),
-		A("librarySectionTitle", "Movies"), A("librarySectionUUID", s.sectionUUID()))
+		A("librarySectionTitle", s.moviesName()), A("librarySectionUUID", s.sectionUUID()))
 	if s.LibraryRows != nil {
 		for _, hub := range s.rowHubs(r, "movies") {
 			c.Add(hub)

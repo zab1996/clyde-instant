@@ -208,13 +208,13 @@ func post(t *testing.T, h http.Handler, cookie *http.Cookie, path string, form u
 func TestSettingsSections(t *testing.T) {
 	s, _, h, cookie := newTest(t)
 	ret := "/instant/settings"
-	rec := post(t, h, cookie, "/instant/settings/server", url.Values{"return": {ret}, "name": {"Den"},
+	rec := post(t, h, cookie, "/instant/settings/server", url.Values{"return": {ret}, "name": {"Den"}, "movies_name": {" Films "}, "tv_name": {""},
 		"listen": {"0.0.0.0:32451"}, "publish": {"http://192.168.1.5:32451\nhttp://127.0.0.1:32451\n"}})
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("server save: %d", rec.Code)
 	}
 	c := s.Config.Get()
-	if c.Server.Name != "Den" || c.Server.Listen != "0.0.0.0:32451" || len(c.Server.Publish) != 2 {
+	if c.Server.Name != "Den" || c.Server.Listen != "0.0.0.0:32451" || len(c.Server.Publish) != 2 || c.Server.MoviesName != "Films" || c.Server.TVName != "" {
 		t.Errorf("server = %+v", c.Server)
 	}
 

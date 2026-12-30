@@ -2,12 +2,14 @@ package pms
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -231,8 +233,6 @@ func TestSoundIsConvertedForBrowsersOnly(t *testing.T) {
 // track details; its release is got ready meanwhile. A second request while
 // that runs (Plezy asking again at Play) waits for it and gets the real tracks.
 func TestDetailsDoNotWaitLongForTheRelease(t *testing.T) {
-	defer func(d time.Duration) { appDetailsWait = d }(appDetailsWait)
-	appDetailsWait = 300 * time.Millisecond
 	s := testServer()
 	cat := remoteMKV()
 	cat.Movie(1).SetStream("", catalog.Placeholder(100))
@@ -268,7 +268,7 @@ func TestDetailsDoNotWaitLongForTheRelease(t *testing.T) {
 			t.Errorf("the first answer carries made-up file details:\n%s", b)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("the first details answer waited for the release beyond the app's allowance")
+		t.Fatal("the first details answer waited for the release")
 	}
 	second := make(chan *httptest.ResponseRecorder, 1)
 	go func() { second <- open() }()
@@ -292,33 +292,90 @@ func TestDetailsDoNotWaitLongForTheRelease(t *testing.T) {
 	}
 }
 
-// Usually the release is ready within an app's allowance: its first details
-// answer then has the real file, as a real server's does.
-func TestAppsFirstDetailsHaveTheRealFile(t *testing.T) {
-	s := testServer()
+// An app's first details answer says nothing of the file; once the release is
+// ready its viewer (and nobody else but the owner) is told the title changed,
+// and the answer it then gets has the real file. The same when an earlier
+// release is known but another is being picked.
+func TestAppIsToldWhenTheRealFileIsKnown(t *testing.T) {
+	defer func(d time.Duration) { readyNoticeAfter = d }(readyNoticeAfter)
+	readyNoticeAfter = 20 * time.Millisecond
+	for _, stale := range []bool{false, true} {
+		s := statusServer()
+		cat := remoteMKV() // a known H.264 release
+		if !stale {
+			cat.Movie(1).SetStream("", catalog.Placeholder(100))
+		}
+		s.Catalog = cat
+		var picked atomic.Bool
+		s.Outdated = func(*catalog.Movie) bool { return !picked.Load() }
+		release := make(chan struct{})
+		s.Resolve = func(_ context.Context, m *catalog.Movie) error {
+			<-release
+			m.SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Streams: []catalog.Stream{
+				{Index: 0, Type: 1, Codec: "hevc", Profile: "main 10", Width: 3840, Height: 2160, BitDepth: 10, ColorTrc: "smpte2084",
+					ColorPrimaries: "bt2020", ColorSpace: "bt2020nc", Chroma: "4:2:0",
+					DOVI: &catalog.DOVI{Version: "1.0", Profile: 8, Level: 6, BLCompatID: 1, RPUPresent: true, BLPresent: true}},
+				{Index: 1, Type: 2, Codec: "eac3", Language: "eng", Channels: 6, ChannelLayout: "5.1(side)"}}})
+			picked.Store(true)
+			return nil
+		}
+		open := func() string {
+			req := httptest.NewRequest("GET", "/library/metadata/1", nil)
+			req.Header.Set("X-Plex-Token", "friend")
+			req.Header.Set("X-Plex-Product", "Plex for Mac")
+			rec := httptest.NewRecorder()
+			s.Handler().ServeHTTP(rec, req)
+			return rec.Body.String()
+		}
+		listen := func(user int64) *listener {
+			l := &listener{userID: user, owner: user == 1, ch: make(chan notice, 4)}
+			s.notifier.add(l)
+			return l
+		}
+		friend, other := listen(2), listen(3)
+
+		if b := open(); !strings.Contains(b, "<Part") || strings.Contains(b, "<Stream") || strings.Contains(b, "videoCodec=") {
+			t.Errorf("stale %v: the first answer should have a part and no file details:\n%s", stale, b)
+		}
+		close(release)
+		select {
+		case n := <-friend.ch:
+			for _, want := range []string{`"type":"timeline"`, `"itemID":"1"`, `"rootItemID":"1"`, `"sectionID":"1"`, `"state":5`} {
+				if n.kind != "timeline" || !strings.Contains(string(n.ws), want) {
+					t.Errorf("notice lacks %s: %s", want, n.ws)
+				}
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("stale %v: the viewer was not told", stale)
+		}
+		if len(other.ch) != 0 {
+			t.Error("another viewer was told")
+		}
+		b := open()
+		for _, want := range []string{`videoCodec="hevc"`, `videoResolution="4k"`, `colorTrc="smpte2084"`, `colorPrimaries="bt2020"`,
+			`chromaSubsampling="4:2:0"`, `DOVIPresent="1"`, `DOVIProfile="8"`, `displayTitle="4K DoVi/HDR10 (HEVC Main 10)"`,
+			`audioChannelLayout="5.1(side)"`} {
+			if !strings.Contains(b, want) {
+				t.Errorf("missing %s", want)
+			}
+		}
+	}
+}
+
+// Nothing is said when no release was found: the app would ask, and search,
+// again and again.
+func TestAppIsNotToldWithoutARelease(t *testing.T) {
+	s := statusServer()
 	cat := remoteMKV()
 	cat.Movie(1).SetStream("", catalog.Placeholder(100))
 	s.Catalog = cat
-	s.Resolve = func(_ context.Context, m *catalog.Movie) error {
-		time.Sleep(100 * time.Millisecond)
-		m.SetStream("http://x/y", &catalog.MediaInfo{Container: "mkv", DurationMs: 1000, Streams: []catalog.Stream{
-			{Index: 0, Type: 1, Codec: "hevc", Profile: "main 10", Width: 3840, Height: 2160, BitDepth: 10, ColorTrc: "smpte2084",
-				ColorPrimaries: "bt2020", ColorSpace: "bt2020nc", Chroma: "4:2:0",
-				DOVI: &catalog.DOVI{Version: "1.0", Profile: 8, Level: 6, BLCompatID: 1, RPUPresent: true, BLPresent: true}},
-			{Index: 1, Type: 2, Codec: "eac3", Language: "eng", Channels: 6, ChannelLayout: "5.1(side)"}}})
-		return nil
-	}
-	req := httptest.NewRequest("GET", "/library/metadata/1", nil)
-	req.Header.Set("X-Plex-Token", "t")
-	req.Header.Set("X-Plex-Product", "Plex for Mac")
-	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, req)
-	b := rec.Body.String()
-	for _, want := range []string{`videoCodec="hevc"`, `videoResolution="4k"`, `colorTrc="smpte2084"`, `colorPrimaries="bt2020"`,
-		`chromaSubsampling="4:2:0"`, `DOVIPresent="1"`, `DOVIProfile="8"`, `displayTitle="4K DoVi/HDR10 (HEVC Main 10)"`,
-		`audioChannelLayout="5.1(side)"`} {
-		if !strings.Contains(b, want) {
-			t.Errorf("missing %s", want)
-		}
+	s.Resolve = func(context.Context, *catalog.Movie) error { return errors.New("none") }
+	l := &listener{owner: true, ch: make(chan notice, 1)}
+	s.notifier.add(l)
+	done := make(chan struct{})
+	close(done)
+	s.tellReady(httptest.NewRequest("GET", "/library/metadata/1", nil), cat.Movie(1), done, time.After(0))
+	if len(l.ch) != 0 {
+		t.Error("told of a release that was not found")
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
-	"github.com/zab1996/clyde-instant/internal/compat"
 )
 
 const (
@@ -23,7 +22,7 @@ func (s *Server) sectionDirectory() *Node {
 	return N("Directory", "Directory",
 		A("allowSync", false), A("art", "/:/resources/movie-fanart.jpg"), A("composite", ""),
 		A("filters", true), A("refreshing", false), A("thumb", "/:/resources/movie.png"),
-		A("key", strconv.Itoa(moviesSectionID)), A("type", "movie"), A("title", "Movies"),
+		A("key", strconv.Itoa(moviesSectionID)), A("type", "movie"), A("title", s.moviesName()),
 		A("agent", "tv.plex.agents.movie"), A("scanner", "Plex Movie"), A("language", "en-US"),
 		A("uuid", s.sectionUUID()), A("updatedAt", s.latestAdded()), A("createdAt", s.latestAdded()),
 		A("scannedAt", s.latestAdded()), A("content", true), A("directory", true),
@@ -51,7 +50,7 @@ func (s *Server) section(w http.ResponseWriter, r *http.Request) {
 	}
 	c := Container(A("allowSync", false), A("art", "/:/resources/movie-fanart.jpg"), A("content", "secondary"),
 		A("identifier", libraryProvider), A("librarySectionID", moviesSectionID), A("mediaTagPrefix", mediaTagPrefix),
-		A("mediaTagVersion", mediaTagVersion), A("thumb", "/:/resources/movie.png"), A("title1", "Movies"),
+		A("mediaTagVersion", mediaTagVersion), A("thumb", "/:/resources/movie.png"), A("title1", s.moviesName()),
 		A("viewGroup", "secondary"), A("viewMode", 65592))
 	c.Add(N("Directory", "Directory", A("key", "all"), A("title", "All Movies")))
 	writeNode(w, r, c)
@@ -60,9 +59,9 @@ func (s *Server) section(w http.ResponseWriter, r *http.Request) {
 func (s *Server) sectionContainer(title2 string) *Node {
 	return Container(A("allowSync", false), A("art", "/:/resources/movie-fanart.jpg"),
 		A("identifier", libraryProvider), A("librarySectionID", moviesSectionID),
-		A("librarySectionTitle", "Movies"), A("librarySectionUUID", s.sectionUUID()),
+		A("librarySectionTitle", s.moviesName()), A("librarySectionUUID", s.sectionUUID()),
 		A("mediaTagPrefix", mediaTagPrefix), A("mediaTagVersion", mediaTagVersion),
-		A("thumb", "/:/resources/movie.png"), A("title1", "Movies"), A("title2", title2),
+		A("thumb", "/:/resources/movie.png"), A("title1", s.moviesName()), A("title2", title2),
 		A("viewGroup", "movie"), A("viewMode", 65592))
 }
 
@@ -107,51 +106,66 @@ func (s *Server) metadata(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		return
 	}
-	// The details (summary, cast) are answered at once; the release is got
-	// ready meanwhile, so Play, which waits for it, usually finds it done. A
-	// request while it is being got ready waits for it (Plezy asks again at
-	// Play and plays what it gets): then it has the real tracks and subtitles.
-	subCtx := r.Context()
+	// The details (summary, cast) are answered at once, saying nothing of the
+	// file until its release is got ready; the app is then told the title
+	// changed (tellReady) and asks again. A request while it is being got
+	// ready waits for it (Plezy asks again at Play and plays what it gets):
+	// then it has the real tracks and subtitles.
+	ready := true
 	if s.needsResolve(r, m) {
 		done, running := s.prepare(r, m)
-		wait := prepareWait
-		if !running {
-			// A new one: apps get a few seconds of it, as Ether gives them,
-			// so the first answer usually has the real file (codec, HDR,
-			// tracks) they choose direct play and their decoder from.
-			// Browsers show the page at once.
-			wait = 0
-			if ClientClass(r.Context()) != compat.Browser {
-				wait = appDetailsWait
-				// The subtitle search that follows gets what is left of
-				// the same allowance, not a wait of its own.
-				var cancel context.CancelFunc
-				subCtx, cancel = context.WithTimeout(r.Context(), appDetailsWait)
-				defer cancel()
-			}
-		}
-		if wait > 0 {
+		if running {
+			t := time.NewTimer(prepareWait)
+			defer t.Stop()
 			select {
 			case <-done:
-			case <-time.After(wait):
+			case <-t.C:
 			case <-r.Context().Done():
 			}
 		}
+		select {
+		case <-done:
+		default:
+			ready = false
+			go s.tellReady(r, m, done, time.After(readyNoticeAfter))
+		}
 	}
-	if s.SubtitlesSearched != nil && m.StreamURL() != "" {
+	if ready && s.SubtitlesSearched != nil && m.StreamURL() != "" {
 		// What the subtitle search finds is listed (pending until Play):
 		// Plezy loads the listed subtitles at Play from this answer.
-		s.SubtitlesSearched(subCtx, m)
+		s.SubtitlesSearched(r.Context(), m)
 	}
-	writeNode(w, r, s.itemContainer(m).Add(s.withMarkers(r, s.movieNode(r.Context(), m, true), m)))
+	v := s.movieNode(r.Context(), m, true)
+	if !ready && s.Outdated != nil && s.Outdated(m) {
+		// An earlier release is known, but another is being picked (the
+		// Versions changed): an app would play by the old one's tracks.
+		for i, ch := range v.Children {
+			if ch.Tag == "Media" {
+				v.Children[i] = blankMedia(m, s.tagOf(r.Context(), m), catalog.Placeholder(m.Runtime))
+			}
+		}
+	}
+	writeNode(w, r, s.itemContainer(m).Add(s.withMarkers(r, v, m)))
 }
 
 // prepareWait bounds how long a details request waits for a release being got
-// ready by an earlier one; appDetailsWait how long an app's request that
-// started it does.
+// ready by an earlier one.
 const prepareWait = 20 * time.Second
 
-var appDetailsWait = 4 * time.Second // a var for tests
+// readyNoticeAfter is the least time between a details answer without the file
+// and the notice that it is ready: an app must have shown the page to refresh it.
+var readyNoticeAfter = time.Second // a var for tests
+
+// tellReady tells the viewer's apps that m changed once its release is ready,
+// so an open details page asks again and shows the real file. Nothing is said
+// when none was found, nor before shown.
+func (s *Server) tellReady(r *http.Request, m *catalog.Movie, done <-chan struct{}, shown <-chan time.Time) {
+	<-done
+	<-shown
+	if m.StreamURL() != "" && !s.needsResolve(r, m) {
+		s.notifier.send(s.changedNotice(viewer(r.Context()), m))
+	}
+}
 
 // prepare resolves m in the background for the viewer and kind of client of
 // r, once at a time per title, Version view and kind of client: two viewers
