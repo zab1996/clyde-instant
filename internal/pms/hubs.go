@@ -32,10 +32,40 @@ var homeRows = []struct{ row, title, identifier string }{
 	{"recent", "Recently Added Movies", "home.movies.recent"},
 }
 
+// directories reads a list of library ids (contentDirectoryID=1,2). Without
+// one, every library is meant.
+func directories(r *http.Request, param string) (ids []string) {
+	for _, id := range strings.Split(r.URL.Query().Get(param), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// wantsSection reports whether a request is about a library.
+func wantsSection(r *http.Request, section int) bool {
+	ids := directories(r, "contentDirectoryID")
+	return len(ids) == 0 || slices.Contains(ids, strconv.Itoa(section))
+}
+
+// wantsContinue reports whether Home's Continue Watching belongs in this
+// answer: Plex's apps ask for it apart (excludeContinueWatching), and one
+// that asks library by library gets it with the first pinned one only.
+func wantsContinue(r *http.Request) bool {
+	if v := r.URL.Query().Get("excludeContinueWatching"); v == "1" || v == "true" {
+		return false
+	}
+	asked, pinned := directories(r, "contentDirectoryID"), directories(r, "pinnedContentDirectoryID")
+	return len(asked) == 0 || len(pinned) == 0 || slices.Contains(asked, pinned[0])
+}
+
+// homeHubs is Home: /hubs, and /hubs/promoted for Plex's own apps, which
+// name the pinned libraries whose rows they want.
 func (s *Server) homeHubs(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("allowSync", false), A("identifier", libraryProvider))
 	want := hubsWanted(r)
-	if want("home.continue") {
+	if want("home.continue") && wantsContinue(r) {
 		c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue"))
 	}
 	if s.HomeRows != nil {
@@ -49,12 +79,12 @@ func (s *Server) homeHubs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, hr := range homeRows {
-		if want(hr.identifier) {
+		if want(hr.identifier) && wantsSection(r, moviesSectionID) {
 			c.Add(s.rowHub(r.Context(), hr.row, "/hubs/home/row/"+hr.row, hr.title, hr.identifier))
 		}
 	}
 	for _, tr := range tvRows {
-		if want("home.tv." + tr.row) {
+		if want("home.tv."+tr.row) && wantsSection(r, tvSectionID) {
 			c.Add(s.tvRowHub(r.Context(), tr.row, tr.title, "home.tv."+tr.row))
 		}
 	}

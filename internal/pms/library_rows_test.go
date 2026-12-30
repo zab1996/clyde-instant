@@ -84,3 +84,41 @@ func TestConfiguredHomeRows(t *testing.T) {
 		t.Errorf("see-all: %s", all)
 	}
 }
+
+// The requests Plex Web, Plex HTPC and Plex for mobile make for Home, as seen
+// in a real server's log.
+func TestHomeAsPlexAppsAskForIt(t *testing.T) {
+	s := testServer()
+	sh := &catalog.Show{ID: catalog.ShowKey(1396), TMDBID: 1396, Title: "Breaking Bad", AddedAt: 1}
+	s.TV = fakeTV{sh}
+	movie := s.Catalog.(*catalog.Catalog).Movie(1)
+	s.HomeRows = func(_ context.Context, section, _ string) []LibraryRow {
+		if section == "tv" {
+			return []LibraryRow{{ID: "cartoons", Title: "Cartoons", Kind: "genre", Shows: []*catalog.Show{sh}}}
+		}
+		return []LibraryRow{{ID: "horror", Title: "Highest Rated Horror", Kind: "genre", Movies: []*catalog.Movie{movie}}}
+	}
+	for path, want := range map[string]struct{ films, shows, cont bool }{
+		"/hubs/promoted?contentDirectoryID=1&pinnedContentDirectoryID=1%2C2&excludeContinueWatching=1&count=12": {true, false, false},
+		"/hubs/promoted?contentDirectoryID=2&pinnedContentDirectoryID=1%2C2&excludeContinueWatching=1&count=12": {false, true, false},
+		"/hubs/promoted?contentDirectoryID=2,1&pinnedContentDirectoryID=2,1&excludeContinueWatching=1":          {true, true, false},
+		"/hubs/promoted?contentDirectoryID=1&pinnedContentDirectoryID=1,2":                                      {true, false, true},
+		"/hubs/promoted?contentDirectoryID=2&pinnedContentDirectoryID=1,2":                                      {false, true, false},
+		"/hubs/promoted?contentDirectoryID=playlists":                                                           {false, false, true},
+		"/hubs/promoted?count=20&includeGuids=1":                                                                {true, true, true},
+		"/hubs":                                                                                                 {true, true, true},
+		"/hubs/continueWatching?contentDirectoryID=1%2C2":                                                       {false, false, true},
+		"/hubs/continueWatching?contentDirectoryID=2":                                                           {false, false, true},
+		"/hubs/popularInLibraries?contentDirectoryID=1%2C2":                                                     {false, false, false},
+	} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("X-Plex-Token", "t")
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, req)
+		body := rec.Body.String()
+		got := struct{ films, shows, cont bool }{strings.Contains(body, "Highest Rated Horror"), strings.Contains(body, "Cartoons"), strings.Contains(body, `title="Continue Watching"`)}
+		if rec.Code != 200 || got != want {
+			t.Errorf("%s: %d %+v, want %+v", path, rec.Code, got, want)
+		}
+	}
+}

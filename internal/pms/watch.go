@@ -272,7 +272,16 @@ func (s *Server) continueHubFor(ctx context.Context, key, identifier string, sec
 // only the Continue Watching row.
 func (s *Server) continueHubs(w http.ResponseWriter, r *http.Request) {
 	c := Container(A("allowSync", false), A("identifier", libraryProvider))
-	writeNode(w, r, c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue")))
+	movies, shows := wantsSection(r, moviesSectionID), wantsSection(r, tvSectionID)
+	switch {
+	case movies && shows:
+		c.Add(s.continueHub(r.Context(), "/hubs/home/continueWatching", "home.continue"))
+	case movies:
+		c.Add(s.continueHubFor(r.Context(), "/hubs/sections/1/continueWatching/items", "home.continue", moviesSectionID))
+	case shows:
+		c.Add(s.continueHubFor(r.Context(), "/hubs/sections/2/continueWatching/items", "home.continue", tvSectionID))
+	}
+	writeNode(w, r, c)
 }
 
 // continueList serves /hubs/home/continueWatching, /hubs/home/onDeck and

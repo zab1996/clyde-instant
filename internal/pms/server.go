@@ -267,6 +267,9 @@ func (s *Server) Handler() http.Handler {
 	get("/video/:/transcode/universal/subtitles", s.subtitleScript)
 	mux.HandleFunc("PUT /library/parts/{id}", s.selectStreams)
 	get("/hubs", s.homeHubs)
+	get("/hubs/promoted", s.homeHubs) // Home in Plex's own apps, one request per pinned library
+	get("/hubs/popularInLibraries", s.emptyList)
+	get("/hubs/sections/{id}/continueWatching/items", s.continueList)
 	get("/hubs/sections/{id}", s.sectionHubs)
 	get("/hubs/home/recentlyAdded", s.recentlyAddedHub)
 	get("/hubs/home/row/{row}", s.rowItems)

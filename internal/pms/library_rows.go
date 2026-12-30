@@ -73,6 +73,9 @@ func homeRowIdent(section, id string) string {
 func (s *Server) homeRowHubs(r *http.Request, want func(string) bool) []*Node {
 	var hubs []*Node
 	for _, section := range []string{"movies", "tv"} {
+		if !wantsSection(r, map[string]int{"movies": moviesSectionID, "tv": tvSectionID}[section]) {
+			continue
+		}
 		for _, row := range s.HomeRows(r.Context(), section, token(r)) {
 			ident := homeRowIdent(section, row.ID)
 			if row.Kind == "continue" || !want(ident) {
