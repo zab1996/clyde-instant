@@ -306,9 +306,16 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 	}
 
 	od.plays = func(ctx context.Context) []webui.PlayStatus {
+		// Names may have to come from plex.tv; the page does not wait long.
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		names := map[int64]string{}
 		var out []webui.PlayStatus
 		for _, p := range srv.Plays() {
-			out = append(out, webui.PlayStatus{At: p.Started, Title: p.Title, Year: p.Year, User: own.account(ctx, p.UserID).Name,
+			if _, ok := names[p.UserID]; !ok {
+				names[p.UserID] = own.account(ctx, p.UserID).Name
+			}
+			out = append(out, webui.PlayStatus{At: p.Started, Title: p.Title, Year: p.Year, User: names[p.UserID],
 				Product: p.Product, Device: p.Device, Release: p.Release, Provider: providerLabel(p.Provider), Remote: p.Remote,
 				PositionMs: p.PositionMs, DurationMs: p.DurationMs, Watched: p.Watched})
 		}

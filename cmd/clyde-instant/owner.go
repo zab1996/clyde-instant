@@ -58,7 +58,7 @@ type owner struct {
 	subBusy bool
 
 	hooks   []string  // the owner's webhooks, as last read
-	hooksAt time.Time // when that was tried
+	hooksAt time.Time // when that was
 }
 
 // The owner's webhooks are read again when a play starts, at most once a
@@ -82,11 +82,14 @@ func (o *owner) webhooks(ctx context.Context, fresh bool) ([]string, error) {
 		return hooks, nil
 	}
 	got, err := o.tv.Webhooks(ctx, token)
+	at = time.Now()
 	if err == nil {
 		hooks = got
+	} else {
+		at = at.Add(webhooksFresh - webhooksKnown) // ask again in a minute, for any event
 	}
 	o.mu.Lock()
-	o.hooks, o.hooksAt = hooks, time.Now()
+	o.hooks, o.hooksAt = hooks, at
 	o.mu.Unlock()
 	return hooks, err
 }

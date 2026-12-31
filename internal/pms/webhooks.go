@@ -35,16 +35,18 @@ type webhookEvent struct {
 // webhookClient sends them; a slow listener is given up on.
 var webhookClient = &http.Client{Timeout: webhookTimeout}
 
-// queueWebhook hands an event to SendWebhooks. It never waits: playback goes
+// queueWebhooks hands events to SendWebhooks. It never waits: playback goes
 // first, and with nobody taking them events are dropped.
-func (s *Server) queueWebhook(name string, ss Session) {
-	if s.Webhooks == nil || ss.item == nil {
+func (s *Server) queueWebhooks(events []webhookEvent) {
+	if s.Webhooks == nil {
 		return
 	}
-	select {
-	case s.webhooks <- webhookEvent{name, ss}:
-	default:
-		slog.Warn("webhook dropped: too many waiting", "event", name)
+	for _, ev := range events {
+		select {
+		case s.webhooks <- ev:
+		default:
+			slog.Warn("webhook dropped: too many waiting", "event", ev.name)
+		}
 	}
 }
 
@@ -126,6 +128,9 @@ func (s *Server) webhookPayload(ctx context.Context, ev webhookEvent) map[string
 	acct := Account{Owner: true}
 	if s.Account != nil {
 		acct = s.Account(ctx, ss.UserID)
+	}
+	if acct.Name == "" {
+		acct.Name = "Unknown" // listeners take no name for the owner's play
 	}
 	id := ss.UserID
 	if acct.Owner {

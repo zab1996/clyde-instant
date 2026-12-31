@@ -48,6 +48,8 @@ type Session struct {
 	AudioOut          string // what the sound is converted to, "" when it is not
 	VideoOut          string // what the picture is converted to, "" when it is not
 
+	StreamStopped bool // ended by its stream being stopped, not by its player
+
 	Burn bool // a subtitle is drawn into the picture
 
 	Mode       string
@@ -258,6 +260,9 @@ func (ss *sessions) stopTranscode(id string) {
 	var ended []Session
 	if b, ok := ss.transcode[id]; ok {
 		ended = ss.end(b.key)
+		for i := range ended {
+			ended[i].StreamStopped = true
+		}
 		delete(ss.transcode, id)
 	}
 	ss.mu.Unlock()
@@ -410,6 +415,7 @@ func (s *Server) Sweep(ctx context.Context) {
 			return
 		case <-t.C:
 			s.sessions.list()
+			s.endPlays("", 0, 0)
 		}
 	}
 }

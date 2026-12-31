@@ -194,6 +194,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 			}
 			if stopped {
 				s.sessions.timeline(r, m)
+				s.endPlays(clientKey(r), id, t)
 			}
 			s.prepareNext(r, m, q.Get("state"), t, d)
 		}

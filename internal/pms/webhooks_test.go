@@ -185,3 +185,83 @@ func TestQualityChangeIsOnePlay(t *testing.T) {
 		t.Errorf("plays: %+v", p)
 	}
 }
+
+// stopStream is the app stopping its stream (transcode/stop), bound to key.
+func stopStream(s *Server, id string) {
+	req := httptest.NewRequest("GET", "/", nil)
+	req.Header.Set("X-Plex-Client-Identifier", "tv-owner")
+	s.sessions.bindTranscode(req, id, nil)
+	s.sessions.stopTranscode(id)
+}
+
+// Another quality or track stops the stream and starts one, and the stop may
+// come late: the play goes on.
+func TestStreamStopIsNotTheEnd(t *testing.T) {
+	s, get, got := hooked(t)
+	get(at(1, "playing", 300000))
+	stopStream(s, "a")
+	get(at(1, "playing", 310000))
+	get(at(1, "paused", 320000))
+	stopStream(s, "b")
+	get(at(1, "paused", 320000))
+	s.endPlays("", 0, 0)
+	get(at(1, "playing", 320000))
+	names, _ := events(t, got, 3)
+	if want := []string{"media.play", "media.pause", "media.resume"}; !slices.Equal(names, want) {
+		t.Fatalf("events %v, want %v", names, want)
+	}
+	if p := s.Plays(); len(p) != 1 {
+		t.Errorf("plays: %+v", p)
+	}
+}
+
+// At the end the stream stops first, then the player reports: watched and
+// stopped, once.
+func TestStreamStopThenPlayerStop(t *testing.T) {
+	s, get, got := hooked(t)
+	get(at(1, "playing", 890000))
+	stopStream(s, "a")
+	get(at(1, "stopped", 930000))
+	names, all := events(t, got, 3)
+	if want := []string{"media.play", "media.scrobble", "media.stop"}; !slices.Equal(names, want) {
+		t.Fatalf("events %v, want %v", names, want)
+	}
+	if all[2].Metadata["viewOffset"] != 930000.0 {
+		t.Errorf("stopped at %v", all[2].Metadata["viewOffset"])
+	}
+}
+
+// A player that says nothing more is stopped after the grace, or as soon as
+// it plays something else.
+func TestStreamStopEndsLater(t *testing.T) {
+	s, get, got := hooked(t)
+	get(at(1, "playing", 300000))
+	stopStream(s, "a")
+	s.endPlays("", 0, 0)
+	events(t, got, 1)
+	s.plays.mu.Lock()
+	s.plays.list[0].cut = time.Now().Add(-cutGrace)
+	s.plays.mu.Unlock()
+	s.endPlays("", 0, 0)
+	if names, _ := events(t, got, 1); names[0] != "media.stop" {
+		t.Fatalf("events %v", names)
+	}
+
+	get(at(1, "playing", 300000))
+	stopStream(s, "b")
+	get(at(catalog.EpisodeKey(1396, 1, 1), "playing", 0))
+	if names, _ := events(t, got, 3); !slices.Equal(names, []string{"media.play", "media.stop", "media.play"}) {
+		t.Fatalf("events %v", names)
+	}
+}
+
+// A viewer plex.tv cannot name is not sent without a name: listeners would
+// count the play as the owner's.
+func TestUnnamedViewer(t *testing.T) {
+	s, get, got := hooked(t)
+	s.Account = func(context.Context, int64) Account { return Account{} }
+	get(at(1, "playing", 0))
+	if _, all := events(t, got, 1); all[0].Account.Title != "Unknown" || all[0].User {
+		t.Errorf("who: %+v", all[0])
+	}
+}
