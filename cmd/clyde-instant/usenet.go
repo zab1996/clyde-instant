@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/url"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -220,9 +221,22 @@ func (u *usenetSource) Open(ctx context.Context, res scrape.Result) (*resolve.Re
 	return &resolve.Resolution{URL: u.srv.Add(m), Filename: m.Name, Size: m.Size, Provider: "usenet"}, nil
 }
 
-// registerIndexers puts every indexer under the request budget: one request
-// a second, ten back to back (a play's searches and the NZBs it tries), and
-// its daily limit when one is set. One whose
+// indexerRule is an indexer's allowance: one request a second, ten back to
+// back (a play's searches and the NZBs it tries), and its daily limit when
+// one is set.
+//
+// NZBgeek blocks an address for 30 minutes after a fast burst: measured
+// 2026-12-30, the eleventh request in 3.5 seconds got a 429. Its three back to
+// back are the most searches one play starts with.
+func indexerRule(host string, daily int) budget.Rule {
+	host = strings.ToLower(host)
+	if host == "nzbgeek.info" || strings.HasSuffix(host, ".nzbgeek.info") {
+		return budget.Rule{PerSecond: 1.0 / 3, Burst: 3, Daily: daily}
+	}
+	return budget.Rule{PerSecond: 1, Burst: 10, Daily: daily}
+}
+
+// registerIndexers puts every indexer under the request budget. One whose
 // key or address changed since old is asked again at once, not after the pause
 // the old key earned it.
 func registerIndexers(old, ixs []config.Indexer) {
@@ -236,7 +250,7 @@ func registerIndexers(old, ixs []config.Indexer) {
 			continue
 		}
 		// host:port: local indexer managers share an address with scrapers.
-		s := budget.Default.Register(newznab.ServiceName(ix), budget.Rule{PerSecond: 1, Burst: 10, Daily: ix.DailyLimit}, u.Host)
+		s := budget.Default.Register(newznab.ServiceName(ix), indexerRule(u.Hostname(), ix.DailyLimit), u.Host)
 		if o, ok := was[ix.ID]; ok && (o.APIKey != ix.APIKey || o.URL != ix.URL) {
 			s.Resume()
 		}
