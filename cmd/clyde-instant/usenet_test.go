@@ -7,7 +7,7 @@ import (
 )
 
 func TestNZBgeekIsAskedMoreSlowly(t *testing.T) {
-	slow := budget.Rule{PerSecond: 1.0 / 3, Burst: 3, Daily: 50}
+	slow := budget.Rule{PerSecond: 1.0 / 3, Burst: 3, Daily: 50, DownloadsFirst: true}
 	usual := budget.Rule{PerSecond: 1, Burst: 10, Daily: 50}
 	for host, want := range map[string]budget.Rule{
 		"api.nzbgeek.info":  slow,

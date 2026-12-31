@@ -231,7 +231,7 @@ func (u *usenetSource) Open(ctx context.Context, res scrape.Result) (*resolve.Re
 func indexerRule(host string, daily int) budget.Rule {
 	host = strings.ToLower(host)
 	if host == "nzbgeek.info" || strings.HasSuffix(host, ".nzbgeek.info") {
-		return budget.Rule{PerSecond: 1.0 / 3, Burst: 3, Daily: daily}
+		return budget.Rule{PerSecond: 1.0 / 3, Burst: 3, Daily: daily, DownloadsFirst: true}
 	}
 	return budget.Rule{PerSecond: 1, Burst: 10, Daily: daily}
 }
