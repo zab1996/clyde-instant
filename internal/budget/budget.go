@@ -57,6 +57,9 @@ type Rule struct {
 	// BusyPerItem: a 503 is about the one item asked for (Real-Debrid's
 	// hoster_unavailable), not the service, so it does not pause it.
 	BusyPerItem bool
+	// DownloadsFirst: an NZB download, which a viewer waits for, goes before
+	// searches in the queue. For services with a slow rate.
+	DownloadsFirst bool
 }
 
 // maxWait is the longest a request queues for a rate slot. Longer means the
@@ -77,6 +80,7 @@ type Service struct {
 	day      string
 	count    int
 	refused  int
+	first    int            // requests queued that go before the others
 	learned  int            // daily limit the service reported itself (Newznab apilimits)
 	kinds    map[string]int // today's requests by kind (see kindOf)
 	reg      *Registry
@@ -146,7 +150,20 @@ func (s *Service) rollLocked(now time.Time) {
 }
 
 // Take reserves one request, waiting for a rate slot when needed.
-func (s *Service) Take(ctx context.Context) error {
+func (s *Service) Take(ctx context.Context) error { return s.take(ctx, false) }
+
+// take is Take; first puts the request before those that are not.
+func (s *Service) take(ctx context.Context, first bool) error {
+	if first {
+		s.mu.Lock()
+		s.first++
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.first--
+			s.mu.Unlock()
+		}()
+	}
 	for {
 		s.mu.Lock()
 		now := time.Now()
@@ -176,7 +193,8 @@ func (s *Service) Take(ctx context.Context) error {
 			s.tokens = burst
 		}
 		s.last = now
-		if s.tokens >= 1 {
+		yield := !first && s.first > 0
+		if s.tokens >= 1 && !yield {
 			s.tokens--
 			s.count++
 			s.mu.Unlock()
@@ -184,6 +202,9 @@ func (s *Service) Take(ctx context.Context) error {
 			return nil
 		}
 		wait := time.Duration((1 - s.tokens) / s.rule.PerSecond * float64(time.Second))
+		if yield {
+			wait = max(wait, 50*time.Millisecond) // the slot is there, but not for this one
+		}
 		if wait > maxWait {
 			s.refused++
 			s.mu.Unlock()
@@ -198,6 +219,13 @@ func (s *Service) Take(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+}
+
+// downloadFirst reports whether r is an NZB download that skips the queue.
+func (s *Service) downloadFirst(r *http.Request) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rule.DownloadsFirst && r.URL.Query().Get("t") == "get"
 }
 
 // dailyLocked is the cap in force: the one set in Settings, else the one
@@ -592,7 +620,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if s == nil {
 		return t.Base.RoundTrip(req)
 	}
-	if err := s.Take(req.Context()); err != nil {
+	if err := s.take(req.Context(), s.downloadFirst(req)); err != nil {
 		if req.Body != nil {
 			req.Body.Close()
 		}

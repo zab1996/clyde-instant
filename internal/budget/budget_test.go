@@ -211,3 +211,35 @@ func TestKindsNameRequestsWithoutIDsOrKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestDownloadsGoBeforeWaitingSearches(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	r := NewRegistry()
+	r.Register("Slow", Rule{PerSecond: 5, Burst: 1, DownloadsFirst: true}, u.Host)
+	c := &http.Client{Transport: r.Wrap(http.DefaultTransport)}
+	order := make(chan string, 5)
+	ask := func(kind string) {
+		resp, err := c.Get(srv.URL + "/api?t=" + kind)
+		if err != nil {
+			t.Error(err)
+		} else {
+			resp.Body.Close()
+		}
+		order <- kind
+	}
+	ask("search")
+	<-order
+	for range 3 {
+		go ask("search")
+	}
+	time.Sleep(50 * time.Millisecond)
+	go ask("get")
+	if got := <-order; got != "get" {
+		t.Errorf("%s went first, want the download", got)
+	}
+	for range 3 { // and the searches still get their turn
+		<-order
+	}
+}
