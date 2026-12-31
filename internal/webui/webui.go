@@ -43,6 +43,9 @@ var AppVersion = "0.1.0-dev"
 type App interface {
 	Status(ctx context.Context) Status
 	Streams() []StreamStatus // what clients are playing now
+	// Plays are the latest plays; Records the latest release picks, which
+	// opening a title makes too.
+	Plays(ctx context.Context) []PlayStatus
 	Records() []resolve.Record
 	Record(id int) (resolve.Record, bool)
 	Versions() (versions map[string]rank.Version, active string)
@@ -84,6 +87,19 @@ type StreamStatus struct {
 	Bytes                     int64
 	Rate                      float64 // bytes per second
 	Started                   time.Time
+}
+
+// PlayStatus is one play, going on or over.
+type PlayStatus struct {
+	At                     time.Time
+	Title                  string
+	Year                   int
+	User                   string
+	Product, Device        string
+	Release, Provider      string
+	Remote                 bool
+	PositionMs, DurationMs int64
+	Watched                bool
 }
 
 type ProviderStatus struct {
@@ -291,7 +307,7 @@ func (s *Server) statusPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, "status", map[string]any{"S": s.App.Status(r.Context()), "Streams": s.App.Streams(),
-		"Recent": firstN(s.App.Records(), 5)})
+		"Recent": firstN(s.App.Plays(r.Context()), 5)})
 }
 
 // machineZone names this machine's time zone for people: TZ, else the zone's

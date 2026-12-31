@@ -91,6 +91,7 @@ type Season struct {
 	AirDate      string `json:"air_date"`
 	PosterPath   string `json:"poster_path"`
 	Episodes     []struct {
+		ID            int    `json:"id"`
 		EpisodeNumber int    `json:"episode_number"`
 		Name          string `json:"name"`
 		Overview      string `json:"overview"`

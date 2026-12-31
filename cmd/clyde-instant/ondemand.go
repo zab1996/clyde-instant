@@ -50,6 +50,7 @@ type onDemand struct {
 	lib      *library.Library
 	status   func(ctx context.Context) webui.Status
 	streams  func() []webui.StreamStatus
+	plays    func(ctx context.Context) []webui.PlayStatus
 
 	mu       sync.Mutex
 	versions map[string]rank.Version

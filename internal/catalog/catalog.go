@@ -51,6 +51,7 @@ type Movie struct {
 	// Torrentio and indexers search by); Title is the episode's.
 	Show           *Show `json:"-"`
 	Season, Number int   `json:"-"`
+	EpisodeTMDBID  int   `json:"-"` // TMDB's id of the episode itself, 0 unknown
 
 	mu                sync.RWMutex
 	streamURL         string
@@ -104,7 +105,7 @@ func (m *Movie) View() *Movie {
 		ContentRating: m.ContentRating, Studio: m.Studio, Released: m.Released, Genres: m.Genres, Poster: m.Poster, Art: m.Art,
 		File: m.File, AddedAt: m.AddedAt, IMDbID: m.IMDbID, Runtime: m.Runtime, OriginalLanguage: m.OriginalLanguage,
 		AvailableFrom: m.AvailableFrom, PosterPath: m.PosterPath, ArtPath: m.ArtPath, Cast: m.Cast, Directors: m.Directors,
-		Writers: m.Writers, Show: m.Show, Season: m.Season, Number: m.Number}
+		Writers: m.Writers, Show: m.Show, Season: m.Season, Number: m.Number, EpisodeTMDBID: m.EpisodeTMDBID}
 	v.Media = Placeholder(m.Runtime)
 	return v
 }

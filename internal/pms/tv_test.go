@@ -23,7 +23,7 @@ func (f fakeTV) Episodes(_ context.Context, s *catalog.Show, season int) []*cata
 	var out []*catalog.Movie
 	for e := 1; e <= 2; e++ {
 		m := &catalog.Movie{ID: catalog.EpisodeKey(s.TMDBID, season, e), TMDBID: s.TMDBID, Title: "Ep " + strconv.Itoa(e),
-			Show: s, Season: season, Number: e, AddedAt: 1}
+			Show: s, Season: season, Number: e, AddedAt: 1, EpisodeTMDBID: 62000 + e}
 		m.SetStream("", catalog.Placeholder(47))
 		out = append(out, m)
 	}

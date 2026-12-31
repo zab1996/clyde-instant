@@ -64,6 +64,10 @@ debrid and Usenet.
   episodes from their air time (with a TVDB key; otherwise from their air date).
 - **New Episodes:** a TV row per person with the latest episode of each show
   they watch, weekly episodes and new seasons alike.
+- **Plex webhooks:** the addresses under your plex.tv account (Account →
+  Webhooks, needs Plex Pass) are called for play, pause, resume, stop and
+  watched, as by a Plex server, so trackers such as Scrob work with nothing to
+  set up here. They are called for everyone's plays, with the viewer's name.
 - **Next episode ready:** its release is picked during the last ten minutes of
   the one playing. A slow scraper is not waited for once there is enough to
   choose from, unless your Version prefers it.

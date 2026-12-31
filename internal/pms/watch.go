@@ -62,7 +62,11 @@ func (s *Server) expand(ctx context.Context, key int) []int {
 
 func (s *Server) scrobble(w http.ResponseWriter, r *http.Request) {
 	if key := stateKey(r); key != 0 && s.Watch != nil {
-		s.Watch.Scrobble(viewer(r.Context()), s.expand(r.Context(), key)...)
+		keys := s.expand(r.Context(), key)
+		s.Watch.Scrobble(viewer(r.Context()), keys...)
+		if len(keys) == 1 && keys[0] == key {
+			s.noteWatched(r, key, 0)
+		}
 	}
 	writeNode(w, r, Container(A("size", 0)))
 }
@@ -82,7 +86,9 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		if m := s.item(r.Context(), key); m != nil && m.Info() != nil {
 			dur = m.Info().DurationMs
 		}
-		s.Watch.Progress(viewer(r.Context()), key, t, dur, r.URL.Query().Get("state"))
+		if s.Watch.Progress(viewer(r.Context()), key, t, dur, r.URL.Query().Get("state")) {
+			s.noteWatched(r, key, t)
+		}
 	}
 	writeNode(w, r, Container(A("size", 0)))
 }

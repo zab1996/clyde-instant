@@ -56,6 +56,39 @@ type owner struct {
 	sub     plextv.Subscription // the owner's Plex Pass, for the apps
 	subNext time.Time           // when to read it again
 	subBusy bool
+
+	hooks   []string  // the owner's webhooks, as last read
+	hooksAt time.Time // when that was tried
+}
+
+// The owner's webhooks are read again when a play starts, at most once a
+// minute, and otherwise every ten minutes while something plays.
+const (
+	webhooksFresh = time.Minute
+	webhooksKnown = 10 * time.Minute
+)
+
+// webhooks are the addresses the owner set on plex.tv for plays. When plex.tv
+// cannot be asked, the ones known before still count.
+func (o *owner) webhooks(ctx context.Context, fresh bool) ([]string, error) {
+	maxAge := webhooksKnown
+	if fresh {
+		maxAge = webhooksFresh
+	}
+	o.mu.Lock()
+	token, hooks, at := o.st.ServerToken, o.hooks, o.hooksAt
+	o.mu.Unlock()
+	if token == "" || time.Since(at) < maxAge {
+		return hooks, nil
+	}
+	got, err := o.tv.Webhooks(ctx, token)
+	if err == nil {
+		hooks = got
+	}
+	o.mu.Lock()
+	o.hooks, o.hooksAt = hooks, time.Now()
+	o.mu.Unlock()
+	return hooks, err
 }
 
 // Plex Pass is read again every six hours, sooner after a failed read.

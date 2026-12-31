@@ -21,9 +21,14 @@ func withAway(r *http.Request) *http.Request {
 	if err != nil {
 		host = r.RemoteAddr
 	}
+	return r.WithContext(context.WithValue(r.Context(), awayKey{}, awayAddress(host)))
+}
+
+// awayAddress reports whether an address is away from home: a known one that
+// is not private.
+func awayAddress(host string) bool {
 	ip := net.ParseIP(host)
-	away := ip != nil && !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
-	return r.WithContext(context.WithValue(r.Context(), awayKey{}, away))
+	return ip != nil && !(ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
 }
 
 // Away reports whether a request (context) comes from away from home.

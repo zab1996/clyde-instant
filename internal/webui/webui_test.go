@@ -38,6 +38,10 @@ func (f *fakeApp) Streams() []StreamStatus {
 		Mode: "Direct play", State: "playing", Release: "Dune.2024.1080p", Provider: "torbox", Video: "1080p HEVC",
 		Audio: "EAC3 5.1", PositionMs: 754000, DurationMs: 9960000, Bytes: 1 << 30, Rate: 3 << 20, Started: time.Now()}}
 }
+func (f *fakeApp) Plays(context.Context) []PlayStatus {
+	return []PlayStatus{{At: time.Now(), Title: "Severance S02E03", User: "kact", Product: "Plex for Roku", Release: "Severance.S02E03.1080p",
+		Provider: "Usenet", Remote: true, PositionMs: 2800000, DurationMs: 2900000, Watched: true}}
+}
 func (f *fakeApp) Records() []resolve.Record {
 	return []resolve.Record{{ID: 1, Movie: "Dune: Part Two", Year: 2024, Version: "1080p", At: time.Now(), Took: time.Second,
 		Scraped: 3, Chosen: "Dune.2024.1080p", Provider: "torbox",
@@ -119,6 +123,24 @@ func TestStreamsPartial(t *testing.T) {
 	}
 	if strings.Contains(body, "</html>") {
 		t.Error("partial rendered the whole page")
+	}
+}
+
+// Home lists what was played, not titles whose release was only looked up.
+func TestRecentPlaysArePlays(t *testing.T) {
+	_, _, h, cookie := newTest(t)
+	req := httptest.NewRequest("GET", "/instant/", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	_, recent, _ := strings.Cut(rec.Body.String(), "Recent plays")
+	for _, want := range []string{"Severance S02E03", "kact", "Plex for Roku", "Watched"} {
+		if !strings.Contains(recent, want) {
+			t.Errorf("recent plays lack %q:\n%s", want, recent)
+		}
+	}
+	if strings.Contains(recent, "Dune") {
+		t.Error("a title only looked up is listed as played")
 	}
 }
 

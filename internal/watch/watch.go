@@ -89,8 +89,9 @@ func (s *Store) Get(user int64, key int) State {
 }
 
 // Progress records a timeline report. Reaching Watched marks the item
-// watched once and clears its resume point; "stopped" saves at once.
-func (s *Store) Progress(user int64, key int, offsetMs, durationMs int64, state string) {
+// watched once and clears its resume point; "stopped" saves at once. It
+// tells whether this report is the one that counted as a viewing.
+func (s *Store) Progress(user int64, key int, offsetMs, durationMs int64, state string) (counted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items := s.items(user)
@@ -107,6 +108,7 @@ func (s *Store) Progress(user int64, key int, offsetMs, durationMs int64, state 
 		if st.OffsetMs != 0 || st.WatchedAt == 0 || now-st.WatchedAt > 6*3600 {
 			st.ViewCount++
 			st.WatchedAt = now
+			counted = true
 		}
 		st.OffsetMs = 0
 	case time.Duration(offsetMs)*time.Millisecond >= minResume:
@@ -117,6 +119,7 @@ func (s *Store) Progress(user int64, key int, offsetMs, durationMs int64, state 
 	if state == "stopped" || time.Since(s.savedAt) > saveEvery {
 		s.saveLocked()
 	}
+	return counted
 }
 
 // Scrobble marks keys watched; Unscrobble clears them.

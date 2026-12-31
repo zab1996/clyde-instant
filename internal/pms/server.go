@@ -142,6 +142,10 @@ type Server struct {
 	// Account names a plex.tv account and tells whether it owns the server
 	// (Dashboard Now Playing; who may see others' sessions). Optional.
 	Account func(ctx context.Context, id int64) Account
+	// Webhooks are the addresses the owner set on plex.tv (Account >
+	// Webhooks), called for plays by SendWebhooks. fresh asks for a recent
+	// list rather than one known for a while. Optional.
+	Webhooks func(ctx context.Context, fresh bool) ([]string, error)
 
 	vmu        sync.Mutex
 	views      map[viewKey]*view
@@ -168,6 +172,8 @@ type Server struct {
 
 	sessions sessions
 	notifier notifier
+	plays    plays             // what was played lately (plays.go)
+	webhooks chan webhookEvent // waiting for SendWebhooks
 }
 
 func (s *Server) directPlayOnly() bool { return s.DirectPlayOnly != nil && s.DirectPlayOnly() }
@@ -245,6 +251,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	get := func(pattern string, h http.HandlerFunc) { mux.HandleFunc("GET "+pattern, h) }
 	s.sessions.changed = s.sessionChanged
+	s.webhooks = make(chan webhookEvent, webhookQueue)
 	s.sessions.ended = s.endTranscodes
 
 	get("/status/sessions", s.statusSessions)

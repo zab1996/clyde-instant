@@ -221,7 +221,7 @@ func (l *Library) fetchEpisodes(ctx context.Context, s *catalog.Show, season int
 			IMDbID: s.IMDbID, Title: e.Name, Year: s.Year, Runtime: runtime, Summary: e.Overview,
 			Released: e.AirDate, Genres: s.Genres, OriginalLanguage: s.OriginalLanguage, Studio: s.Studio,
 			PosterPath: e.StillPath, ArtPath: s.ArtPath, AvailableFrom: e.AirDate, AddedAt: s.AddedAt,
-			Show: s, Season: season, Number: e.EpisodeNumber}
+			Show: s, Season: season, Number: e.EpisodeNumber, EpisodeTMDBID: e.ID}
 		if m.Title == "" {
 			m.Title = fmt.Sprintf("Episode %d", e.EpisodeNumber)
 		}
