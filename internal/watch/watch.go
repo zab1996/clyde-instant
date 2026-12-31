@@ -88,10 +88,20 @@ func (s *Store) Get(user int64, key int) State {
 	return s.users[user][key]
 }
 
-// Progress records a timeline report. Reaching Watched marks the item
-// watched once and clears its resume point; "stopped" saves at once. It
+// finished is where an item counts as watched: at Watched, or at the start of
+// its credits when they come first.
+func finished(durationMs, creditsMs int64) int64 {
+	at := int64(Watched * float64(durationMs))
+	if creditsMs > 0 && creditsMs < at {
+		return creditsMs
+	}
+	return at
+}
+
+// Progress records a timeline report. creditsMs is where the credits start,
+// 0 when not known. Reaching the end (finished) marks the item watched once and clears its resume point; "stopped" saves at once. It
 // tells whether this report is the one that counted as a viewing.
-func (s *Store) Progress(user int64, key int, offsetMs, durationMs int64, state string) (counted bool) {
+func (s *Store) Progress(user int64, key int, offsetMs, durationMs, creditsMs int64, state string) (counted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items := s.items(user)
@@ -102,7 +112,7 @@ func (s *Store) Progress(user int64, key int, offsetMs, durationMs int64, state 
 	}
 	st.LastViewedAt = now
 	switch {
-	case st.DurationMs > 0 && float64(offsetMs) >= Watched*float64(st.DurationMs):
+	case st.DurationMs > 0 && offsetMs >= finished(st.DurationMs, creditsMs):
 		// Count a viewing once, not on every report past 90%: only when it
 		// was in progress, never counted, or last counted hours ago.
 		if st.OffsetMs != 0 || st.WatchedAt == 0 || now-st.WatchedAt > 6*3600 {

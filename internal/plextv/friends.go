@@ -18,10 +18,12 @@ const serversBase = "https://servers.plex.tv"
 // Friend is someone the owner shares this server with on plex.tv. Their Plex
 // apps send Token, a token for this server alone.
 type Friend struct {
-	ID    int64
-	Name  string
-	Thumb string // avatar address, when plex.tv gives one
-	Token string
+	ID   int64
+	Name string
+	// Username is the plex.tv username; Name may be a display name.
+	Username string
+	Thumb    string // avatar address, when plex.tv gives one
+	Token    string
 	// The owner's limits on the share, as plex.tv writes them, e.g.
 	// "contentRating=G,PG" or "contentRating!=R|label!=Kids". Empty: none.
 	FilterMovies, FilterTV string
@@ -132,7 +134,7 @@ func parseAccessTokens(body []byte) ([]Friend, error) {
 		if t.Token == "" || t.Owned == "1" || t.Disabled == "1" {
 			continue // the owner's own devices, or a revoked share
 		}
-		f := Friend{Token: t.Token, Name: first(t.Title, t.Username), Thumb: t.Thumb, FilterMovies: t.FilterMovies, FilterTV: t.FilterTelevision}
+		f := Friend{Token: t.Token, Name: first(t.Title, t.Username), Username: t.Username, Thumb: t.Thumb, FilterMovies: t.FilterMovies, FilterTV: t.FilterTelevision}
 		f.ID, _ = strconv.ParseInt(first(t.ID, t.UserID), 10, 64)
 		if inv := t.Invited; inv != nil {
 			if f.ID == 0 {
@@ -141,6 +143,7 @@ func parseAccessTokens(body []byte) ([]Friend, error) {
 			if f.Name == "" {
 				f.Name = first(inv.Title, inv.Username)
 			}
+			f.Username = first(f.Username, inv.Username)
 			f.Thumb = first(f.Thumb, inv.Thumb)
 		}
 		if s := t.Settings; s != nil {

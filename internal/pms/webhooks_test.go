@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
+	"github.com/zab1996/clyde-instant/internal/markers"
 	"github.com/zab1996/clyde-instant/internal/watch"
 )
 
@@ -263,5 +264,56 @@ func TestUnnamedViewer(t *testing.T) {
 	get(at(1, "playing", 0))
 	if _, all := events(t, got, 1); all[0].Account.Title != "Unknown" || all[0].User {
 		t.Errorf("who: %+v", all[0])
+	}
+}
+
+// The tracker matches the Plex username, whatever name is on show.
+func TestWebhookNamesTheUsername(t *testing.T) {
+	s, get, got := hooked(t)
+	s.Account = func(context.Context, int64) Account { return Account{Name: "Mash", Username: "mash2k3", Owner: true} }
+	get(at(1, "playing", 0))
+	if _, all := events(t, got, 1); all[0].Account.Title != "mash2k3" {
+		t.Errorf("who: %+v", all[0])
+	}
+}
+
+// Stopping in long credits is watched; opening credits do not count.
+func TestCreditsCountAsWatched(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		credits []int64
+		want    []string
+	}{
+		{"end credits", []int64{20000, 820000}, []string{"media.play", "media.scrobble", "media.stop"}},
+		{"opening credits only", []int64{20000}, []string{"media.play", "media.stop"}},
+		{"after the point that counts anyway", []int64{950000}, []string{"media.play", "media.stop"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, get, got := hooked(t)
+			looked := make(chan struct{}, 10)
+			s.Markers = func(context.Context, *catalog.Movie) []markers.Marker {
+				var out []markers.Marker
+				for _, ms := range c.credits {
+					out = append(out, markers.Marker{Type: "credits", StartMs: ms, EndMs: ms + 30000})
+				}
+				looked <- struct{}{}
+				return out
+			}
+			m := s.item(context.Background(), 1)
+			info := *m.Info()
+			info.DurationMs = 1000000
+			m.SetStream("", &info)
+			get(at(1, "playing", 810000))
+			<-looked
+			time.Sleep(50 * time.Millisecond) // the answer being kept
+			get(at(1, "playing", 815000))
+			get(at(1, "stopped", 830000))
+			if names, _ := events(t, got, len(c.want)); !slices.Equal(names, c.want) {
+				t.Fatalf("events %v, want %v", names, c.want)
+			}
+			if n := len(looked); n != 0 {
+				t.Errorf("credits looked up %d more times", n)
+			}
+		})
 	}
 }

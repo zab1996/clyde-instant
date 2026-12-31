@@ -82,11 +82,11 @@ func (s *Server) unscrobble(w http.ResponseWriter, r *http.Request) {
 func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 	if key := stateKey(r); key != 0 && s.Watch != nil {
 		t, _ := strconv.ParseInt(r.URL.Query().Get("time"), 10, 64)
-		var dur int64
+		var dur, credits int64
 		if m := s.item(r.Context(), key); m != nil && m.Info() != nil {
-			dur = m.Info().DurationMs
+			dur, credits = m.Info().DurationMs, s.creditsStart(r.Context(), m)
 		}
-		if s.Watch.Progress(viewer(r.Context()), key, t, dur, r.URL.Query().Get("state")) {
+		if s.Watch.Progress(viewer(r.Context()), key, t, dur, credits, r.URL.Query().Get("state")) {
 			s.noteWatched(r, key, t)
 		}
 	}

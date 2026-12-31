@@ -44,3 +44,19 @@ func TestWebhooksAfterAFailedRead(t *testing.T) {
 		t.Fatalf("known addresses forgotten: %v", got)
 	}
 }
+
+// The web UI shows display names; the username is kept beside them.
+func TestAccountUsernames(t *testing.T) {
+	tv := plextv.New("m", "v", "p")
+	tv.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(
+			`{"users":[{"id":1,"title":"Mash","username":"mash2k3"},{"id":2,"title":"Kid","username":null}]}`))}, nil
+	})}
+	o := &owner{tv: tv, st: &state{ServerToken: "srv", OwnerID: 1, OwnerUsername: "mash2k3"}}
+	if a := o.account(context.Background(), 1); a.Name != "Mash" || a.Username != "mash2k3" || !a.Owner {
+		t.Errorf("owner: %+v", a)
+	}
+	if a := o.account(context.Background(), 2); a.Name != "Kid" || a.Username != "" || a.Owner {
+		t.Errorf("managed user: %+v", a)
+	}
+}

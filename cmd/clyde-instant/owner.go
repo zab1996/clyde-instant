@@ -312,14 +312,17 @@ func (o *owner) account(ctx context.Context, id int64) pms.Account {
 	}
 	a := pms.Account{Owner: id == st.OwnerID}
 	if a.Owner {
-		a.Name = st.OwnerUsername
+		a.Name, a.Username = st.OwnerUsername, st.OwnerUsername
 	}
 	if home, err := o.tv.HomeUsers(ctx, st.ServerToken); err == nil && home[id] != "" {
 		a.Name = home[id]
+		if u := o.tv.HomeUsername(id); u != "" {
+			a.Username = u
+		}
 	}
 	if a.Name == "" {
 		if f := o.friendByID(ctx, id); f != nil {
-			a.Name, a.Thumb = f.Name, f.Thumb
+			a.Name, a.Username, a.Thumb = f.Name, f.Username, f.Thumb
 		}
 	}
 	return a

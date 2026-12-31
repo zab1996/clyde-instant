@@ -12,21 +12,21 @@ func TestProgressAndWatched(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Progress(1, 1, 30_000, 3_000_000, "playing") // too early to resume
+	s.Progress(1, 1, 30_000, 3_000_000, 0, "playing") // too early to resume
 	if st := s.Get(1, 1); st.OffsetMs != 0 || st.LastViewedAt == 0 {
 		t.Errorf("early: %+v", st)
 	}
-	s.Progress(1, 1, 600_000, 3_000_000, "paused")
+	s.Progress(1, 1, 600_000, 3_000_000, 0, "paused")
 	if got := s.InProgress(1); len(got) != 1 || got[0].OffsetMs != 600_000 {
 		t.Errorf("in progress: %+v", got)
 	}
 	for _, off := range []int64{2_750_000, 2_800_000, 2_900_000} { // past 90%, reported repeatedly
-		s.Progress(1, 1, off, 3_000_000, "playing")
+		s.Progress(1, 1, off, 3_000_000, 0, "playing")
 	}
 	if st := s.Get(1, 1); st.ViewCount != 1 || st.OffsetMs != 0 {
 		t.Errorf("watched: %+v", st)
 	}
-	s.Progress(1, 1, 2_950_000, 3_000_000, "stopped")
+	s.Progress(1, 1, 2_950_000, 3_000_000, 0, "stopped")
 	if len(s.InProgress(1)) != 0 || len(s.RecentlyWatched(1)) != 1 {
 		t.Error("lists after watching")
 	}
@@ -44,7 +44,7 @@ func TestProgressAndWatched(t *testing.T) {
 func TestViewersSeparate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "watch.json")
 	s, _ := Open(path, 1)
-	s.Progress(1, 10, 600_000, 3_000_000, "stopped")
+	s.Progress(1, 10, 600_000, 3_000_000, 0, "stopped")
 	if s.Get(2, 10).OffsetMs != 0 || len(s.InProgress(2)) != 0 {
 		t.Error("viewer 2 sees viewer 1's progress")
 	}

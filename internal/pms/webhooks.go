@@ -129,8 +129,13 @@ func (s *Server) webhookPayload(ctx context.Context, ev webhookEvent) map[string
 	if s.Account != nil {
 		acct = s.Account(ctx, ss.UserID)
 	}
-	if acct.Name == "" {
-		acct.Name = "Unknown" // listeners take no name for the owner's play
+	// Trackers are set up with the Plex username, not the display name.
+	name := acct.Username
+	if name == "" {
+		name = acct.Name
+	}
+	if name == "" {
+		name = "Unknown" // listeners take no name for the owner's play
 	}
 	id := ss.UserID
 	if acct.Owner {
@@ -180,7 +185,7 @@ func (s *Server) webhookPayload(ctx context.Context, ev webhookEvent) map[string
 		"user":  acct.Owner, // the viewer is the one whose webhook this is
 		"owner": true,
 		"Account": map[string]any{
-			"id": id, "title": acct.Name, "thumb": acct.Thumb},
+			"id": id, "title": name, "thumb": acct.Thumb},
 		"Server": map[string]any{"title": server, "uuid": s.MachineID},
 		"Player": map[string]any{
 			"local": !away, "publicAddress": ss.Address, "title": player, "uuid": ss.Client},

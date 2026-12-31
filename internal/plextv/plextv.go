@@ -52,8 +52,9 @@ type Client struct {
 }
 
 type homeCache struct {
-	ids     map[int64]string // account id -> name
-	checked time.Time
+	ids       map[int64]string // account id -> name
+	usernames map[int64]string // account id -> username; managed users have none
+	checked   time.Time
 }
 
 // homeTTL is how long the Plex Home member list is reused.
@@ -69,7 +70,7 @@ func (c *Client) HomeUsers(ctx context.Context, serverToken string) (map[int64]s
 	if known.ids != nil && time.Since(known.checked) < homeTTL {
 		return known.ids, nil
 	}
-	ids, err := c.homeUsers(ctx, serverToken)
+	ids, usernames, err := c.homeUsers(ctx, serverToken)
 	if err != nil {
 		if known.ids != nil && time.Since(known.checked) < staleTTL {
 			slog.Warn("plex.tv cannot be asked; using the known Plex Home members", "err", err)
@@ -78,41 +79,53 @@ func (c *Client) HomeUsers(ctx context.Context, serverToken string) (map[int64]s
 		return nil, err
 	}
 	c.mu.Lock()
-	c.home = homeCache{ids: ids, checked: time.Now()}
+	c.home = homeCache{ids: ids, usernames: usernames, checked: time.Now()}
 	c.mu.Unlock()
 	return ids, nil
 }
 
-func (c *Client) homeUsers(ctx context.Context, serverToken string) (map[int64]string, error) {
+// HomeUsername is the plex.tv username of a Plex Home member, as last read by
+// HomeUsers; empty when not known or for a managed user.
+func (c *Client) HomeUsername(id int64) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.home.usernames[id]
+}
+
+func (c *Client) homeUsers(ctx context.Context, serverToken string) (ids, usernames map[int64]string, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/api/v2/home/users", nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	req.Header.Set("X-Plex-Token", serverToken)
 	req.Header.Set("X-Plex-Client-Identifier", c.MachineID)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("plex.tv home users: HTTP %d", resp.StatusCode)
+		return nil, nil, fmt.Errorf("plex.tv home users: HTTP %d", resp.StatusCode)
 	}
 	var body struct {
 		Users []struct {
-			ID    int64  `json:"id"`
-			Title string `json:"title"`
+			ID       int64  `json:"id"`
+			Title    string `json:"title"`
+			Username string `json:"username"`
 		} `json:"users"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ids := map[int64]string{}
+	ids, usernames = map[int64]string{}, map[int64]string{}
 	for _, u := range body.Users {
 		ids[u.ID] = u.Title
+		if u.Username != "" {
+			usernames[u.ID] = u.Username
+		}
 	}
-	return ids, nil
+	return ids, usernames, nil
 }
 
 type tokenCheck struct {

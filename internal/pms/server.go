@@ -170,6 +170,8 @@ type Server struct {
 	subPicks   map[choiceKey]chan struct{} // picked search results downloading
 	hlsSubs    map[string]hlsSub           // HLS subtitle renditions by session (hlssubs.go)
 
+	credits map[int]creditsTime // where titles' credits start (credits.go)
+
 	sessions sessions
 	notifier notifier
 	plays    plays             // what was played lately (plays.go)

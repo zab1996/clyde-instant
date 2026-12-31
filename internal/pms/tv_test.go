@@ -186,8 +186,8 @@ func TestSectionContinueRows(t *testing.T) {
 	s := testServer()
 	s.TV = fakeTV{sh}
 	s.Watch, _ = watch.Open(t.TempDir()+"/watch.json", 0)
-	s.Watch.Progress(0, 1, 60000, 120021, "stopped")
-	s.Watch.Progress(0, catalog.EpisodeKey(1396, 1, 1), 600000, 2820000, "stopped")
+	s.Watch.Progress(0, 1, 60000, 120021, 0, "stopped")
+	s.Watch.Progress(0, catalog.EpisodeKey(1396, 1, 1), 600000, 2820000, 0, "stopped")
 	h := s.Handler()
 	get := func(path string) string {
 		req := httptest.NewRequest("GET", path, nil)

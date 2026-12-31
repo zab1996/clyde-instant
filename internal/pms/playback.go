@@ -189,7 +189,7 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 			if !stopped {
 				s.sessions.timeline(r, m)
 			}
-			if s.Watch != nil && s.Watch.Progress(viewer(r.Context()), id, t, d, q.Get("state")) {
+			if s.Watch != nil && s.Watch.Progress(viewer(r.Context()), id, t, d, s.creditsStart(r.Context(), m), q.Get("state")) {
 				s.noteWatched(r, id, t)
 			}
 			if stopped {

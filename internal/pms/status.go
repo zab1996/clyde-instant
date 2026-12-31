@@ -10,7 +10,10 @@ import (
 // picture the Dashboard shows, and whether it owns the server.
 type Account struct {
 	Name, Thumb string
-	Owner       bool
+	// Username is the plex.tv username, which Name is not for someone with
+	// a display name; empty for a managed Home user.
+	Username string
+	Owner    bool
 }
 
 // statusSessions is /status/sessions, the Dashboard's Now Playing: one
