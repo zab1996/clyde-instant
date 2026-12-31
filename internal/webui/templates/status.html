@@ -28,22 +28,23 @@ setInterval(async () => {
 }, 5000);
 </script>
 <h2>Recent plays</h2>
-{{template "records" .Recent}}
-<p style="margin-top:10px"><a href="/instant/log">All activity →</a></p>
+{{template "plays" .Recent}}
+<p style="margin-top:10px"><a href="/instant/log">Every title opened, and why its release →</a></p>
 {{end}}
 
-{{define "records"}}
+{{define "plays"}}
 {{if .}}<div class="table-wrap"><table>
-<tr><th>When</th><th>Movie</th><th>Version</th><th>Release</th><th>Account</th><th class="num">Took</th></tr>
+<tr><th>When</th><th>Title</th><th>Viewer</th><th>Client</th><th>Release</th><th>Source</th><th>Progress</th></tr>
 {{range .}}<tr>
   <td class="muted">{{ago .At}}</td>
-  <td><a href="/instant/log/{{.ID}}">{{.Movie}} ({{.Year}})</a></td>
-  <td>{{.Version}}{{if .FallbackFrom}} <span class="pill" title="Fallback of {{.FallbackFrom}}">fallback</span>{{end}}{{if .Client}} <span class="pill accent" title="Narrowed to what a {{.Client}} can play">{{.Client}}</span>{{end}}</td>
-  <td>{{if .Chosen}}{{.Chosen}}{{else if .Next}}<span class="muted">Nothing playable; went on to <b>{{.Next}}</b></span>{{else}}<span class="bad">{{.Err}}</span>{{end}}</td>
-  <td>{{.Provider}}</td>
-  <td class="num">{{dur .Took}}</td>
+  <td><b>{{.Title}}</b>{{if .Year}} ({{.Year}}){{end}}</td>
+  <td>{{if .User}}{{.User}}{{else}}<span class="muted">Unknown</span>{{end}}</td>
+  <td>{{if .Product}}{{.Product}}{{else}}Plex app{{end}}<div class="muted">{{.Device}}</div></td>
+  <td>{{.Release}}</td>
+  <td>{{if .Provider}}{{.Provider}}{{else if not .Remote}}<span class="muted">Local file</span>{{end}}</td>
+  <td>{{if .Watched}}<span class="ok">Watched</span>{{else if .DurationMs}}{{pct .PositionMs .DurationMs}}%{{else}}<span class="muted">–</span>{{end}}</td>
 </tr>{{end}}
-</table></div>{{else}}<p class="muted">Nothing played yet.</p>{{end}}
+</table></div>{{else}}<p class="muted">Nothing played since Clyde Instant started.</p>{{end}}
 {{end}}
 
 {{define "streams"}}

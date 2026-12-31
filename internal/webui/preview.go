@@ -49,6 +49,16 @@ func (p *previewApp) Streams() []StreamStatus {
 			PositionMs: 1200000, DurationMs: 2900000, Bytes: 900 << 20, Rate: 2 << 20, Started: time.Now().Add(-20 * time.Minute), Remote: true}}
 }
 
+func (p *previewApp) Plays(context.Context) []PlayStatus {
+	now := time.Now()
+	return []PlayStatus{
+		{At: now.Add(-12 * time.Minute), Title: "Dune: Part Two", Year: 2024, User: "owner", Product: "Plex for Windows", Device: "DESKTOP",
+			Release: "Dune.Part.Two.2024.1080p.BluRay.x264-SPARKS", Provider: "Real-Debrid", Remote: true, PositionMs: 754000, DurationMs: 9960000},
+		{At: now.Add(-3 * time.Hour), Title: "Severance S02E02", Year: 2022, User: "friend", Product: "Plex for Android (TV)", Device: "SHIELD",
+			Release: "Severance.S02E02.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb", Provider: "Usenet", Remote: true, PositionMs: 2850000, DurationMs: 2900000, Watched: true},
+	}
+}
+
 func (p *previewApp) Records() []resolve.Record {
 	now := time.Now()
 	return []resolve.Record{

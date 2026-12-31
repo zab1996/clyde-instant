@@ -122,6 +122,7 @@ func (s *Server) sessionChanged(ss Session) {
 		return
 	}
 	s.notifier.send(playingNotice(ss))
+	s.notePlay(ss)
 }
 
 // listenerFor builds the request's listener: its account, whether that is

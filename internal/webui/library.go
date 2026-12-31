@@ -9,10 +9,9 @@ import (
 
 	"github.com/zab1996/clyde-instant/internal/catalog"
 	"github.com/zab1996/clyde-instant/internal/library"
-	"github.com/zab1996/clyde-instant/internal/resolve"
 )
 
-func firstN(rs []resolve.Record, n int) []resolve.Record {
+func firstN[T any](rs []T, n int) []T {
 	if len(rs) > n {
 		return rs[:n]
 	}

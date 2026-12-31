@@ -62,7 +62,11 @@ func (s *Server) expand(ctx context.Context, key int) []int {
 
 func (s *Server) scrobble(w http.ResponseWriter, r *http.Request) {
 	if key := stateKey(r); key != 0 && s.Watch != nil {
-		s.Watch.Scrobble(viewer(r.Context()), s.expand(r.Context(), key)...)
+		keys := s.expand(r.Context(), key)
+		s.Watch.Scrobble(viewer(r.Context()), keys...)
+		if len(keys) == 1 && keys[0] == key {
+			s.noteWatched(r, key, 0)
+		}
 	}
 	writeNode(w, r, Container(A("size", 0)))
 }
@@ -78,11 +82,13 @@ func (s *Server) unscrobble(w http.ResponseWriter, r *http.Request) {
 func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 	if key := stateKey(r); key != 0 && s.Watch != nil {
 		t, _ := strconv.ParseInt(r.URL.Query().Get("time"), 10, 64)
-		var dur int64
+		var dur, credits int64
 		if m := s.item(r.Context(), key); m != nil && m.Info() != nil {
-			dur = m.Info().DurationMs
+			dur, credits = m.Info().DurationMs, s.creditsStart(r.Context(), m)
 		}
-		s.Watch.Progress(viewer(r.Context()), key, t, dur, r.URL.Query().Get("state"))
+		if s.Watch.Progress(viewer(r.Context()), key, t, dur, credits, r.URL.Query().Get("state")) {
+			s.noteWatched(r, key, t)
+		}
 	}
 	writeNode(w, r, Container(A("size", 0)))
 }

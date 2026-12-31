@@ -48,3 +48,20 @@ func TestSubscriptionWithoutPlexPass(t *testing.T) {
 		t.Fatalf("got %+v %v", sub, err)
 	}
 }
+
+func TestWebhooks(t *testing.T) {
+	c := New("m", "v", "p")
+	c.HTTP = &http.Client{Transport: answers(func(r *http.Request) (int, string, error) {
+		if r.URL.Path != "/api/v2/user/webhooks" || r.Header.Get("X-Plex-Token") != "srv" {
+			return 401, "", nil
+		}
+		return 200, `[{"url":"http://192.0.2.1:7330/hook?api_key=k"},{"url":"file:///etc/passwd"},{"url":""}]`, nil
+	})}
+	got, err := c.Webhooks(context.Background(), "srv")
+	if err != nil || !slices.Equal(got, []string{"http://192.0.2.1:7330/hook?api_key=k"}) {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if _, err := c.Webhooks(context.Background(), "other"); err == nil {
+		t.Fatal("a refused token must be an error")
+	}
+}

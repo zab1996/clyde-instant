@@ -237,6 +237,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		Viewer:              own.viewer,
 		Account:             own.account,
 		OwnerSubscription:   own.subscription,
+		Webhooks:            own.webhooks,
 		ShareFilters:        own.shareFilters,
 		DirectPlayOnly:      func() bool { return cfgStore.Get().Playback.DirectPlayOnly },
 		ConvertBrowserAudio: func() bool { return cfgStore.Get().Playback.ConvertBrowserAudio },
@@ -300,6 +301,23 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 				Platform: s.Platform, Address: s.Address, Mode: s.Mode, State: s.State, Release: s.Release,
 				Provider: providerLabel(s.Provider), Remote: s.Remote, Video: s.Video, Audio: s.Audio, PositionMs: s.PositionMs,
 				DurationMs: s.DurationMs, Bytes: s.Bytes, Rate: s.Rate(), Started: s.Started})
+		}
+		return out
+	}
+
+	od.plays = func(ctx context.Context) []webui.PlayStatus {
+		// Names may have to come from plex.tv; the page does not wait long.
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		names := map[int64]string{}
+		var out []webui.PlayStatus
+		for _, p := range srv.Plays() {
+			if _, ok := names[p.UserID]; !ok {
+				names[p.UserID] = own.account(ctx, p.UserID).Name
+			}
+			out = append(out, webui.PlayStatus{At: p.Started, Title: p.Title, Year: p.Year, User: names[p.UserID],
+				Product: p.Product, Device: p.Device, Release: p.Release, Provider: providerLabel(p.Provider), Remote: p.Remote,
+				PositionMs: p.PositionMs, DurationMs: p.DurationMs, Watched: p.Watched})
 		}
 		return out
 	}
@@ -379,6 +397,7 @@ func run(dataDir, catalogPath, claim, versionName string, seed func() config.Con
 		}}
 	pmsHandler := srv.Handler()
 	go srv.Sweep(ctx)
+	go srv.SendWebhooks(ctx)
 	root := http.NewServeMux()
 	uiHandler := ui.Handler()
 	root.Handle("/instant", uiHandler)

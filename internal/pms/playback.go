@@ -178,14 +178,23 @@ func (s *Server) timeline(w http.ResponseWriter, r *http.Request) {
 	slog.Debug("timeline", "ratingKey", q.Get("ratingKey"), "state", q.Get("state"), "time", q.Get("time"))
 	if id, err := strconv.Atoi(q.Get("ratingKey")); err == nil {
 		if m := s.item(r.Context(), id); m != nil {
-			s.sessions.timeline(r, m)
 			t, _ := strconv.ParseInt(q.Get("time"), 10, 64)
 			d, _ := strconv.ParseInt(q.Get("duration"), 10, 64)
 			if d == 0 && m.Info() != nil {
 				d = m.Info().DurationMs
 			}
-			if s.Watch != nil {
-				s.Watch.Progress(viewer(r.Context()), id, t, d, q.Get("state"))
+			// The last report ends the play: count it first, so that it is
+			// watched and then stopped.
+			stopped := q.Get("state") == "stopped"
+			if !stopped {
+				s.sessions.timeline(r, m)
+			}
+			if s.Watch != nil && s.Watch.Progress(viewer(r.Context()), id, t, d, s.creditsStart(r.Context(), m), q.Get("state")) {
+				s.noteWatched(r, id, t)
+			}
+			if stopped {
+				s.sessions.timeline(r, m)
+				s.endPlays(clientKey(r), id, t)
 			}
 			s.prepareNext(r, m, q.Get("state"), t, d)
 		}

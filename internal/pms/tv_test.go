@@ -23,7 +23,7 @@ func (f fakeTV) Episodes(_ context.Context, s *catalog.Show, season int) []*cata
 	var out []*catalog.Movie
 	for e := 1; e <= 2; e++ {
 		m := &catalog.Movie{ID: catalog.EpisodeKey(s.TMDBID, season, e), TMDBID: s.TMDBID, Title: "Ep " + strconv.Itoa(e),
-			Show: s, Season: season, Number: e, AddedAt: 1}
+			Show: s, Season: season, Number: e, AddedAt: 1, EpisodeTMDBID: 62000 + e}
 		m.SetStream("", catalog.Placeholder(47))
 		out = append(out, m)
 	}
@@ -186,8 +186,8 @@ func TestSectionContinueRows(t *testing.T) {
 	s := testServer()
 	s.TV = fakeTV{sh}
 	s.Watch, _ = watch.Open(t.TempDir()+"/watch.json", 0)
-	s.Watch.Progress(0, 1, 60000, 120021, "stopped")
-	s.Watch.Progress(0, catalog.EpisodeKey(1396, 1, 1), 600000, 2820000, "stopped")
+	s.Watch.Progress(0, 1, 60000, 120021, 0, "stopped")
+	s.Watch.Progress(0, catalog.EpisodeKey(1396, 1, 1), 600000, 2820000, 0, "stopped")
 	h := s.Handler()
 	get := func(path string) string {
 		req := httptest.NewRequest("GET", path, nil)

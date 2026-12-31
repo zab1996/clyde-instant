@@ -61,7 +61,7 @@ ratingKeys: movie 10M+tmdb (unchanged); show 2e15+tmdb; season 3e15+tmdb*1e3+s; 
 - [ ] follow-up: exact cli_debrid episode filter/rank port with golden data
 
 ## Watch state (Continue Watching)
-- [x] data/watch.json: resume points (>= 60 s), watched at 90 %, from /:/timeline, /:/scrobble, /:/unscrobble,
+- [x] data/watch.json: resume points (>= 60 s), watched at 90 % or at the credits when earlier, from /:/timeline, /:/scrobble, /:/unscrobble,
       /:/progress, removeFromContinueWatching; viewOffset/viewCount/lastViewedAt on items, viewedLeafCount on shows
 - [x] Continue Watching hub (+ /hubs/home/onDeck, /library/onDeck): in progress, then next episode per show
 - [x] show page: includeChildren (seasons inline) + includeOnDeck; /related answers empty

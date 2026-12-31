@@ -48,6 +48,13 @@ func (od *onDemand) Streams() []webui.StreamStatus {
 	return od.streams()
 }
 
+func (od *onDemand) Plays(ctx context.Context) []webui.PlayStatus {
+	if od.plays == nil {
+		return nil
+	}
+	return od.plays(ctx)
+}
+
 func (od *onDemand) Records() []resolve.Record            { return od.resolver.Records() }
 func (od *onDemand) Record(id int) (resolve.Record, bool) { return od.resolver.Record(id) }
 func (od *onDemand) Library() *library.Library            { return od.lib }
